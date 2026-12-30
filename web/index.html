@@ -5,9 +5,130 @@
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
     <link rel="icon" type="image/svg+xml" href="/favicon.svg?v=prism03" />
     <title>AegisOps 海滩云卫 · 跨云服务器运维与安全监控大盘</title>
+    <style>
+      html, body, #root { height: 100%; margin: 0; padding: 0; }
+      .aegis-boot {
+        height: 100%;
+        display: flex;
+        flex-direction: column;
+        justify-content: center;
+        align-items: center;
+        font: 14px/1.6 -apple-system, BlinkMacSystemFont, "PingFang SC", "Microsoft YaHei", sans-serif;
+        background: #060a13;
+        color: #f1f5f9;
+        transition: background-color 0.2s ease;
+      }
+      html:not(.dark) .aegis-boot {
+        background: #f6f5fa;
+        color: #16294a;
+      }
+      .aegis-boot-emblem {
+        position: relative;
+        display: flex;
+        align-items: center;
+        justify-content: center;
+        width: 68px;
+        height: 68px;
+        border-radius: 16px;
+        background: rgba(15, 23, 42, 0.85);
+        border: 1px solid rgba(99, 102, 241, 0.28);
+        box-shadow: 0 16px 42px -12px rgba(56, 189, 248, 0.28), 0 0 32px rgba(99, 102, 241, 0.22);
+        animation: aegis-boot-breathe 2.2s ease-in-out infinite;
+      }
+      html:not(.dark) .aegis-boot-emblem {
+        background: rgba(255, 255, 255, 0.94);
+        border-color: rgba(203, 213, 225, 0.85);
+        box-shadow: 0 14px 36px -12px rgba(99, 102, 241, 0.28);
+      }
+      .aegis-boot-emblem img {
+        width: 48px;
+        height: 48px;
+        border-radius: 12px;
+        object-fit: contain;
+      }
+      .aegis-boot strong {
+        margin-top: 16px;
+        font-size: 22px;
+        font-weight: 700;
+        letter-spacing: -0.015em;
+      }
+      .aegis-boot span {
+        margin-top: 4px;
+        font-size: 13px;
+        color: #94a3b8;
+      }
+      html:not(.dark) .aegis-boot span {
+        color: #576b86;
+      }
+      .aegis-boot-pretrack {
+        width: 160px;
+        height: 3px;
+        margin-top: 22px;
+        border-radius: 999px;
+        background: rgba(99, 102, 241, 0.2);
+        overflow: hidden;
+      }
+      html:not(.dark) .aegis-boot-pretrack {
+        background: #e4dff6;
+      }
+      .aegis-boot-pretrack::after {
+        content: "";
+        display: block;
+        width: 40%;
+        height: 100%;
+        border-radius: inherit;
+        background: linear-gradient(90deg, #38bdf8 0%, #6366f1 55%, #8b5cf6 100%);
+        box-shadow: 0 0 10px rgba(99, 102, 241, 0.55);
+        animation: aegis-pre-slide 1.25s ease-in-out infinite alternate;
+      }
+      @keyframes aegis-pre-slide {
+        from { transform: translateX(0%); }
+        to { transform: translateX(150%); }
+      }
+      @keyframes aegis-boot-breathe {
+        0%, 100% { transform: translateY(0); }
+        50% { transform: translateY(-3px); }
+      }
+      @media (prefers-reduced-motion: reduce) {
+        .aegis-boot-emblem { animation: none; }
+        .aegis-boot-pretrack::after { width: 100%; animation: none; }
+      }
+    </style>
+    <script>
+      (function () {
+        try {
+          var t = localStorage.getItem('aegis_theme');
+          if (t === 'light') document.documentElement.classList.remove('dark');
+        } catch (e) {}
+      })();
+    </script>
   </head>
   <body class="antialiased selection:bg-cyan-500/30">
-    <div id="root"></div>
+    <div id="root">
+      <div class="aegis-boot" role="status" aria-live="polite">
+        <div class="aegis-boot-emblem">
+          <img id="aegis-boot-logo" src="/prism-dark.svg" alt="AegisOps" />
+        </div>
+        <strong id="aegis-boot-title">AegisOps</strong>
+        <span>正在初始化多云安全控制台...</span>
+        <div class="aegis-boot-pretrack"></div>
+      </div>
+    </div>
+    <script>
+      (function () {
+        try {
+          var isLight = !document.documentElement.classList.contains('dark');
+          var logoEl = document.getElementById('aegis-boot-logo');
+          var titleEl = document.getElementById('aegis-boot-title');
+          var raw = localStorage.getItem('aegis_branding');
+          var b = raw ? JSON.parse(raw) : null;
+          if (b && b.site_name && titleEl) titleEl.textContent = b.site_name;
+          if (logoEl) {
+            logoEl.src = (b && b.logo_url) ? b.logo_url : (isLight ? '/prism.svg' : '/prism-dark.svg');
+          }
+        } catch (e) {}
+      })();
+    </script>
     <script type="module" src="/src/main.tsx"></script>
   </body>
 </html>

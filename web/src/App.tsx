@@ -1,6 +1,5 @@
 import React, { Suspense, lazy, useEffect, useRef, useState } from 'react';
 import {
-  Activity,
   ArrowUpCircle,
   Bell,
   DatabaseBackup,
@@ -35,6 +34,7 @@ import {
 import { AccessGrant, AccessInvite, AlertEvent, AuditLog, BackupJob, NavKey, ProtectedApp, ServerNode, ThemeMode } from './types';
 import { TwoFactorModal } from './components/TwoFactorModal';
 import { BrandLogo } from './components/BrandLogo';
+import { BrandLoader, TopProgressBar } from './components/BrandLoader';
 import { SetupWizardModal } from './components/SetupWizardModal';
 import { DomainSSLOnboardingModal } from './components/DomainSSLOnboardingModal';
 import { DEFAULT_FULL_PORT_RULE, isFullPortRule, PortRuleInput, ProtocolPortSelector } from './components/ProtocolPortSelector';
@@ -198,6 +198,8 @@ export default function App() {
   const [ddosProfiles, setDdosProfiles] = useState(INITIAL_DDOS_PROFILES);
   const [failoverPolicies, setFailoverPolicies] = useState(INITIAL_FAILOVER_POLICIES);
   const [toast, setToast] = useState<string | null>(null);
+  const [navProgressKey, setNavProgressKey] = useState(0);
+  const [navProgressActive, setNavProgressActive] = useState(false);
   const [refreshIntervalSec, setRefreshIntervalSec] = useState(15);
   const mainScrollRef = useRef<HTMLElement | null>(null);
 
@@ -400,6 +402,9 @@ export default function App() {
 
   const handleNavigate = (tab: NavKey) => {
     setActiveTab(tab);
+    setNavProgressKey((k) => k + 1);
+    setNavProgressActive(true);
+    window.setTimeout(() => setNavProgressActive(false), 600);
     if (mainScrollRef.current) {
       mainScrollRef.current.scrollTo({ top: 0, behavior: 'smooth' });
     }
@@ -942,12 +947,12 @@ export default function App() {
 
   if (authChecking) {
     return (
-      <div className="flex min-h-screen items-center justify-center bg-slate-50 text-slate-600 dark:bg-[#070b14] dark:text-slate-300">
-        <div className="flex items-center gap-2.5 text-xs font-medium">
-          <span className="h-4 w-4 animate-spin rounded-full border-2 border-sky-500 border-t-transparent" />
-          正在恢复安全会话...
-        </div>
-      </div>
+      <BrandLoader
+        variant="fullscreen"
+        theme={theme}
+        branding={branding}
+        subtitle="正在校验零信任安全会话..."
+      />
     );
   }
 
@@ -1068,6 +1073,7 @@ export default function App() {
 
   return (
     <div className="flex h-screen w-full max-w-full overflow-hidden">
+      <TopProgressBar key={navProgressKey} active={navProgressActive} />
       {/* Locked Executive Sidebar (never scrolls with main content) */}
       <aside className="hidden h-full w-60 shrink-0 flex-col overflow-y-auto border-r border-slate-200/80 bg-white/95 px-3.5 py-5 backdrop-blur-xl dark:border-slate-800/80 dark:bg-[#080D1A]/95 lg:flex">
         <div className="flex items-center gap-3 px-1">
@@ -1301,10 +1307,12 @@ export default function App() {
           )}
           <Suspense
             fallback={
-              <div className="ops-card flex items-center justify-center gap-2 rounded-[10px] py-20 text-xs text-slate-500">
-                <Activity className="h-4 w-4 animate-spin text-sky-500" />
-                正在加载视图...
-              </div>
+              <BrandLoader
+                variant="panel"
+                theme={theme}
+                branding={branding}
+                subtitle={`正在加载「${activeNav.label}」视图...`}
+              />
             }
           >
             {activeTab === 'overview' && (

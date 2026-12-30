@@ -119,6 +119,84 @@
   }
 }
 
+/* Branded Boot & View Loader (inspired by sleek minimal progress bar + prism glow) */
+.aegis-boot-track {
+  width: 160px;
+  height: 3px;
+  border-radius: 999px;
+  background: #e4dff6;
+  overflow: hidden;
+}
+
+.dark .aegis-boot-track {
+  background: rgba(99, 102, 241, 0.2);
+}
+
+.aegis-boot-bar {
+  width: 40%;
+  height: 100%;
+  border-radius: inherit;
+  background: linear-gradient(90deg, #38bdf8 0%, #6366f1 55%, #8b5cf6 100%);
+  box-shadow: 0 0 10px rgba(99, 102, 241, 0.55);
+  animation: aegis-boot-slide 1.25s ease-in-out infinite alternate;
+}
+
+.aegis-logo-breathe {
+  animation: aegis-logo-float 2.2s ease-in-out infinite;
+}
+
+.aegis-top-bar {
+  background: linear-gradient(90deg, #38bdf8 0%, #6366f1 60%, #a855f7 100%);
+  box-shadow: 0 0 12px rgba(56, 189, 248, 0.75), 0 0 6px rgba(99, 102, 241, 0.75);
+  transform-origin: left center;
+  animation: aegis-top-sweep 0.55s cubic-bezier(0.22, 1, 0.36, 1) forwards;
+}
+
+@keyframes aegis-boot-slide {
+  from {
+    transform: translateX(0%);
+  }
+  to {
+    transform: translateX(150%);
+  }
+}
+
+@keyframes aegis-logo-float {
+  0%,
+  100% {
+    transform: translateY(0);
+  }
+  50% {
+    transform: translateY(-3px);
+  }
+}
+
+@keyframes aegis-top-sweep {
+  0% {
+    transform: scaleX(0.08);
+    opacity: 0.95;
+  }
+  70% {
+    transform: scaleX(0.88);
+    opacity: 1;
+  }
+  100% {
+    transform: scaleX(1);
+    opacity: 0;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .aegis-logo-breathe,
+  .aegis-boot-bar,
+  .aegis-top-bar {
+    animation: none;
+  }
+  .aegis-boot-bar {
+    width: 100%;
+  }
+}
+
 @keyframes ops-modal-pop {
   from {
     opacity: 0;
