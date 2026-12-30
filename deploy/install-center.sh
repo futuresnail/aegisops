@@ -203,7 +203,7 @@ if [[ "$PREPARE_ONLY" -ne 1 && -z "$DB_PROFILE" && -r /dev/tty && -w /dev/tty ]]
   echo "" > /dev/tty
   echo "------------------------------------------------------------------------" > /dev/tty
   echo "  [步骤 2/2] 请选择数据库引擎：" > /dev/tty
-  echo "    1) SQLite WAL (默认推荐) — 零配置单文件，免运维，适合中小型节点集群" > /dev/tty
+  echo "    1) SQLite WAL (默认推荐，支持登录时手动切换) — 零配置单文件，免运维" > /dev/tty
   echo "    2) MySQL 8              — 支持连接已有外部 MySQL 或 Docker 内置新建" > /dev/tty
   echo "    3) PostgreSQL 16        — 支持连接已有外部 PostgreSQL 或 Docker 内置新建" > /dev/tty
   echo "------------------------------------------------------------------------" > /dev/tty
@@ -693,7 +693,11 @@ if [[ "$PORT_AUTO_SWITCHED" -eq 1 ]]; then
 fi
 echo "  随机管理员账号   : ${EFFECTIVE_ADMIN_USER}"
 echo "  随机管理员密码   : ${EFFECTIVE_ADMIN_PASS}"
-echo "  数据库引擎       : ${EFFECTIVE_DB_DRIVER:-sqlite}"
+if [[ "${EFFECTIVE_DB_DRIVER:-sqlite}" == "sqlite" ]]; then
+  echo "  数据库引擎       : sqlite（支持登录时手动切换 MySQL / PostgreSQL）"
+else
+  echo "  数据库引擎       : ${EFFECTIVE_DB_DRIVER}（${EFFECTIVE_DB_MODE}）"
+fi
 echo "  密钥配置文件     : ${ENV_FILE} (权限 600，请妥善保存)"
 if [[ "$CERT_IS_SELF_SIGNED" -eq 1 ]]; then
   echo "  TLS 证书状态     : 自签引导证书（首次登录后可在「系统设置 -> SSL 证书管理」切换正式证书）"
