@@ -9,9 +9,10 @@ import {
   Server,
   X,
 } from 'lucide-react';
+import { getAuthToken } from '../lib/apiClient';
 
 function generateRandomSecret(len = 20): string {
-  const chars = 'ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnopqrstuvwxyz23456789!@#$%^&*';
+  const chars = 'ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnopqrstuvwxyz23456789@#%^&*';
   const buf = new Uint32Array(len);
   crypto.getRandomValues(buf);
   return Array.from(buf, (n) => chars[n % chars.length]).join('');
@@ -35,6 +36,8 @@ export const SetupWizardModal: React.FC<SetupWizardModalProps> = ({ open, onClos
   const [dbUser, setDbUser] = useState('ops_monitor');
   const [dbPass, setDbPass] = useState(() => generateRandomSecret(20));
   const [testMsg, setTestMsg] = useState('');
+  const [testStatus, setTestStatus] = useState<'idle' | 'ok' | 'warn' | 'error'>('idle');
+  const [testing, setTesting] = useState(false);
   const [copiedEnv, setCopiedEnv] = useState(false);
   const [copiedCmd, setCopiedCmd] = useState(false);
   const [fallbackNative, setFallbackNative] = useState(false);
@@ -338,9 +341,17 @@ sudo mysql -e "CREATE DATABASE ${dbName} CHARACTER SET utf8mb4; CREATE USER '${d
             </div>
 
             {testMsg && (
-              <div className="flex items-center gap-1.5 text-emerald-600 dark:text-emerald-400">
-                <CheckCircle2 className="h-3.5 w-3.5" />
-                {testMsg}
+              <div
+                className={`flex items-start gap-1.5 rounded-lg px-3 py-2 text-xs ${
+                  testStatus === 'ok'
+                    ? 'bg-emerald-500/10 text-emerald-700 dark:text-emerald-300'
+                    : testStatus === 'error'
+                      ? 'bg-rose-500/10 text-rose-700 dark:text-rose-300'
+                      : 'bg-amber-500/10 text-amber-700 dark:text-amber-300'
+                }`}
+              >
+                <CheckCircle2 className="mt-0.5 h-3.5 w-3.5 shrink-0" />
+                <span>{testMsg}</span>
               </div>
             )}
 
@@ -355,14 +366,78 @@ sudo mysql -e "CREATE DATABASE ${dbName} CHARACTER SET utf8mb4; CREATE USER '${d
               <div className="flex gap-2">
                 <button
                   type="button"
-                  onClick={() =>
-                    setTestMsg(
-                      `配置格式校验通过（${driver.toUpperCase()} · ${dbMode === 'existing' ? '已有库模式' : '新建初始化模式'}）`,
-                    )
-                  }
-                  className="rounded-lg border border-sky-500/40 bg-sky-500/10 px-3 py-1.5 font-medium text-sky-700 dark:text-cyan-300"
+                  disabled={testing}
+                  onClick={async () => {
+                    if (driver !== 'sqlite') {
+                      const p = Number(port);
+                      if (!effectiveHost.trim() || !Number.isInteger(p) || p < 1 || p > 65535) {
+                        setTestStatus('error');
+                        setTestMsg('请填写有效的主机地址与端口号（1–65535）');
+                        return;
+                      }
+                      if (!dbName.trim() || !dbUser.trim()) {
+                        setTestStatus('error');
+                        setTestMsg('请填写数据库名与用户名');
+                        return;
+                      }
+                      if (dbMode === 'existing' && !dbPass.trim()) {
+                        setTestStatus('error');
+                        setTestMsg('已有库模式下请填写数据库密码');
+                        return;
+                      }
+                    } else if (!sqlitePath.trim()) {
+                      setTestStatus('error');
+                      setTestMsg('请填写 SQLite 文件路径');
+                      return;
+                    }
+
+                    const token = getAuthToken();
+                    if (!token) {
+                      setTestStatus('warn');
+                      setTestMsg(
+                        '当前处于未登录状态：为防止公网 SSRF 探测，登录页仅检查参数格式并生成 .env 配置片段，不会直连目标数据库。请登录后在「系统设置 -> 数据库配置」执行真实连通性测试，或直接在服务器终端安装向导中配置。',
+                      );
+                      return;
+                    }
+
+                    setTesting(true);
+                    setTestStatus('idle');
+                    setTestMsg('');
+                    try {
+                      const res = await fetch('/api/system/db/test-connection', {
+                        method: 'POST',
+                        headers: {
+                          'Content-Type': 'application/json',
+                          Authorization: `Bearer ${token}`,
+                        },
+                        body: JSON.stringify({
+                          driver,
+                          host: effectiveHost.trim(),
+                          port: String(port).trim(),
+                          db_name: dbName.trim(),
+                          username: dbUser.trim(),
+                          password: dbPass,
+                          sqlite_path: sqlitePath.trim(),
+                        }),
+                      });
+                      const data = await res.json().catch(() => ({}));
+                      if (!res.ok || !data.ok) {
+                        setTestStatus('error');
+                        setTestMsg(data.error || `连接测试失败（HTTP ${res.status}）`);
+                      } else {
+                        setTestStatus('ok');
+                        setTestMsg(data.message || '数据库真实连通性测试通过');
+                      }
+                    } catch (err) {
+                      setTestStatus('error');
+                      setTestMsg(`无法请求后端检测接口：${err instanceof Error ? err.message : '网络异常'}`);
+                    } finally {
+                      setTesting(false);
+                    }
+                  }}
+                  className="rounded-lg border border-sky-500/40 bg-sky-500/10 px-3 py-1.5 font-medium text-sky-700 disabled:opacity-50 dark:text-cyan-300"
                 >
-                  校验配置
+                  {testing ? '正在真实连接测试...' : '测试连接'}
                 </button>
                 <button
                   type="button"

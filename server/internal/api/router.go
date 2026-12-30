@@ -174,6 +174,8 @@ func (s *Server) Router() *gin.Engine {
 		s.registerTLSRoutes(authGroup)
 		// Center Upgrade Panel & Target Node Agent Rolling Upgrade
 		s.registerUpgradeRoutes(authGroup)
+		// Real database connectivity test (admin-only to prevent unauthenticated SSRF)
+		authGroup.POST("/system/db/test-connection", s.requireAdmin(), s.handleTestDatabaseConnection)
 	}
 
 	// Native zero-Docker distribution routes (safe to register unconditionally:
