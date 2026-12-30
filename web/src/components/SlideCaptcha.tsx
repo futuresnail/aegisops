@@ -32,6 +32,7 @@ export const SlideCaptcha: React.FC<SlideCaptchaProps> = ({ onSuccess }) => {
 
   const [targetX, setTargetX] = useState(210);
   const [sliderX, setSliderX] = useState(0);
+  const [knobPx, setKnobPx] = useState(0);
   const [dragging, setDragging] = useState(false);
   const [status, setStatus] = useState<'idle' | 'success' | 'fail'>('idle');
   const [elapsedMs, setElapsedMs] = useState(0);
@@ -39,6 +40,9 @@ export const SlideCaptcha: React.FC<SlideCaptchaProps> = ({ onSuccess }) => {
   const startClientXRef = useRef(0);
   const startTimeRef = useRef(0);
   const trailRef = useRef<{ x: number; y: number; t: number }[]>([]);
+
+  const KNOB_W = 44;
+  const TRACK_PAD = 3;
 
   const renderPuzzle = useCallback(() => {
     const bgCanvas = bgCanvasRef.current;
@@ -61,6 +65,7 @@ export const SlideCaptcha: React.FC<SlideCaptchaProps> = ({ onSuccess }) => {
     const ty = Math.floor(28 + Math.random() * (CANVAS_H - PIECE_SIZE - 42));
     setTargetX(tx);
     setSliderX(0);
+    setKnobPx(0);
     setStatus('idle');
 
     // Refined coastal horizon twilight artwork
@@ -181,6 +186,11 @@ export const SlideCaptcha: React.FC<SlideCaptchaProps> = ({ onSuccess }) => {
 
   const maxSlide = CANVAS_W - PIECE_SIZE - 24;
 
+  const getMaxKnobPx = () => {
+    const trackWidth = trackRef.current?.clientWidth || CANVAS_W;
+    return Math.max(1, trackWidth - KNOB_W - TRACK_PAD * 2);
+  };
+
   const handlePointerDown = (e: React.PointerEvent<HTMLDivElement>) => {
     if (status === 'success') return;
     e.currentTarget.setPointerCapture(e.pointerId);
@@ -193,9 +203,10 @@ export const SlideCaptcha: React.FC<SlideCaptchaProps> = ({ onSuccess }) => {
 
   const handlePointerMove = (e: React.PointerEvent<HTMLDivElement>) => {
     if (!dragging || status === 'success') return;
-    const trackWidth = trackRef.current?.clientWidth || CANVAS_W;
-    const scale = CANVAS_W / trackWidth;
-    const dx = Math.max(0, Math.min(maxSlide, (e.clientX - startClientXRef.current) * scale));
+    const maxKnobPx = getMaxKnobPx();
+    const clampedKnob = Math.max(0, Math.min(maxKnobPx, e.clientX - startClientXRef.current));
+    const dx = (clampedKnob / maxKnobPx) * maxSlide;
+    setKnobPx(clampedKnob);
     setSliderX(dx);
     trailRef.current.push({ x: dx, y: e.clientY, t: performance.now() - startTimeRef.current });
   };
@@ -207,19 +218,17 @@ export const SlideCaptcha: React.FC<SlideCaptchaProps> = ({ onSuccess }) => {
     const duration = Math.round(performance.now() - startTimeRef.current);
     const pieceCurrentX = 12 + sliderX;
     const delta = Math.abs(pieceCurrentX - targetX);
-    const hasHumanTrail = trailRef.current.length >= 5 && duration >= 150;
+    const hasHumanTrail = trailRef.current.length >= 4 && duration >= 120;
 
-    if (delta <= 7 && hasHumanTrail) {
+    if (delta <= 8 && hasHumanTrail) {
       setStatus('success');
       setElapsedMs(duration);
-      setTimeout(() => onSuccess(), 450);
+      setTimeout(() => onSuccess(), 420);
     } else {
       setStatus('fail');
-      setTimeout(() => renderPuzzle(), 600);
+      setTimeout(() => renderPuzzle(), 550);
     }
   };
-
-  const pct = (sliderX / maxSlide) * 100;
 
   return (
     <div className="space-y-3.5">
@@ -268,8 +277,8 @@ export const SlideCaptcha: React.FC<SlideCaptchaProps> = ({ onSuccess }) => {
         }`}
       >
         <div
-          style={{ width: `${Math.min(100, pct + 13)}%` }}
-          className={`absolute inset-y-0 left-0 transition-colors ${
+          style={{ width: `${knobPx + KNOB_W / 2 + TRACK_PAD}px` }}
+          className={`absolute inset-y-0 left-0 ${
             status === 'success'
               ? 'bg-emerald-500/20'
               : status === 'fail'
@@ -286,8 +295,9 @@ export const SlideCaptcha: React.FC<SlideCaptchaProps> = ({ onSuccess }) => {
           onPointerDown={handlePointerDown}
           onPointerMove={handlePointerMove}
           onPointerUp={handlePointerUp}
-          style={{ left: `calc(${pct}% * 0.87 + 3px)` }}
-          className={`absolute top-1 z-20 flex h-9 w-11 touch-none items-center justify-center rounded-lg transition-all ${
+          onPointerCancel={handlePointerUp}
+          style={{ left: `${TRACK_PAD}px`, transform: `translate3d(${knobPx}px, 0, 0)` }}
+          className={`absolute top-1 z-20 flex h-9 w-11 touch-none items-center justify-center rounded-lg transition-colors ${
             status === 'success'
               ? 'cursor-default bg-emerald-500 text-white shadow-md shadow-emerald-500/30'
               : dragging
