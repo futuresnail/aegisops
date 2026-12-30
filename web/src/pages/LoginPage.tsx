@@ -138,11 +138,19 @@ export const LoginPage: React.FC<LoginPageProps> = ({
     setOtpInput('');
     setOtpError('');
     setOtpChannel(defaultOtpChannel);
+    setServerCaptchaId('');
     setModalStep('captcha');
+    if (!isDevDemo) {
+      requestSlideChallenge()
+        .then((res) => setServerCaptchaId(res.captcha_id))
+        .catch(() => {
+          // Will retry lazily inside handleCaptchaSuccess if pre-fetch failed
+        });
+    }
   };
 
   const handleCaptchaSuccess = async () => {
-    if (!isDevDemo) {
+    if (!isDevDemo && !serverCaptchaId) {
       try {
         const res = await requestSlideChallenge();
         setServerCaptchaId(res.captcha_id);

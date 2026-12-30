@@ -29,10 +29,11 @@ export const SlideCaptcha: React.FC<SlideCaptchaProps> = ({ onSuccess }) => {
   const bgCanvasRef = useRef<HTMLCanvasElement | null>(null);
   const pieceCanvasRef = useRef<HTMLCanvasElement | null>(null);
   const trackRef = useRef<HTMLDivElement | null>(null);
+  const knobRef = useRef<HTMLDivElement | null>(null);
+  const fillRef = useRef<HTMLDivElement | null>(null);
 
   const [targetX, setTargetX] = useState(210);
-  const [sliderX, setSliderX] = useState(0);
-  const [knobPx, setKnobPx] = useState(0);
+  const sliderXRef = useRef(0);
   const [dragging, setDragging] = useState(false);
   const [status, setStatus] = useState<'idle' | 'success' | 'fail'>('idle');
   const [elapsedMs, setElapsedMs] = useState(0);
@@ -43,6 +44,18 @@ export const SlideCaptcha: React.FC<SlideCaptchaProps> = ({ onSuccess }) => {
 
   const KNOB_W = 44;
   const TRACK_PAD = 3;
+
+  const applyDragVisuals = useCallback((knobPx: number, dx: number) => {
+    if (knobRef.current) {
+      knobRef.current.style.transform = `translate3d(${knobPx}px, 0, 0)`;
+    }
+    if (fillRef.current) {
+      fillRef.current.style.width = `${knobPx + KNOB_W / 2 + TRACK_PAD}px`;
+    }
+    if (pieceCanvasRef.current) {
+      pieceCanvasRef.current.style.transform = `translate3d(${(dx / CANVAS_W) * 100}%, 0, 0)`;
+    }
+  }, []);
 
   const renderPuzzle = useCallback(() => {
     const bgCanvas = bgCanvasRef.current;
@@ -64,8 +77,8 @@ export const SlideCaptcha: React.FC<SlideCaptchaProps> = ({ onSuccess }) => {
     const tx = Math.floor(130 + Math.random() * (CANVAS_W - PIECE_SIZE - 156));
     const ty = Math.floor(28 + Math.random() * (CANVAS_H - PIECE_SIZE - 42));
     setTargetX(tx);
-    setSliderX(0);
-    setKnobPx(0);
+    sliderXRef.current = 0;
+    applyDragVisuals(0, 0);
     setStatus('idle');
 
     // Refined coastal horizon twilight artwork
@@ -206,8 +219,8 @@ export const SlideCaptcha: React.FC<SlideCaptchaProps> = ({ onSuccess }) => {
     const maxKnobPx = getMaxKnobPx();
     const clampedKnob = Math.max(0, Math.min(maxKnobPx, e.clientX - startClientXRef.current));
     const dx = (clampedKnob / maxKnobPx) * maxSlide;
-    setKnobPx(clampedKnob);
-    setSliderX(dx);
+    sliderXRef.current = dx;
+    applyDragVisuals(clampedKnob, dx);
     trailRef.current.push({ x: dx, y: e.clientY, t: performance.now() - startTimeRef.current });
   };
 
@@ -216,17 +229,17 @@ export const SlideCaptcha: React.FC<SlideCaptchaProps> = ({ onSuccess }) => {
     setDragging(false);
 
     const duration = Math.round(performance.now() - startTimeRef.current);
-    const pieceCurrentX = 12 + sliderX;
+    const pieceCurrentX = 12 + sliderXRef.current;
     const delta = Math.abs(pieceCurrentX - targetX);
-    const hasHumanTrail = trailRef.current.length >= 4 && duration >= 120;
+    const hasHumanTrail = trailRef.current.length >= 3 && duration >= 80;
 
-    if (delta <= 8 && hasHumanTrail) {
+    if (delta <= 9 && hasHumanTrail) {
       setStatus('success');
       setElapsedMs(duration);
-      setTimeout(() => onSuccess(), 420);
+      setTimeout(() => onSuccess(), 120);
     } else {
       setStatus('fail');
-      setTimeout(() => renderPuzzle(), 550);
+      setTimeout(() => renderPuzzle(), 450);
     }
   };
 
@@ -237,7 +250,7 @@ export const SlideCaptcha: React.FC<SlideCaptchaProps> = ({ onSuccess }) => {
         <canvas ref={bgCanvasRef} className="block h-full w-full select-none" />
         <canvas
           ref={pieceCanvasRef}
-          style={{ transform: `translateX(${(sliderX / CANVAS_W) * 100}%)` }}
+          style={{ transform: 'translate3d(0%, 0, 0)', willChange: 'transform' }}
           className="pointer-events-none absolute inset-0 block h-full w-full select-none"
         />
 
@@ -277,7 +290,8 @@ export const SlideCaptcha: React.FC<SlideCaptchaProps> = ({ onSuccess }) => {
         }`}
       >
         <div
-          style={{ width: `${knobPx + KNOB_W / 2 + TRACK_PAD}px` }}
+          ref={fillRef}
+          style={{ width: `${KNOB_W / 2 + TRACK_PAD}px` }}
           className={`absolute inset-y-0 left-0 ${
             status === 'success'
               ? 'bg-emerald-500/20'
@@ -292,11 +306,12 @@ export const SlideCaptcha: React.FC<SlideCaptchaProps> = ({ onSuccess }) => {
         </span>
 
         <div
+          ref={knobRef}
           onPointerDown={handlePointerDown}
           onPointerMove={handlePointerMove}
           onPointerUp={handlePointerUp}
           onPointerCancel={handlePointerUp}
-          style={{ left: `${TRACK_PAD}px`, transform: `translate3d(${knobPx}px, 0, 0)` }}
+          style={{ left: `${TRACK_PAD}px`, transform: 'translate3d(0px, 0, 0)', willChange: 'transform' }}
           className={`absolute top-1 z-20 flex h-9 w-11 touch-none items-center justify-center rounded-lg transition-colors ${
             status === 'success'
               ? 'cursor-default bg-emerald-500 text-white shadow-md shadow-emerald-500/30'
