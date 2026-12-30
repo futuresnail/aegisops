@@ -527,12 +527,17 @@ export const LoginPage: React.FC<LoginPageProps> = ({
             {/* Step 3: SMS or Email OTP (wide, non-wrapping layout) */}
             {modalStep === 'otp' && (
               <form onSubmit={handleOtpConfirm} className="mt-4 space-y-4">
-                <div className="flex items-center justify-between gap-2 rounded-lg bg-emerald-500/10 px-3 py-2 text-xs font-medium text-emerald-700 dark:text-emerald-300">
-                    <span className="inline-flex items-center gap-1.5 whitespace-nowrap">
-                      <CheckCircle2 className="h-3.5 w-3.5 shrink-0" />
-                      拼图与 2FA 已通过
-                    </span>
-                  <span className="whitespace-nowrap font-mono text-[11px] opacity-90">{maskedTarget}</span>
+                <div className="flex items-center justify-between gap-2 overflow-hidden rounded-lg bg-emerald-500/10 px-3 py-2 text-xs font-medium text-emerald-700 dark:text-emerald-300">
+                  <span className="inline-flex shrink-0 items-center gap-1.5 whitespace-nowrap">
+                    <CheckCircle2 className="h-3.5 w-3.5 shrink-0" />
+                    拼图与 2FA 已通过
+                  </span>
+                  <span
+                    title={maskedTarget}
+                    className="min-w-0 truncate font-mono text-[11px] opacity-90"
+                  >
+                    {maskedTarget.includes('本地引导码') ? '本地引导码' : maskedTarget}
+                  </span>
                 </div>
 
                 {/* Channel Switcher: SMS vs Email */}
@@ -583,7 +588,13 @@ export const LoginPage: React.FC<LoginPageProps> = ({
                   </button>
                 </div>
 
-                {otpHint && <p className="text-xs font-medium text-emerald-600 dark:text-emerald-400">{otpHint}</p>}
+                {otpHint && (
+                  <p title={otpHint} className="break-words text-xs leading-relaxed text-emerald-600 dark:text-emerald-400">
+                    {otpHint.includes('.bootstrap_login_otp')
+                      ? '未配置短信/邮箱网关，请在服务器执行 aegisops otp 读取 6 位引导码。'
+                      : otpHint}
+                  </p>
+                )}
                 {otpError && <p className="text-xs text-rose-600 dark:text-rose-400">{otpError}</p>}
 
                 <div className="flex items-center justify-end gap-2.5 pt-1">
