@@ -424,31 +424,6 @@ export const LoginPage: React.FC<LoginPageProps> = ({
               安全登录
               <ArrowRight className="h-4 w-4" />
             </button>
-
-            <div className="border-t border-slate-200/80 pt-4 dark:border-slate-800/80">
-              <button
-                type="button"
-                onClick={onOpenSetupWizard}
-                className="group flex w-full items-center justify-between gap-2 rounded-lg border border-slate-200/90 bg-slate-50/80 px-3.5 py-2.5 text-left transition hover:border-sky-500/40 hover:bg-sky-500/5 dark:border-slate-800 dark:bg-slate-900/60 dark:hover:border-cyan-500/40 dark:hover:bg-cyan-500/5"
-              >
-                <div className="flex min-w-0 items-center gap-2.5">
-                  <span className="flex h-7 w-7 shrink-0 items-center justify-center rounded-lg bg-slate-200/70 text-slate-600 transition group-hover:bg-sky-500/15 group-hover:text-sky-600 dark:bg-slate-800 dark:text-slate-300 dark:group-hover:bg-cyan-500/15 dark:group-hover:text-cyan-300">
-                    <Database className="h-3.5 w-3.5" />
-                  </span>
-                  <div className="min-w-0">
-                    <div className="truncate text-xs font-medium text-slate-700 group-hover:text-sky-700 dark:text-slate-200 dark:group-hover:text-cyan-300">
-                      首次安装与数据库向导
-                    </div>
-                    <div className="mt-0.5 font-mono text-[10px] text-slate-400 dark:text-slate-500">
-                      SQLite · PostgreSQL · MySQL
-                    </div>
-                  </div>
-                </div>
-                <span className="shrink-0 text-xs font-medium text-slate-400 transition group-hover:translate-x-0.5 group-hover:text-sky-600 dark:group-hover:text-cyan-300">
-                  配置 →
-                </span>
-              </button>
-            </div>
           </form>
           {branding?.icp_number && (
             <div className="mt-4 text-center lg:hidden">
