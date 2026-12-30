@@ -45,7 +45,7 @@ func (a *AliyunProvider) CreateRecord(ctx context.Context, domain, _ string, req
 		"RR":         req.RR,
 		"Type":       strings.ToUpper(req.Type),
 		"Value":      req.Value,
-		"Line":       defaultLine(req.Line, "default"),
+		"Line":       normalizeAliyunLine(req.Line),
 		"TTL":        strconv.Itoa(ttl),
 	})
 	if err != nil {
@@ -69,7 +69,7 @@ func (a *AliyunProvider) UpdateRecord(ctx context.Context, _, _ string, req Writ
 		"RR":       req.RR,
 		"Type":     strings.ToUpper(req.Type),
 		"Value":    req.Value,
-		"Line":     defaultLine(req.Line, "default"),
+		"Line":     normalizeAliyunLine(req.Line),
 		"TTL":      strconv.Itoa(ttl),
 	})
 	return err
@@ -94,7 +94,7 @@ func (p *DNSPodProvider) CreateRecord(ctx context.Context, domain, _ string, req
 		"Domain":     domain,
 		"SubDomain":  req.RR,
 		"RecordType": strings.ToUpper(req.Type),
-		"RecordLine": defaultLine(req.Line, "默认"),
+		"RecordLine": normalizeDNSPodLine(req.Line),
 		"Value":      req.Value,
 		"TTL":        ttl,
 	})
@@ -125,7 +125,7 @@ func (p *DNSPodProvider) UpdateRecord(ctx context.Context, domain, _ string, req
 		"RecordId":   rid,
 		"SubDomain":  req.RR,
 		"RecordType": strings.ToUpper(req.Type),
-		"RecordLine": defaultLine(req.Line, "默认"),
+		"RecordLine": normalizeDNSPodLine(req.Line),
 		"Value":      req.Value,
 		"TTL":        ttl,
 		"Status":     status,
@@ -228,6 +228,34 @@ func (c *CloudflareProvider) doMutation(ctx context.Context, method, endpoint st
 		return nil, fmt.Errorf("cloudflare %s status %d: %s", method, resp.StatusCode, string(raw))
 	}
 	return raw, nil
+}
+
+func normalizeAliyunLine(v string) string {
+	s := strings.TrimSpace(v)
+	switch strings.ToLower(s) {
+	case "", "默认", "default", "global":
+		return "default"
+	case "电信":
+		return "telecom"
+	case "联通":
+		return "unicom"
+	case "移动":
+		return "mobile"
+	case "海外", "境外":
+		return "oversea"
+	default:
+		return s
+	}
+}
+
+func normalizeDNSPodLine(v string) string {
+	s := strings.TrimSpace(v)
+	switch strings.ToLower(s) {
+	case "", "default", "global", "默认":
+		return "默认"
+	default:
+		return s
+	}
 }
 
 func defaultLine(v, fallback string) string {
