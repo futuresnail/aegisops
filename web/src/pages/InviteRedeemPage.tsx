@@ -115,7 +115,7 @@ export const InviteRedeemPage: React.FC<InviteRedeemPageProps> = ({
                   onChange={(e) => setPasscode(e.target.value.replace(/\D/g, '').slice(0, 6))}
                   placeholder="6 位数字口令"
                   autoFocus
-                  className="w-full rounded-lg border border-slate-300 bg-white py-2.5 pl-10 pr-4 font-mono text-base tracking-[0.3em] text-slate-900 outline-none focus:border-sky-500 dark:border-slate-700 dark:bg-slate-900 dark:text-white"
+                  className="w-full rounded-lg border border-slate-300 bg-white py-2.5 pl-10 pr-4 font-mono text-base tracking-[0.2em] text-slate-900 outline-none placeholder:font-sans placeholder:text-xs placeholder:tracking-normal focus:border-sky-500 dark:border-slate-700 dark:bg-slate-900 dark:text-white"
                 />
               </div>
             </div>

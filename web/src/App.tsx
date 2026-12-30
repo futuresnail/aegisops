@@ -1795,7 +1795,7 @@ export default function App() {
                     value={quickTotp}
                     onChange={(e) => setQuickTotp(e.target.value.replace(/\D/g, '').slice(0, 6))}
                     placeholder="输入 6 位数字（演示可填 628491）"
-                    className="w-full rounded-lg border border-slate-300 bg-white px-3 py-2 font-mono text-sm tracking-[0.25em] text-slate-900 outline-none focus:border-sky-500 dark:border-slate-700 dark:bg-slate-900 dark:text-white"
+                    className="w-full rounded-lg border border-slate-300 bg-white px-3 py-2 font-mono text-sm tracking-[0.18em] text-slate-900 outline-none placeholder:font-sans placeholder:text-xs placeholder:tracking-normal focus:border-sky-500 dark:border-slate-700 dark:bg-slate-900 dark:text-white"
                   />
                   {quickTotpErr && <p className="mt-1 text-rose-500">{quickTotpErr}</p>}
                 </div>

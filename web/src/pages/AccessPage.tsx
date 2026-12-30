@@ -1240,7 +1240,7 @@ AGENT_PROTECTED_PORTS=${portPairs}
                 <input
                   value={previewPasscode}
                   onChange={(e) => setPreviewPasscode(e.target.value)}
-                  className="w-full rounded-lg border border-slate-300 bg-white px-3 py-2 font-mono text-sm tracking-[0.25em] text-slate-900 outline-none dark:border-slate-700 dark:bg-slate-900 dark:text-white"
+                  className="w-full rounded-lg border border-slate-300 bg-white px-3 py-2 font-mono text-sm tracking-[0.18em] text-slate-900 outline-none placeholder:font-sans placeholder:text-xs placeholder:tracking-normal dark:border-slate-700 dark:bg-slate-900 dark:text-white"
                 />
                 {previewErr && <p className="mt-1 text-rose-500">{previewErr}</p>}
               </div>

@@ -500,7 +500,7 @@ export const LoginPage: React.FC<LoginPageProps> = ({
                   onChange={(e) => setTotpCode(e.target.value.replace(/\D/g, '').slice(0, 6))}
                   placeholder="6 位 2FA 口令（首次未绑定可留空）"
                   autoFocus
-                  className="w-full rounded-lg border border-slate-300 bg-white px-4 py-2.5 text-center font-mono text-base tracking-[0.35em] text-slate-900 outline-none focus:border-sky-500 dark:border-slate-700 dark:bg-slate-900 dark:text-white"
+                  className="w-full rounded-lg border border-slate-300 bg-white px-4 py-2.5 text-center font-mono text-base tracking-[0.22em] text-slate-900 outline-none placeholder:font-sans placeholder:text-xs placeholder:tracking-normal focus:border-sky-500 dark:border-slate-700 dark:bg-slate-900 dark:text-white"
                 />
 
                 {totpError && <p className="text-xs text-rose-600 dark:text-rose-400">{totpError}</p>}
@@ -569,7 +569,7 @@ export const LoginPage: React.FC<LoginPageProps> = ({
                     onChange={(e) => setOtpInput(e.target.value.replace(/\D/g, '').slice(0, 6))}
                     placeholder={otpChannel === 'sms' ? '6 位短信验证码' : '6 位邮箱验证码'}
                     autoFocus
-                    className="min-w-0 flex-1 rounded-lg border border-slate-300 bg-white px-3.5 py-2.5 font-mono text-sm tracking-[0.2em] text-slate-900 outline-none focus:border-sky-500 dark:border-slate-700 dark:bg-slate-900 dark:text-white"
+                    className="min-w-0 flex-1 rounded-lg border border-slate-300 bg-white px-3.5 py-2.5 font-mono text-sm tracking-[0.18em] text-slate-900 outline-none placeholder:font-sans placeholder:text-xs placeholder:tracking-normal focus:border-sky-500 dark:border-slate-700 dark:bg-slate-900 dark:text-white"
                   />
                   <button
                     type="button"
