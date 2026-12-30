@@ -353,9 +353,22 @@ else
         tar --no-same-owner -xzf "$TMP_BUNDLE" -C "$WORK_DIR"
         rm -f "$TMP_BUNDLE"
       else
-        command -v git >/dev/null 2>&1 || fatal "未检测到 git，请先安装 git（apt/dnf install -y git）或改选裸机模式。"
-        info "正在拉取项目源码至 ${WORK_DIR} ..."
-        git clone --depth=1 "$REPO_URL" "$WORK_DIR"
+        if command -v git >/dev/null 2>&1; then
+          info "正在拉取项目源码至 ${WORK_DIR} ..."
+          git clone --depth=1 "$REPO_URL" "$WORK_DIR"
+        else
+          ARCHIVE_URL="https://github.com/${REPO_SLUG}/archive/refs/heads/main.tar.gz"
+          info "未检测到 git，自动改用源码压缩包直接下载至 ${WORK_DIR} (${ARCHIVE_URL}) ..."
+          mkdir -p -m 750 "$WORK_DIR"
+          TMP_ARCHIVE="$(mktemp /tmp/aegisops-src.XXXXXX.tar.gz)"
+          curl -fsSL "$ARCHIVE_URL" -o "$TMP_ARCHIVE" || {
+            rm -f "$TMP_ARCHIVE"
+            fatal "下载源码压缩包失败: ${ARCHIVE_URL}"
+          }
+          tar --no-same-owner --strip-components=1 -xzf "$TMP_ARCHIVE" -C "$WORK_DIR"
+          rm -f "$TMP_ARCHIVE"
+          ok "源码压缩包已解压至 ${WORK_DIR}（无需 git）"
+        fi
       fi
     fi
   fi
