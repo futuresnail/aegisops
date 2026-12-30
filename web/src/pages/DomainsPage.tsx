@@ -116,9 +116,14 @@ export const DomainsPage: React.FC<DomainsPageProps> = ({
   const [recRemark, setRecRemark] = useState('');
 
   // Baota-style One-Click Resolve to Current Server Public IP Modal
+  const detectedCenterIp =
+    typeof window !== 'undefined' && /^\d{1,3}(\.\d{1,3}){3}$/.test(window.location.hostname)
+      ? window.location.hostname
+      : '';
   const [showQuickIpModal, setShowQuickIpModal] = useState(false);
   const [quickRR, setQuickRR] = useState('www');
   const [quickNodeId, setQuickNodeId] = useState<number>(nodes[0]?.id ?? 0);
+  const [quickTargetIp, setQuickTargetIp] = useState<string>(() => nodes[0]?.publicIp || detectedCenterIp);
   const [confirmDeleteId, setConfirmDeleteId] = useState<string | null>(null);
 
   // Ticket 33 manual expiry editor
@@ -181,20 +186,21 @@ export const DomainsPage: React.FC<DomainsPageProps> = ({
   const handleQuickResolveSubmit = (e: React.FormEvent) => {
     e.preventDefault();
     if (!selectedDomain || !quickRR.trim()) return;
-    const node = nodes.find((n) => n.id === quickNodeId) ?? nodes[0];
-    if (!node) return;
+    const node = nodes.find((n) => n.id === quickNodeId);
+    const targetIp = quickTargetIp.trim() || node?.publicIp || detectedCenterIp;
+    if (!targetIp) return;
     onSaveRecord(
       selectedDomain.id,
       {
         id: `rec_${Date.now()}`,
         rr: quickRR.trim(),
         type: 'A',
-        value: node.publicIp,
+        value: targetIp,
         line: selectedDomain.provider === 'cloudflare' ? 'global' : '默认',
         ttl: 600,
         enabled: true,
         proxied: false,
-        remark: `一键解析到 ${node.name} (${node.provider})`,
+        remark: node ? `一键解析到 ${node.name} (${node.provider})` : `一键解析到当前服务器 (${targetIp})`,
       },
       false,
     );
@@ -1331,19 +1337,38 @@ export const DomainsPage: React.FC<DomainsPageProps> = ({
               <div>
                 <label className="mb-1.5 flex items-center gap-1.5 text-slate-500">
                   <Server className="h-3.5 w-3.5" />
-                  目标服务器公网 IP（默认当前主节点）
+                  目标服务器公网 IP（默认当前服务器）
                 </label>
                 <select
                   value={quickNodeId}
-                  onChange={(e) => setQuickNodeId(Number(e.target.value))}
-                  className="w-full rounded-lg border border-slate-300 bg-white px-3 py-2 font-mono text-xs text-slate-900 dark:border-slate-700 dark:bg-slate-900 dark:text-white"
+                  onChange={(e) => {
+                    const id = Number(e.target.value);
+                    setQuickNodeId(id);
+                    if (id === 0) {
+                      setQuickTargetIp(detectedCenterIp);
+                    } else {
+                      const picked = nodes.find((n) => n.id === id);
+                      if (picked?.publicIp) setQuickTargetIp(picked.publicIp);
+                    }
+                  }}
+                  className="mb-2 w-full rounded-lg border border-slate-300 bg-white px-3 py-2 font-mono text-xs text-slate-900 dark:border-slate-700 dark:bg-slate-900 dark:text-white"
                 >
+                  <option value={0}>
+                    {detectedCenterIp ? `当前中心端服务器 · ${detectedCenterIp}` : '手动输入目标公网 IP'}
+                  </option>
                   {nodes.map((n) => (
                     <option key={n.id} value={n.id}>
                       {n.name} · {n.publicIp} ({n.provider})
                     </option>
                   ))}
                 </select>
+                <input
+                  value={quickTargetIp}
+                  onChange={(e) => setQuickTargetIp(e.target.value)}
+                  placeholder="输入目标服务器公网 IPv4，如 49.233.15.47"
+                  required
+                  className="w-full rounded-lg border border-slate-300 bg-white px-3 py-2 font-mono text-xs text-slate-900 dark:border-slate-700 dark:bg-slate-900 dark:text-white"
+                />
               </div>
 
               <div className="rounded-lg border border-sky-500/25 bg-sky-500/10 p-3 font-mono text-[11px] text-sky-800 dark:text-cyan-200">
