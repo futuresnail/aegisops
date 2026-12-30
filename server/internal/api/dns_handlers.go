@@ -23,6 +23,7 @@ func (s *Server) registerDNSRoutes(authGroup *gin.RouterGroup) {
 	// Tickets 27-29: Multi-provider read-only DNS accounts & records
 	authGroup.GET("/dns/accounts", s.handleListDNSAccounts)
 	authGroup.POST("/dns/accounts", s.requireAdmin(), s.handleCreateDNSAccount)
+	authGroup.PUT("/dns/accounts/:id/mode", s.requireAdmin(), s.handleUpdateDNSAccountMode)
 	authGroup.DELETE("/dns/accounts/:id", s.requireAdmin(), s.handleDeleteDNSAccount)
 	authGroup.POST("/dns/accounts/:id/test", s.requireAdmin(), s.handleTestDNSAccount)
 
@@ -176,6 +177,39 @@ func (s *Server) handleCreateDNSAccount(c *gin.Context) {
 	acct.AccessKeyID = dns.MaskKey(acct.AccessKeyID)
 	acct.SecretEnc = ""
 	c.JSON(http.StatusCreated, acct)
+}
+
+func (s *Server) handleUpdateDNSAccountMode(c *gin.Context) {
+	user := c.MustGet("user").(*model.User)
+	id, _ := strconv.Atoi(c.Param("id"))
+	var acct model.DNSAccount
+	if err := s.db.First(&acct, id).Error; err != nil {
+		c.JSON(http.StatusNotFound, gin.H{"error": "DNS 账号不存在"})
+		return
+	}
+	var req struct {
+		ReadOnlyOnly bool `json:"read_only_only"`
+	}
+	if err := c.ShouldBindJSON(&req); err != nil {
+		c.JSON(http.StatusBadRequest, gin.H{"error": "参数错误"})
+		return
+	}
+	if err := s.db.Model(&acct).Update("read_only_only", req.ReadOnlyOnly).Error; err != nil {
+		c.JSON(http.StatusInternalServerError, gin.H{"error": "更新账号权限模式失败"})
+		return
+	}
+	modeLabel := "受控读写模式"
+	if req.ReadOnlyOnly {
+		modeLabel = "只读安全模式"
+	}
+	s.db.Create(&model.AuditLog{
+		Actor:    user.Username,
+		Action:   "dns_account_mode_update",
+		Target:   acct.Alias,
+		ClientIP: s.clientIP(c),
+		Detail:   fmt.Sprintf("切换 DNS 账号 %s 为 %s", acct.Alias, modeLabel),
+	})
+	c.JSON(http.StatusOK, gin.H{"id": acct.ID, "read_only_only": req.ReadOnlyOnly})
 }
 
 func (s *Server) handleDeleteDNSAccount(c *gin.Context) {
@@ -399,17 +433,23 @@ func (s *Server) handleSyncDomain(c *gin.Context) {
 		}
 	}
 
-	s.db.Model(&domain).Updates(map[string]any{
-		"record_count":         len(records),
-		"sync_status":          "ok",
-		"sync_error":           "",
-		"last_success_sync_at": &now,
-		"correlation_status":   corr.Status,
-		"matched_node_ids":     strings.Join(idStrs, ","),
-		"correlation_basis":    corr.Basis,
-		"ddos_check_state":     ddosState,
-		"ddos_check_note":      ddosNote,
-	})
+	domain.RecordCount = len(records)
+	domain.SyncStatus = "ok"
+	domain.SyncError = ""
+	domain.LastSuccessSyncAt = &now
+	domain.CorrelationStatus = corr.Status
+	domain.MatchedNodeIDs = strings.Join(idStrs, ",")
+	domain.CorrelationBasis = corr.Basis
+	domain.DDoSCheckState = ddosState
+	domain.DDoSCheckNote = ddosNote
+	if err := s.db.Model(&domain).Select(
+		"RecordCount", "SyncStatus", "SyncError", "LastSuccessSyncAt",
+		"CorrelationStatus", "MatchedNodeIDs", "CorrelationBasis",
+		"DDoSCheckState", "DDoSCheckNote",
+	).Updates(&domain).Error; err != nil {
+		c.JSON(http.StatusInternalServerError, gin.H{"error": "保存域名同步状态失败: " + err.Error()})
+		return
+	}
 	s.db.Create(&model.AuditLog{
 		Actor:    user.Username,
 		Action:   "dns_sync",

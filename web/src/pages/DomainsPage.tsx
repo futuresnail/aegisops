@@ -50,6 +50,7 @@ interface DomainsPageProps {
     manualDomains?: string[],
     credentials?: { accessKeyId: string; secret: string },
   ) => void | Promise<void>;
+  onToggleAccountMode?: (accountId: number, readOnlyOnly: boolean) => void | Promise<void>;
   onSyncDomain: (domainId: number) => void;
   onSaveRecord: (domainId: number, record: DNSRecordItem, isEdit: boolean) => void;
   onToggleRecord: (domainId: number, recordId: string) => void;
@@ -74,6 +75,7 @@ export const DomainsPage: React.FC<DomainsPageProps> = ({
   ddosProfiles,
   failoverPolicies,
   onAddAccount,
+  onToggleAccountMode,
   onSyncDomain,
   onSaveRecord,
   onToggleRecord,
@@ -489,8 +491,17 @@ export const DomainsPage: React.FC<DomainsPageProps> = ({
                               : 'bg-emerald-500/15 text-emerald-700 dark:text-emerald-300'
                           }`}
                         >
-                          {canWriteSelected ? '受控读写模式（可关联主机/高防）' : '只读安全模式'}
+                          {canWriteSelected ? '受控读写模式（可管理解析与 SSL）' : '只读安全模式'}
                         </span>
+                        {selectedAccount && onToggleAccountMode && (
+                          <button
+                            type="button"
+                            onClick={() => onToggleAccountMode(selectedAccount.id, !selectedAccount.readOnlyOnly)}
+                            className="rounded-lg border border-sky-500/35 bg-sky-500/10 px-2 py-0.5 text-[11px] font-medium text-sky-700 transition hover:bg-sky-500/20 dark:text-cyan-300"
+                          >
+                            {canWriteSelected ? '切回只读' : '切换为读写模式'}
+                          </button>
+                        )}
                       </div>
                       <p className="mt-1 text-[11px] text-slate-500 dark:text-slate-400">
                         上次成功同步：{selectedDomain.lastSuccessSyncAt}

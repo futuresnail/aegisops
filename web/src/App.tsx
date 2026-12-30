@@ -228,8 +228,11 @@ export default function App() {
           let recs: DNSRecordItem[] = [];
           if (id > 0) {
             try {
-              const rawRecs = await apiFetch<Record<string, unknown>[]>(`/api/dns/domains/${id}/records`);
-              recs = (rawRecs ?? []).map((r) => ({
+              const rawRecsRes = await apiFetch<
+                Record<string, unknown>[] | { items?: Record<string, unknown>[] }
+              >(`/api/dns/domains/${id}/records`);
+              const rawRecs = Array.isArray(rawRecsRes) ? rawRecsRes : (rawRecsRes?.items ?? []);
+              recs = rawRecs.map((r) => ({
                 id: String(r.provider_record_id ?? r.id ?? ''),
                 rr: String(r.rr ?? '@'),
                 type: String(r.type ?? 'A') as DNSRecordItem['type'],
@@ -1308,6 +1311,26 @@ export default function App() {
                     ...prev,
                   ]);
                   showToast(`已添加 DNS 账号「${acct.alias}」`);
+                }}
+                onToggleAccountMode={async (accountId, readOnlyOnly) => {
+                  if (isLiveMode) {
+                    try {
+                      await apiFetch(`/api/dns/accounts/${accountId}/mode`, {
+                        method: 'PUT',
+                        body: JSON.stringify({ read_only_only: readOnlyOnly }),
+                      });
+                      await refreshLiveClusterData();
+                      showToast(readOnlyOnly ? '已切回只读安全模式' : '已切换为受控读写模式，可直接新增/编辑/删除解析');
+                      return;
+                    } catch (err) {
+                      showToast(`切换权限模式失败：${err instanceof Error ? err.message : '请求失败'}`);
+                      return;
+                    }
+                  }
+                  setDnsAccounts((prev) =>
+                    prev.map((a) => (a.id === accountId ? { ...a, readOnlyOnly } : a)),
+                  );
+                  showToast(readOnlyOnly ? '已切回只读安全模式' : '已切换为受控读写模式');
                 }}
                 onSyncDomain={async (domainId) => {
                   const target = managedDomains.find((d) => d.id === domainId);
