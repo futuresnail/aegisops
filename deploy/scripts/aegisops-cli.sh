@@ -98,6 +98,22 @@ do_restart() {
   fi
 }
 
+do_recover() {
+  local extra_flag=""
+  if [[ "${1:-}" == "--reset-2fa" ]]; then
+    extra_flag="--reset-2fa"
+  fi
+  if [[ "$MODE" == "native" ]]; then
+    set -a
+    # shellcheck disable=SC1090
+    [[ -f "$ENV_FILE" ]] && source "$ENV_FILE"
+    set +a
+    "${WORK_DIR}/bin/aegisops-server" --recover-login ${extra_flag}
+  else
+    dc exec -T server /app/ops-server --recover-login ${extra_flag}
+  fi
+}
+
 cmd="${1:-menu}"
 case "$cmd" in
   info|pass) show_info ;;
@@ -105,6 +121,10 @@ case "$cmd" in
   status) show_status ;;
   logs) show_logs ;;
   restart) do_restart ;;
+  recover)
+    shift || true
+    do_recover "${1:-}"
+    ;;
   upgrade)
     shift || true
     bash "${WORK_DIR}/deploy/upgrade-center.sh" "$@"
@@ -116,15 +136,17 @@ case "$cmd" in
     echo "  3) 查看服务运行状态"
     echo "  4) 查看中心端实时日志"
     echo "  5) 重启中心端服务"
+    echo "  6) 应急恢复登录通道（清除误配的短信/SMTP，恢复 aegisops otp）"
     echo "  0) 退出"
     echo "====================================================================="
-    read -rp "请输入编号 [0-5]: " choice
+    read -rp "请输入编号 [0-6]: " choice
     case "$choice" in
       1) show_info ;;
       2) show_otp ;;
       3) show_status ;;
       4) show_logs ;;
       5) do_restart ;;
+      6) do_recover ;;
       *) exit 0 ;;
     esac
     ;;

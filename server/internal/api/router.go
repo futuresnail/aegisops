@@ -668,7 +668,7 @@ func (s *Server) handleSendLoginSMS(c *gin.Context) {
 			delete(s.smsCodes, user.Username)
 			s.loginMu.Unlock()
 			c.JSON(http.StatusBadGateway, gin.H{
-				"error": "验证码通道投递失败（已配置通道或已启用 2FA 时禁止降级到本地引导码），请检查短信/SMTP 通道配置或网络连通性",
+				"error": "验证码通道投递失败（已配置通道或已启用 2FA 时禁止自动降级到本地引导码）。请检查短信/SMTP 配置；如误配导致无法登录，请在服务器终端执行 aegisops recover 恢复首登引导码",
 			})
 			return
 		}

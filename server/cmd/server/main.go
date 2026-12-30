@@ -3,10 +3,12 @@ package main
 import (
 	"context"
 	"crypto/tls"
+	"flag"
 	"fmt"
 	"log"
 	"net"
 	"net/http"
+	"os"
 	"path/filepath"
 	"strings"
 	"sync"
@@ -85,11 +87,37 @@ func startHTTPRedirectServer(listenAddr, publicBaseURL string) {
 }
 
 func main() {
+	recoverLogin := flag.Bool("recover-login", false, "Clear misconfigured SMS/SMTP channels to restore local bootstrap OTP login")
+	reset2FA := flag.Bool("reset-2fa", false, "Also disable TOTP 2FA for admin accounts when running --recover-login")
+	flag.Parse()
+
 	cfg := config.Load()
 
 	db, err := model.InitDB(cfg.DBDriver, cfg.DBDSN, cfg.DefaultAdminUser, cfg.DefaultAdminPass, cfg.DefaultAdminPhone, cfg.DefaultAdminEmail)
 	if err != nil {
 		log.Fatalf("[FATAL] failed to connect database (%s): %v", cfg.DBDriver, err)
+	}
+
+	if *recoverLogin {
+		if err := db.Where("1 = 1").Delete(&model.EmailReportConfig{}).Error; err != nil {
+			log.Fatalf("clear email_report_configs failed: %v", err)
+		}
+		if err := db.Model(&model.SMSGatewayConfig{}).Where("1 = 1").Update("enabled", false).Error; err != nil {
+			log.Fatalf("disable sms_gateway_configs failed: %v", err)
+		}
+		if err := db.Model(&model.AlertChannel{}).Where("type = ?", "tencent_sms").Update("enabled", false).Error; err != nil {
+			log.Fatalf("disable legacy sms alert_channels failed: %v", err)
+		}
+		if *reset2FA {
+			if err := db.Model(&model.User{}).Where("role = ?", "admin").Update("totp_enabled", false).Error; err != nil {
+				log.Fatalf("reset admin 2fa failed: %v", err)
+			}
+			fmt.Println("[OK] 已重置短信/SMTP 登录通道并解绑管理员 2FA，现在可返回浏览器重新登录并使用 aegisops otp 获取 6 位引导验证码。")
+		} else {
+			fmt.Println("[OK] 已清除误配的 SMTP 邮箱配置并暂停短信网关，现在可返回浏览器重新登录并使用 aegisops otp 获取 6 位引导验证码。")
+			fmt.Println("     （如已开启 2FA 且丢失手机验证器，请执行：aegisops recover --reset-2fa）")
+		}
+		os.Exit(0)
 	}
 
 	hub := ws.NewHub()
