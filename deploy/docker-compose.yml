@@ -80,8 +80,8 @@ services:
     environment:
       OPS_NGINX_RELOAD_TOKEN: ${OPS_NGINX_RELOAD_TOKEN:-}
     ports:
-      - "80:80"
-      - "443:443"
+      - "${OPS_HTTP_PORT:-80}:80"
+      - "${OPS_HTTPS_PORT:-443}:443"
     volumes:
       - ./ssl:/etc/nginx/ssl:ro
     networks:

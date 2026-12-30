@@ -2,11 +2,12 @@
 set -euo pipefail
 
 # ==============================================================================
-# AegisOps 海滩云卫 · 中心端一键安装脚本（默认零依赖裸机极速安装，可选 Docker）
+# AegisOps 海滩云卫 · 中心端一键安装脚本（支持可视化选择 裸机 / Docker + 自动端口避让）
 # 安全基线：
-# 1. 默认 native 模式：直接运行静态 Go 单二进制 + systemd + 原生 HTTPS 热重载，
-#    不强制安装 Docker / Go / Node.js / Nginx，内存占用仅 ~40-60 MB；
-# 2. 可选 --mode docker：通过 Docker Compose 编排（适合已有 Docker 或需内置 MySQL/PG 容器）；
+# 1. 交互式终端下自动弹出可视化部署模式菜单（支持 curl | sudo bash 读取 /dev/tty）；
+#    - 裸机模式 (native)：静态 Go 单二进制 + systemd + 原生 HTTPS，不强制 Docker，~40MB 内存；
+#    - 容器模式 (docker)：Docker Compose 编排，支持内置 MySQL / PostgreSQL；
+# 2. 双模式均自动检测宿主机 80 / 443 端口占用，冲突时明确提示并自动切换空闲端口；
 # 3. 严禁直接 source .env（防止 DSN 括号/&/空格引发 shell 注入或语法错误），严禁打印长期密钥；
 # 4. 严格按实际 OPS_PUBLIC_URL 域名 + --resolve 绑定本地地址并校验可信证书与 API JSON。
 # ==============================================================================
@@ -14,23 +15,28 @@ set -euo pipefail
 RELEASE_VERSION="${AEGIS_VERSION:-v0.1.1}"
 REPO_SLUG="${AEGIS_REPO_SLUG:-futuresnail/aegisops}"
 REPO_URL="${AEGIS_REPO_URL:-https://github.com/${REPO_SLUG}.git}"
-INSTALL_MODE="${AEGIS_INSTALL_MODE:-native}" # native (默认，不强制 Docker) | docker
+INSTALL_MODE="${AEGIS_INSTALL_MODE:-}" # 留空时在交互终端自动弹窗让用户选 native 或 docker
+MODE_EXPLICIT=0
+[[ -n "$INSTALL_MODE" ]] && MODE_EXPLICIT=1
+
 BUNDLE_URL="${AEGIS_BUNDLE_URL:-}"
 BUNDLE_SHA256="${AEGIS_BUNDLE_SHA256:-}"
 INSTALL_DIR="${AEGIS_INSTALL_DIR:-/opt/aegisops}"
 DB_PROFILE="${AEGIS_DB_PROFILE:-}" # 留空默认 SQLite WAL；docker 模式可选 mysql 或 postgres
 PUBLIC_URL_INPUT="${OPS_PUBLIC_URL:-}"
 LISTEN_PORT_INPUT="${AEGIS_PORT:-}"
+HTTP_PORT_INPUT="${AEGIS_HTTP_PORT:-}"
 PREPARE_ONLY=0
 
 while [[ $# -gt 0 ]]; do
   case "$1" in
     --prepare-only) PREPARE_ONLY=1; shift ;;
-    --mode) INSTALL_MODE="${2:-native}"; shift 2 ;;
-    --docker) INSTALL_MODE="docker"; shift ;;
-    --native) INSTALL_MODE="native"; shift ;;
+    --mode) INSTALL_MODE="${2:-native}"; MODE_EXPLICIT=1; shift 2 ;;
+    --docker) INSTALL_MODE="docker"; MODE_EXPLICIT=1; shift ;;
+    --native) INSTALL_MODE="native"; MODE_EXPLICIT=1; shift ;;
     --version) RELEASE_VERSION="${2:-$RELEASE_VERSION}"; shift 2 ;;
     --port) LISTEN_PORT_INPUT="${2:-}"; shift 2 ;;
+    --http-port) HTTP_PORT_INPUT="${2:-}"; shift 2 ;;
     --public-url) PUBLIC_URL_INPUT="${2:-}"; shift 2 ;;
     --db-profile) DB_PROFILE="${2:-}"; shift 2 ;;
     --bundle-url) BUNDLE_URL="${2:-}"; shift 2 ;;
@@ -43,11 +49,6 @@ info()  { printf "\033[1;36m[AegisOps]\033[0m %s\n" "$*"; }
 ok()    { printf "\033[1;32m[  OK  ]\033[0m %s\n" "$*"; }
 warn()  { printf "\033[1;33m[ WARN ]\033[0m %s\n" "$*"; }
 fatal() { printf "\033[1;31m[ FAIL ]\033[0m %s\n" "$*" >&2; exit 1; }
-
-case "$INSTALL_MODE" in
-  native|docker) ;;
-  *) fatal "不支持的安装模式 --mode ${INSTALL_MODE}（可选 native 或 docker）。" ;;
-esac
 
 # 安全读取 .env 键值（绝不执行 source，避免 MySQL 括号/& 与 PostgreSQL 空格导致语法错误）
 read_env_val() {
@@ -120,9 +121,43 @@ port_in_use() {
     ss -tlnH 2>/dev/null | awk '{print $4}' | grep -qE "(^|:)${port}$"
   elif command -v netstat >/dev/null 2>&1; then
     netstat -tln 2>/dev/null | awk '{print $4}' | grep -qE "(^|:)${port}$"
+  elif command -v lsof >/dev/null 2>&1; then
+    lsof -iTCP:"$port" -sTCP:LISTEN -nP >/dev/null 2>&1
   else
     return 1
   fi
+}
+
+port_owner_hint() {
+  local port="$1"
+  if command -v ss >/dev/null 2>&1; then
+    ss -tlnpH 2>/dev/null | awk -v p=":${port}" '$4 ~ (p "$") {print $6; exit}' | sed 's/users:(("//;s/".*//'
+  elif command -v lsof >/dev/null 2>&1; then
+    lsof -iTCP:"$port" -sTCP:LISTEN -nP 2>/dev/null | awk 'NR==2 {print $1; exit}'
+  fi
+}
+
+pick_free_port() {
+  local preferred="$1"
+  shift
+  if ! port_in_use "$preferred"; then
+    echo "$preferred"
+    return 0
+  fi
+  local p
+  for p in "$@"; do
+    if ! port_in_use "$p"; then
+      echo "$p"
+      return 0
+    fi
+  done
+  for p in $(seq 18443 18543); do
+    if ! port_in_use "$p"; then
+      echo "$p"
+      return 0
+    fi
+  done
+  fatal "未能找到可用空闲端口（首选 ${preferred} 及备选端口均已被占用），请通过 --port 手动指定。"
 }
 
 sha256_file() {
@@ -134,14 +169,41 @@ sha256_file() {
   fi
 }
 
-# 若 --prepare-only 且未显式指定模式，保留原有 docker 兼容测试行为
-if [[ "$PREPARE_ONLY" -eq 1 && -z "${AEGIS_INSTALL_MODE:-}" && -f "./deploy/docker-compose.yml" ]]; then
+# 0. 可视化交互式模式选择（当用户未显式传入 --native / --docker / --mode 且存在终端时弹出）
+if [[ "$PREPARE_ONLY" -eq 1 && "$MODE_EXPLICIT" -eq 0 ]]; then
   INSTALL_MODE="docker"
+elif [[ "$MODE_EXPLICIT" -eq 0 ]]; then
+  if [[ -r /dev/tty && -w /dev/tty ]]; then
+    echo "" > /dev/tty
+    echo "========================================================================" > /dev/tty
+    printf "\033[1;36m  AegisOps 海滩云卫 · 中心端安装向导\033[0m\n" > /dev/tty
+    echo "========================================================================" > /dev/tty
+    echo "  请选择部署方式：" > /dev/tty
+    echo "    1) 裸机极速安装 (推荐) — 零依赖单二进制 + systemd + 原生 HTTPS（不强制 Docker，内存 ~40MB）" > /dev/tty
+    echo "    2) Docker Compose 部署 — 容器隔离编排（适合已有 Docker 或需要内置 MySQL/PostgreSQL）" > /dev/tty
+    echo "========================================================================" > /dev/tty
+    printf "  请输入编号 [1-2，直接回车默认 1]: " > /dev/tty
+    MODE_CHOICE=""
+    read -r MODE_CHOICE < /dev/tty || true
+    case "${MODE_CHOICE:-1}" in
+      2|docker|Docker|DOCKER) INSTALL_MODE="docker" ;;
+      1|native|Native|NATIVE|"") INSTALL_MODE="native" ;;
+      *) warn "未识别选项 '${MODE_CHOICE}'，默认使用裸机极速安装 (native)。"; INSTALL_MODE="native" ;;
+    esac
+    ok "已选择部署模式：${INSTALL_MODE}"
+  else
+    INSTALL_MODE="native"
+  fi
 fi
+
+case "$INSTALL_MODE" in
+  native|docker) ;;
+  *) fatal "不支持的安装模式 --mode ${INSTALL_MODE}（可选 native 或 docker）。" ;;
+esac
 
 if [[ "$PREPARE_ONLY" -ne 1 ]]; then
   if [[ "$(id -u)" -ne 0 ]]; then
-    warn "建议使用 root 或 sudo 运行此脚本（写入 /opt/aegisops、systemd 服务与 443 端口需要权限）。"
+    warn "建议使用 root 或 sudo 运行此脚本（写入 /opt/aegisops、systemd 服务与监听端口需要权限）。"
   fi
   command -v curl >/dev/null 2>&1 || fatal "未检测到 curl，请先安装 curl。"
   command -v tar >/dev/null 2>&1 || fatal "未检测到 tar，请先安装 tar。"
@@ -151,16 +213,16 @@ fi
 if [[ "$PREPARE_ONLY" -ne 1 && "$INSTALL_MODE" == "docker" ]]; then
   if ! command -v docker >/dev/null 2>&1; then
     info "Docker 模式：未检测到 Docker，正在尝试自动安装..."
-    curl -fsSL https://get.docker.com | sh || fatal "Docker 自动安装失败（OpenCloudOS/CentOS 可先执行 dnf install -y docker docker-compose-plugin，或改用默认裸机模式 --native）。"
+    curl -fsSL https://get.docker.com | sh || fatal "Docker 自动安装失败（OpenCloudOS/CentOS 可先执行 dnf install -y docker docker-compose-plugin，或改选裸机模式 --native）。"
     systemctl enable --now docker >/dev/null 2>&1 || true
   fi
   if ! docker compose version >/dev/null 2>&1; then
-    fatal "未检测到 docker compose 插件，请安装 docker-compose-plugin 或改用默认裸机模式 --native。"
+    fatal "未检测到 docker compose 插件，请安装 docker-compose-plugin 或改选裸机模式 --native。"
   fi
   ok "Docker 与 Docker Compose 环境就绪"
 fi
 
-# 2. 获取程序包（native 模式优先直接下载预编译单二进制包，10 秒装完；docker 模式拉源码或源码包）
+# 2. 获取程序包（native 模式优先直接下载预编译单二进制包；docker 模式拉源码或源码包）
 if [[ "$INSTALL_MODE" == "native" ]]; then
   ARCH="$(detect_arch)"
   if [[ -x "./bin/aegisops-server" && -f "./deploy/init-secrets.sh" ]]; then
@@ -174,10 +236,10 @@ if [[ "$INSTALL_MODE" == "native" ]]; then
     fi
     info "正在下载 AegisOps ${RELEASE_VERSION} 零依赖裸机发布包 (${ARCH}) ..."
     TMP_BUNDLE="$(mktemp /tmp/aegisops-native.XXXXXX.tar.gz)"
-    curl -fsSL "$BUNDLE_URL" -o "$TMP_BUNDLE" || {
+    if ! curl -fsSL "$BUNDLE_URL" -o "$TMP_BUNDLE"; then
       rm -f "$TMP_BUNDLE"
-      fatal "下载发布包失败: ${BUNDLE_URL}"
-    }
+      fatal "未能下载裸机预编译包: ${BUNDLE_URL}（如尚未发布线上 Release，请通过 --bundle-url 指定本地包地址，或改选 Docker 模式 --docker 从源码构建）。"
+    fi
     if [[ -z "$BUNDLE_SHA256" ]]; then
       TMP_SHA="$(mktemp /tmp/aegisops-native.XXXXXX.sha256)"
       if curl -fsSL "${BUNDLE_URL}.sha256" -o "$TMP_SHA" 2>/dev/null; then
@@ -219,7 +281,7 @@ else
         tar --no-same-owner -xzf "$TMP_BUNDLE" -C "$WORK_DIR"
         rm -f "$TMP_BUNDLE"
       else
-        command -v git >/dev/null 2>&1 || fatal "未检测到 git，请先安装 git 或改用默认裸机模式（无需 git 与 Docker）。"
+        command -v git >/dev/null 2>&1 || fatal "未检测到 git，请先安装 git（apt/dnf install -y git）或改选裸机模式。"
         info "正在拉取项目源码至 ${WORK_DIR} ..."
         git clone --depth=1 "$REPO_URL" "$WORK_DIR"
       fi
@@ -229,15 +291,60 @@ fi
 
 cd "$WORK_DIR"
 
-# 3. 确定对外 HTTPS 访问地址与端口（native 模式自动避让已占用的 443 端口）
-LISTEN_PORT="${LISTEN_PORT_INPUT:-443}"
+# 3. 端口占用自动检测与避让（裸机 & Docker 双模式均生效）
+HTTPS_PORT="${LISTEN_PORT_INPUT:-443}"
+HTTP_PORT="${HTTP_PORT_INPUT:-80}"
+PORT_AUTO_SWITCHED=0
+
 if [[ -n "$PUBLIC_URL_INPUT" ]]; then
   RESOLVED_PUBLIC_URL="${PUBLIC_URL_INPUT%/}"
   URL_STRIP="${RESOLVED_PUBLIC_URL#https://}"
   URL_STRIP="${URL_STRIP#http://}"
   HP="${URL_STRIP%%/*}"
   if [[ "$HP" == *:* ]]; then
-    LISTEN_PORT="${HP##*:}"
+    HTTPS_PORT="${HP##*:}"
+  fi
+fi
+
+if [[ "$PREPARE_ONLY" -ne 1 ]]; then
+  # 检测 HTTPS 端口是否被其他服务占用
+  SELF_OWNED_HTTPS=0
+  if [[ "$INSTALL_MODE" == "native" ]] && systemctl is-active --quiet aegisops-center 2>/dev/null; then
+    SELF_OWNED_HTTPS=1
+  elif [[ "$INSTALL_MODE" == "docker" ]] && docker ps --format '{{.Names}}' 2>/dev/null | grep -qx 'ops-web'; then
+    SELF_OWNED_HTTPS=1
+  fi
+
+  if [[ "$SELF_OWNED_HTTPS" -eq 0 ]] && port_in_use "$HTTPS_PORT"; then
+    OWNER="$(port_owner_hint "$HTTPS_PORT")"
+    NEW_HTTPS_PORT="$(pick_free_port "$HTTPS_PORT" 8443 9443 10443 18443 28443 38443)"
+    warn "检测到宿主机 HTTPS 端口 ${HTTPS_PORT} 已被占用${OWNER:+ (进程: ${OWNER})}，已自动切换 HTTPS 端口为 ${NEW_HTTPS_PORT}！"
+    HTTPS_PORT="$NEW_HTTPS_PORT"
+    PORT_AUTO_SWITCHED=1
+  fi
+
+  # 检测 HTTP 80 端口是否被其他服务占用
+  if [[ "$SELF_OWNED_HTTPS" -eq 0 ]] && port_in_use "$HTTP_PORT"; then
+    OWNER80="$(port_owner_hint "$HTTP_PORT")"
+    if [[ "$INSTALL_MODE" == "docker" ]]; then
+      NEW_HTTP_PORT="$(pick_free_port "$HTTP_PORT" 8080 8880 18080 28080 38080)"
+      warn "检测到宿主机 HTTP 端口 ${HTTP_PORT} 已被占用${OWNER80:+ (进程: ${OWNER80})}，已自动切换容器 HTTP 端口为 ${NEW_HTTP_PORT}！"
+      HTTP_PORT="$NEW_HTTP_PORT"
+    else
+      warn "检测到宿主机 HTTP 端口 ${HTTP_PORT} 已被占用${OWNER80:+ (进程: ${OWNER80})}，裸机模式将自动跳过 80 跳转监听，仅监听 HTTPS 端口 ${HTTPS_PORT}。"
+      HTTP_PORT=""
+    fi
+  fi
+fi
+
+# 构造最终对外 HTTPS 访问地址（确保与实际监听端口完全一致）
+if [[ -n "$PUBLIC_URL_INPUT" ]]; then
+  if [[ "$PORT_AUTO_SWITCHED" -eq 1 ]]; then
+    URL_SCHEME="${RESOLVED_PUBLIC_URL%%://*}"
+    URL_REST="${RESOLVED_PUBLIC_URL#*://}"
+    URL_HOST="${URL_REST%%/*}"
+    URL_HOST="${URL_HOST%%:*}"
+    RESOLVED_PUBLIC_URL="${URL_SCHEME}://${URL_HOST}:${HTTPS_PORT}"
   fi
 else
   PUBLIC_IP=""
@@ -246,17 +353,10 @@ else
   fi
   LOCAL_IP="$(hostname -I 2>/dev/null | awk '{print $1}' || echo '127.0.0.1')"
   ACCESS_HOST="${PUBLIC_IP:-$LOCAL_IP}"
-  if [[ "$INSTALL_MODE" == "native" && "$PREPARE_ONLY" -ne 1 && -z "$LISTEN_PORT_INPUT" ]]; then
-    # 检查 443 是否已被其他进程（如现有 Nginx）占用；若不是本服务自身占用则自动改用 8443
-    if port_in_use 443 && ! systemctl is-active --quiet aegisops-center 2>/dev/null; then
-      LISTEN_PORT="8443"
-      warn "检测到本机 443 端口已被其他服务占用，自动改用 HTTPS 端口 8443（也可通过 --port 指定）。"
-    fi
-  fi
-  if [[ "$LISTEN_PORT" == "443" ]]; then
+  if [[ "$HTTPS_PORT" == "443" ]]; then
     RESOLVED_PUBLIC_URL="https://${ACCESS_HOST}"
   else
-    RESOLVED_PUBLIC_URL="https://${ACCESS_HOST}:${LISTEN_PORT}"
+    RESOLVED_PUBLIC_URL="https://${ACCESS_HOST}:${HTTPS_PORT}"
   fi
 fi
 
@@ -276,10 +376,8 @@ bash deploy/init-secrets.sh --public-url "$RESOLVED_PUBLIC_URL"
 
 ENV_FILE="$WORK_DIR/deploy/.env"
 set_env_val "AEGIS_INSTALL_MODE" "$INSTALL_MODE" "$ENV_FILE"
-if [[ -n "$PUBLIC_URL_INPUT" || "$INSTALL_MODE" == "native" ]]; then
-  if [[ -n "$PUBLIC_URL_INPUT" || -z "$(read_env_val "OPS_PUBLIC_URL" "$ENV_FILE")" ]]; then
-    set_env_val "OPS_PUBLIC_URL" "$RESOLVED_PUBLIC_URL" "$ENV_FILE"
-  fi
+if [[ -n "$PUBLIC_URL_INPUT" || "$PORT_AUTO_SWITCHED" -eq 1 || -z "$(read_env_val "OPS_PUBLIC_URL" "$ENV_FILE")" ]]; then
+  set_env_val "OPS_PUBLIC_URL" "$RESOLVED_PUBLIC_URL" "$ENV_FILE"
 fi
 
 if [[ -z "$(read_env_val "OPS_NGINX_RELOAD_TOKEN" "$ENV_FILE")" ]]; then
@@ -304,20 +402,22 @@ if [[ "$INSTALL_MODE" == "native" ]]; then
     set_env_val "OPS_DB_DSN" "${WORK_DIR}/data/aegisops.db" "$ENV_FILE"
   fi
   set_env_val "OPS_TLS_ENABLE" "true" "$ENV_FILE"
-  set_env_val "OPS_LISTEN_ADDR" ":${LISTEN_PORT}" "$ENV_FILE"
+  set_env_val "OPS_LISTEN_ADDR" ":${HTTPS_PORT}" "$ENV_FILE"
   set_env_val "OPS_SSL_DIR" "${WORK_DIR}/deploy/ssl" "$ENV_FILE"
   set_env_val "OPS_DOWNLOADS_DIR" "${WORK_DIR}/downloads" "$ENV_FILE"
   set_env_val "OPS_UPGRADE_DIR" "${WORK_DIR}/data/upgrades" "$ENV_FILE"
   set_env_val "OPS_WEB_DIR" "${WORK_DIR}/web/dist" "$ENV_FILE"
   set_env_val "OPS_AGENT_SCRIPT_PATH" "${WORK_DIR}/deploy/scripts/install-agent.sh" "$ENV_FILE"
   set_env_val "OPS_BOOTSTRAP_OTP_FILE" "${WORK_DIR}/data/.bootstrap_login_otp" "$ENV_FILE"
-  set_env_val "OPS_NGINX_VERIFY_ADDR" "127.0.0.1:${LISTEN_PORT}" "$ENV_FILE"
-  if [[ "$LISTEN_PORT" == "443" ]] && ! port_in_use 80; then
-    set_env_val "OPS_HTTP_REDIRECT_ADDR" ":80" "$ENV_FILE"
+  set_env_val "OPS_NGINX_VERIFY_ADDR" "127.0.0.1:${HTTPS_PORT}" "$ENV_FILE"
+  if [[ "$HTTPS_PORT" == "443" && -n "$HTTP_PORT" ]]; then
+    set_env_val "OPS_HTTP_REDIRECT_ADDR" ":${HTTP_PORT}" "$ENV_FILE"
   else
     set_env_val "OPS_HTTP_REDIRECT_ADDR" "" "$ENV_FILE"
   fi
 else
+  set_env_val "OPS_HTTP_PORT" "${HTTP_PORT:-80}" "$ENV_FILE"
+  set_env_val "OPS_HTTPS_PORT" "${HTTPS_PORT:-443}" "$ENV_FILE"
   case "$DB_PROFILE" in
     "")
       EXISTING_DRIVER="$(read_env_val "OPS_DB_DRIVER" "$ENV_FILE")"
@@ -395,7 +495,6 @@ fi
 
 # 6. 启动中心端服务
 if [[ "$INSTALL_MODE" == "native" ]]; then
-  # 生成安全加载 .env 的启动封装脚本（逐行导出，绝不 source，彻底避免特殊字符问题）
   cat > "${WORK_DIR}/bin/run-center.sh" <<'EOF'
 #!/usr/bin/env bash
 set -euo pipefail
@@ -443,7 +542,7 @@ EOF
     nohup "${WORK_DIR}/bin/run-center.sh" > "${WORK_DIR}/data/center.log" 2>&1 &
   fi
 else
-  info "正在构建并启动 AegisOps 中心端容器（首次编译约需 1-2 分钟）..."
+  info "正在构建并启动 AegisOps 中心端容器（HTTP=${HTTP_PORT:-80}, HTTPS=${HTTPS_PORT:-443}）..."
   if [[ -n "$EFFECTIVE_COMPOSE_PROFILE" ]]; then
     docker compose --env-file "$ENV_FILE" -f deploy/docker-compose.yml --profile "$EFFECTIVE_COMPOSE_PROFILE" up -d --build
   else
@@ -505,6 +604,9 @@ printf "\033[1;32m  AegisOps 海滩云卫 · 中心端安装并健康校验通�
 echo "========================================================================"
 echo "  运行模式         : ${INSTALL_MODE} ($( [[ "$INSTALL_MODE" == "native" ]] && echo '零依赖裸机 systemd + 原生 HTTPS' || echo 'Docker Compose' ))"
 echo "  访问地址 (HTTPS) : ${EFFECTIVE_PUBLIC_URL}"
+if [[ "$PORT_AUTO_SWITCHED" -eq 1 ]]; then
+  echo "  端口自动避让提示 : 原 443 端口已被占用，已自动切换至 ${HTTPS_PORT}（请确保云防火墙/安全组放行 TCP ${HTTPS_PORT}）"
+fi
 echo "  随机管理员账号   : ${EFFECTIVE_ADMIN_USER}"
 echo "  随机管理员密码   : ${EFFECTIVE_ADMIN_PASS}"
 echo "  数据库引擎       : ${EFFECTIVE_DB_DRIVER:-sqlite}"
