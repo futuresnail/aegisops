@@ -168,36 +168,81 @@ func (s *Server) buildDailySummary() report.DailySummaryData {
 
 func (s *Server) handleTestEmailConfig(c *gin.Context) {
 	var req struct {
-		Recipient string `json:"recipient"`
+		SMTPHost   string `json:"smtp_host"`
+		SMTPPort   int    `json:"smtp_port"`
+		SMTPUser   string `json:"smtp_user"`
+		SMTPPass   string `json:"smtp_pass"`
+		UseTLS     *bool  `json:"use_tls"`
+		Recipient  string `json:"recipient"`
+		Recipients string `json:"recipients"`
 	}
 	_ = c.ShouldBindJSON(&req)
 
-	var cfg model.EmailReportConfig
-	if err := s.db.First(&cfg).Error; err != nil {
-		c.JSON(http.StatusBadRequest, gin.H{"error": "请先保存 SMTP 邮箱配置"})
+	var stored model.EmailReportConfig
+	hasStored := s.db.First(&stored).Error == nil
+
+	host := strings.TrimSpace(req.SMTPHost)
+	if host == "" && hasStored {
+		host = stored.SMTPHost
+	}
+	port := req.SMTPPort
+	if port <= 0 {
+		if hasStored && stored.SMTPPort > 0 {
+			port = stored.SMTPPort
+		} else {
+			port = 465
+		}
+	}
+	user := strings.TrimSpace(req.SMTPUser)
+	if user == "" && hasStored {
+		user = stored.SMTPUser
+	}
+	useTLS := true
+	if req.UseTLS != nil {
+		useTLS = *req.UseTLS
+	} else if hasStored {
+		useTLS = stored.UseTLS
+	}
+
+	pass := strings.TrimSpace(req.SMTPPass)
+	if pass == "" {
+		if !hasStored || strings.TrimSpace(stored.SMTPPassEnc) == "" {
+			c.JSON(http.StatusBadRequest, gin.H{"error": "请输入 SMTP 授权码/密码后再测试"})
+			return
+		}
+		dec, err := crypto.DecryptAESGCM(s.cfg.EncryptKey, stored.SMTPPassEnc)
+		if err != nil {
+			c.JSON(http.StatusInternalServerError, gin.H{"error": "SMTP 授权码解密失败"})
+			return
+		}
+		pass = dec
+	}
+
+	rcptRaw := strings.TrimSpace(req.Recipient)
+	if rcptRaw == "" {
+		rcptRaw = strings.TrimSpace(req.Recipients)
+	}
+	if rcptRaw == "" && hasStored {
+		rcptRaw = stored.Recipients
+	}
+	rcpts := splitEmails(rcptRaw)
+	if host == "" || user == "" || len(rcpts) == 0 {
+		c.JSON(http.StatusBadRequest, gin.H{"error": "请先填写 SMTP 服务器、发件账号与收件人邮箱"})
 		return
 	}
-	pass, err := crypto.DecryptAESGCM(s.cfg.EncryptKey, cfg.SMTPPassEnc)
-	if err != nil {
-		c.JSON(http.StatusInternalServerError, gin.H{"error": "SMTP 授权码解密失败"})
-		return
-	}
-	rcpts := splitEmails(cfg.Recipients)
-	if r := strings.TrimSpace(req.Recipient); r != "" {
-		rcpts = splitEmails(r)
-	}
+
 	if err := report.SendPDFEmail(report.SMTPSettings{
-		Host:       cfg.SMTPHost,
-		Port:       cfg.SMTPPort,
-		User:       cfg.SMTPUser,
+		Host:       host,
+		Port:       port,
+		User:       user,
 		Pass:       pass,
-		UseTLS:     cfg.UseTLS,
+		UseTLS:     useTLS,
 		Recipients: rcpts,
 	}, "[AegisOps] 邮箱通道连通性测试", "这是一封测试邮件，说明您的 SMTP 邮箱与每日 PDF 报告投递配置正常。", "", nil); err != nil {
 		c.JSON(http.StatusBadGateway, gin.H{"error": err.Error()})
 		return
 	}
-	c.JSON(http.StatusOK, gin.H{"ok": true, "message": "测试邮件发送成功，请查收收件箱"})
+	c.JSON(http.StatusOK, gin.H{"ok": true, "message": "测试邮件发送成功，请查收收件箱（确认无误后记得点击「保存邮箱配置」）"})
 }
 
 func (s *Server) handleSendDailyReportNow(c *gin.Context) {

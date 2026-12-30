@@ -1224,7 +1224,14 @@ export const SettingsPage: React.FC<SettingsPageProps> = ({
                     if (isLiveMode) {
                       const res = await apiFetch<{ ok?: boolean; message?: string }>('/api/reports/email-config/test', {
                         method: 'POST',
-                        body: JSON.stringify({ recipient: reportRecipients.trim() }),
+                        body: JSON.stringify({
+                          smtp_host: smtpHost.trim(),
+                          smtp_port: Number(smtpPort) || 465,
+                          smtp_user: smtpUser.trim(),
+                          smtp_pass: smtpPass.includes('•') ? '' : smtpPass.trim(),
+                          use_tls: smtpTls,
+                          recipient: reportRecipients.trim(),
+                        }),
                       });
                       setEmailFeedback({ type: 'ok', text: res.message || '测试邮件发送成功，请查收收件箱' });
                     } else {
