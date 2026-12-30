@@ -50,7 +50,11 @@ export function setUnauthorizedHandler(fn: () => void) {
 
 export async function apiFetch<T>(path: string, init: RequestInit = {}): Promise<T> {
   const controller = new AbortController();
-  const timer = setTimeout(() => controller.abort(), 12000);
+  const timeoutMs =
+    path.startsWith('/api/tls/acme/') || path.startsWith('/api/system/upgrade/')
+      ? 180000
+      : 15000;
+  const timer = setTimeout(() => controller.abort(), timeoutMs);
   const headers: Record<string, string> = {
     'Content-Type': 'application/json',
     ...(init.headers as Record<string, string> | undefined),
