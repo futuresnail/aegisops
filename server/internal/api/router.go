@@ -654,8 +654,8 @@ func (s *Server) handleSendLoginSMS(c *gin.Context) {
 			c.JSON(http.StatusInternalServerError, gin.H{"error": "写入本地引导码文件失败，拒绝假报发送成功: " + err.Error()})
 			return
 		}
-		bootstrapHint = fmt.Sprintf("首次初始化尚未配置短信/邮箱网关，已将一次性 6 位引导码写入受限文件 %s（权限 600），请在服务器/容器内读取", s.cfg.BootstrapOTPFile)
-		maskedTarget = fmt.Sprintf("本地引导码文件 (%s)", s.cfg.BootstrapOTPFile)
+		bootstrapHint = "尚未配置短信/邮箱网关，请在服务器终端执行 aegisops otp 获取 6 位首登验证码"
+		maskedTarget = "命令获取 (aegisops otp)"
 	}
 
 	s.loginMu.Lock()
@@ -694,10 +694,14 @@ func (s *Server) handleLogin(c *gin.Context) {
 	var req struct {
 		Username     string `json:"username" binding:"required"`
 		PreAuthToken string `json:"pre_auth_token" binding:"required"`
-		SMSCode      string `json:"sms_code" binding:"required"`
+		SMSCode      string `json:"sms_code"`
 	}
 	if err := c.ShouldBindJSON(&req); err != nil {
-		c.JSON(http.StatusBadRequest, gin.H{"error": "请先通过图形码与 2FA 验证，再提交手机短信验证码"})
+		c.JSON(http.StatusBadRequest, gin.H{"error": "登录会话已过期，请返回重新完成拼图与 2FA 验证"})
+		return
+	}
+	if strings.TrimSpace(req.SMSCode) == "" {
+		c.JSON(http.StatusBadRequest, gin.H{"error": "请输入 6 位验证码（首次未配置通道请在服务器执行 aegisops otp 获取）"})
 		return
 	}
 

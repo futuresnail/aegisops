@@ -536,7 +536,9 @@ export const LoginPage: React.FC<LoginPageProps> = ({
                     title={maskedTarget}
                     className="min-w-0 truncate font-mono text-[11px] opacity-90"
                   >
-                    {maskedTarget.includes('本地引导码') ? '本地引导码' : maskedTarget}
+                    {maskedTarget.includes('引导码') || maskedTarget.includes('aegisops otp')
+                      ? '终端执行 aegisops otp'
+                      : maskedTarget}
                   </span>
                 </div>
 
@@ -589,9 +591,9 @@ export const LoginPage: React.FC<LoginPageProps> = ({
                 </div>
 
                 {otpHint && (
-                  <p title={otpHint} className="break-words text-xs leading-relaxed text-emerald-600 dark:text-emerald-400">
-                    {otpHint.includes('.bootstrap_login_otp')
-                      ? '未配置短信/邮箱网关，请在服务器执行 aegisops otp 读取 6 位引导码。'
+                  <p className="break-words text-xs leading-relaxed text-emerald-600 dark:text-emerald-400">
+                    {otpHint.includes('.bootstrap_login_otp') || otpHint.includes('aegisops otp')
+                      ? '尚未配置短信/邮箱网关，请在服务器终端执行 aegisops otp 获取 6 位首登验证码。'
                       : otpHint}
                   </p>
                 )}
