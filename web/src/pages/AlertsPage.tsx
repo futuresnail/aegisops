@@ -56,38 +56,43 @@ export const AlertsPage: React.FC<AlertsPageProps> = ({
   const [testedIds, setTestedIds] = useState<Record<number, 'testing' | 'ok'>>({});
 
   // Email & Daily PDF Report state
-  const [smtpHost, setSmtpHost] = useState('smtp.exmail.qq.com');
+  const isDevDemo = import.meta.env.DEV;
+  const [smtpHost, setSmtpHost] = useState(isDevDemo ? 'smtp.exmail.qq.com' : '');
   const [smtpPort, setSmtpPort] = useState(465);
   const [smtpTls, setSmtpTls] = useState(true);
-  const [smtpUser, setSmtpUser] = useState('ops-notify@company.com');
+  const [smtpUser, setSmtpUser] = useState(isDevDemo ? 'ops-notify@company.com' : '');
   const [smtpPass, setSmtpPass] = useState('');
-  const [recipients, setRecipients] = useState('admin@company.com, ops-lead@company.com');
-  const [dailyEnabled, setDailyEnabled] = useState(true);
+  const [recipients, setRecipients] = useState(isDevDemo ? 'admin@company.com, ops-lead@company.com' : '');
+  const [dailyEnabled, setDailyEnabled] = useState(false);
   const [sendTime, setSendTime] = useState('08:00');
   const [sections, setSections] = useState<string[]>(['nodes', 'access', 'backups', 'domains', 'alerts']);
   const [emailTestHint, setEmailTestHint] = useState('');
-  const [reportLogs, setReportLogs] = useState<ReportLogItem[]>([
-    {
-      id: 1,
-      reportDate: '2026-12-29',
-      filename: 'AegisOps-Daily-Report-2026-12-29.pdf',
-      recipients: 'admin@company.com, ops-lead@company.com',
-      sizeKB: '4.2 KB',
-      triggerType: '每日定时',
-      status: '已发送',
-      sentAt: '2026-12-29 08:00:04',
-    },
-    {
-      id: 2,
-      reportDate: '2026-12-28',
-      filename: 'AegisOps-Daily-Report-2026-12-28.pdf',
-      recipients: 'admin@company.com, ops-lead@company.com',
-      sizeKB: '4.1 KB',
-      triggerType: '每日定时',
-      status: '已发送',
-      sentAt: '2026-12-28 08:00:03',
-    },
-  ]);
+  const [reportLogs, setReportLogs] = useState<ReportLogItem[]>(
+    isDevDemo
+      ? [
+          {
+            id: 1,
+            reportDate: '2026-12-29',
+            filename: 'AegisOps-Daily-Report-2026-12-29.pdf',
+            recipients: 'admin@company.com, ops-lead@company.com',
+            sizeKB: '4.2 KB',
+            triggerType: '每日定时',
+            status: '已发送',
+            sentAt: '2026-12-29 08:00:04',
+          },
+          {
+            id: 2,
+            reportDate: '2026-12-28',
+            filename: 'AegisOps-Daily-Report-2026-12-28.pdf',
+            recipients: 'admin@company.com, ops-lead@company.com',
+            sizeKB: '4.1 KB',
+            triggerType: '每日定时',
+            status: '已发送',
+            sentAt: '2026-12-28 08:00:03',
+          },
+        ]
+      : [],
+  );
 
   const firingCount = events.filter((e) => e.status === 'firing').length;
   const filteredEvents = events.filter((e) => statusFilter === 'all' || e.status === statusFilter);

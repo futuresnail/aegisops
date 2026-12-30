@@ -265,6 +265,25 @@ export const NodesPage: React.FC<NodesPageProps> = ({
       <div className="grid grid-cols-1 items-start gap-4 xl:grid-cols-3">
         {/* Node List */}
         <div className="space-y-3 xl:col-span-2">
+          {filtered.length === 0 && (
+            <div className="ops-card flex flex-col items-center justify-center rounded-[10px] px-6 py-14 text-center">
+              <div className="mb-3 flex h-11 w-11 items-center justify-center rounded-xl bg-sky-500/10 text-sky-600 dark:bg-cyan-500/10 dark:text-cyan-400">
+                <Server className="h-5 w-5" />
+              </div>
+              <h4 className="text-sm font-semibold text-slate-900 dark:text-white">尚未纳管任何 Linux 服务器节点</h4>
+              <p className="mt-1.5 max-w-md text-xs leading-relaxed text-slate-500 dark:text-slate-400">
+                点击下方按钮生成一次性安全注册命令，在目标 Linux 服务器运行即可接入（零 Docker，约 15MB 内存，实时监控资源并下发动态零信任放行规则）。
+              </p>
+              <button
+                type="button"
+                onClick={() => setShowAddModal(true)}
+                className="btn-primary mt-4 inline-flex items-center gap-1.5 rounded-lg px-4 py-2 text-xs font-semibold"
+              >
+                <Plus className="h-3.5 w-3.5" />
+                纳管第一台服务器
+              </button>
+            </div>
+          )}
           {filtered.map((node) => {
             const isSelected = selectedNode?.id === node.id;
             const badge = statusBadge(node.status);

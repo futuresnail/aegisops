@@ -677,7 +677,11 @@ export const DomainsPage: React.FC<DomainsPageProps> = ({
                   </div>
                 </div>
               ) : (
-                <div className="py-12 text-center text-xs text-slate-500">请选择左侧域名查看解析记录</div>
+                <div className="py-12 text-center text-xs text-slate-500">
+                  {domains.length === 0
+                    ? '尚未接入任何域名，请点击右上角「添加 DNS 账号」同步或手动指定域名'
+                    : '请选择左侧域名查看解析记录'}
+                </div>
               )}
             </div>
           </div>
@@ -693,10 +697,15 @@ export const DomainsPage: React.FC<DomainsPageProps> = ({
               <div className="flex items-center gap-2">
                 <Shield className="h-4 w-4 text-sky-500 dark:text-cyan-400" />
                 <h3 className="text-sm font-semibold text-slate-900 dark:text-white">
-                  DDoS 高防实例登记（多厂商并存 · 对接工单 24–26）
+                  DDoS 高防实例登记（多厂商并存）
                 </h3>
               </div>
             </div>
+            {ddosProfiles.length === 0 ? (
+              <div className="rounded-lg border border-dashed border-slate-300 py-8 text-center text-xs text-slate-500 dark:border-slate-700">
+                暂未登记高防实例；接入域名并配置高防策略后，将自动巡检是否发生直连源站泄漏。
+              </div>
+            ) : (
             <div className="grid grid-cols-1 gap-3 lg:grid-cols-2">
               {ddosProfiles.map((p) => (
                 <div
@@ -726,6 +735,7 @@ export const DomainsPage: React.FC<DomainsPageProps> = ({
                 </div>
               ))}
             </div>
+            )}
           </div>
 
           {/* Domain -> Node Correlation & DDoS Alignment */}
@@ -962,7 +972,15 @@ export const DomainsPage: React.FC<DomainsPageProps> = ({
         </div>
       )}
 
-      {/* TAB 4: Ticket 34 Read-Only Failover Drill & Rollback */}
+      {/* TAB 4: Failover Drill & Rollback */}
+      {subTab === 'failover' && !activePolicy && (
+        <div className="ops-card rounded-[10px] px-6 py-12 text-center">
+          <h3 className="text-sm font-semibold text-slate-900 dark:text-white">尚未配置 DNS 故障切换演练策略</h3>
+          <p className="mt-1.5 text-xs text-slate-500 dark:text-slate-400">
+            请先添加 DNS 云账号并关联受管域名与高防目标，随后即可在此执行只读演练与回滚校验。
+          </p>
+        </div>
+      )}
       {subTab === 'failover' && activePolicy && (
         <div className="ops-card rounded-[10px] p-5 space-y-5">
           <div className="flex flex-wrap items-center justify-between gap-2 border-b border-slate-200 pb-3 dark:border-slate-800">

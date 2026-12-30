@@ -58,16 +58,45 @@ const DEMO_STATUS: CenterTLSStatusResponse = {
   managed_domains: [],
 };
 
+const EMPTY_LIVE_STATUS: CenterTLSStatusResponse = {
+  config: {
+    id: 0,
+    mode: 'self_signed',
+    domains: '',
+    dns_account_id: 0,
+    managed_domain_id: 0,
+    acme_email: '',
+    acme_env: 'production',
+    acme_tos_agreed: false,
+    auto_renew_enabled: false,
+    renew_before_days: 30,
+    issuer: '加载中...',
+    subject: '',
+    sans: '',
+    fingerprint_sha256: '正在从中心端读取实机证书指纹...',
+    not_before: '',
+    not_after: '',
+    issued_status: 'none',
+    deploy_status: 'none',
+    renew_status: 'idle',
+    last_error: '',
+    consecutive_failures: 0,
+  },
+  revisions: [],
+  dns_accounts: [],
+  managed_domains: [],
+};
+
 export const CenterTLSManager: React.FC<CenterTLSManagerProps> = ({ isLiveMode }) => {
   const [loading, setLoading] = useState(false);
   const [busy, setBusy] = useState(false);
-  const [status, setStatus] = useState<CenterTLSStatusResponse>(DEMO_STATUS);
+  const [status, setStatus] = useState<CenterTLSStatusResponse>(() => (isLiveMode ? EMPTY_LIVE_STATUS : DEMO_STATUS));
   const [modeTab, setModeTab] = useState<'self_signed' | 'upload' | 'acme'>('self_signed');
   const [feedback, setFeedback] = useState<{ type: 'ok' | 'err'; text: string } | null>(null);
   const [copiedFP, setCopiedFP] = useState(false);
 
   // Self-signed form
-  const [selfDomains, setSelfDomains] = useState('ops.example.com');
+  const [selfDomains, setSelfDomains] = useState(() => (isLiveMode ? window.location.hostname : 'ops.example.com'));
 
   // Upload PEM form (private key never persisted in browser storage or echoed)
   const [uploadDomains, setUploadDomains] = useState('');

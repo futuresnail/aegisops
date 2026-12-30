@@ -153,19 +153,24 @@ export default function App() {
   const [backendOnline, setBackendOnline] = useState(false);
   const [apiBannerError, setApiBannerError] = useState<string | null>(null);
   const [loggedInUser, setLoggedInUser] = useState<string | null>(null);
+  const [authChecking, setAuthChecking] = useState<boolean>(() => Boolean(getAuthToken()));
   const [activeTab, setActiveTab] = useState<NavKey>('overview');
   const [selectedNodeId, setSelectedNodeId] = useState<number | undefined>(undefined);
   const [clientIp, setClientIp] = useState(INITIAL_CLIENT_IP);
-  const [nodes, setNodes] = useState<ServerNode[]>(INITIAL_NODES);
-  const [grants, setGrants] = useState<AccessGrant[]>(INITIAL_GRANTS);
-  const [invites, setInvites] = useState<AccessInvite[]>(INITIAL_INVITES);
-  const [protectedApps, setProtectedApps] = useState<ProtectedApp[]>([
-    { id: 'ssh', label: 'SSH', port: 22, builtin: true },
-    { id: 'git', label: 'Git', domain: 'git.yourdomain.com', port: 8443, builtin: true },
-    { id: 'jenkins', label: 'Jenkins', domain: 'jenkins.yourdomain.com', port: 9443, builtin: true },
-    { id: 'grafana', label: 'Grafana 监控', domain: 'grafana.yourdomain.com', port: 3001 },
-  ]);
-  const [backups, setBackups] = useState<BackupJob[]>(INITIAL_BACKUP_JOBS);
+  const [nodes, setNodes] = useState<ServerNode[]>(() => (import.meta.env.DEV ? INITIAL_NODES : []));
+  const [grants, setGrants] = useState<AccessGrant[]>(() => (import.meta.env.DEV ? INITIAL_GRANTS : []));
+  const [invites, setInvites] = useState<AccessInvite[]>(() => (import.meta.env.DEV ? INITIAL_INVITES : []));
+  const [protectedApps, setProtectedApps] = useState<ProtectedApp[]>(() =>
+    import.meta.env.DEV
+      ? [
+          { id: 'ssh', label: 'SSH', port: 22, builtin: true },
+          { id: 'git', label: 'Git', domain: 'git.yourdomain.com', port: 8443, builtin: true },
+          { id: 'jenkins', label: 'Jenkins', domain: 'jenkins.yourdomain.com', port: 9443, builtin: true },
+          { id: 'grafana', label: 'Grafana 监控', domain: 'grafana.yourdomain.com', port: 3001 },
+        ]
+      : [{ id: 'ssh', label: 'SSH', port: 22, builtin: true }],
+  );
+  const [backups, setBackups] = useState<BackupJob[]>(() => (import.meta.env.DEV ? INITIAL_BACKUP_JOBS : []));
   const [alerts, setAlerts] = useState<AlertEvent[]>(INITIAL_ALERT_EVENTS);
   const [alertChannels, setAlertChannels] = useState(INITIAL_ALERT_CHANNELS);
   const [auditLogs, setAuditLogs] = useState<AuditLog[]>(INITIAL_AUDIT_LOGS);
@@ -260,18 +265,22 @@ export default function App() {
     });
 
     (async () => {
-      const alive = await checkBackendHealth();
-      setBackendOnline(alive);
-      if (alive && getAuthToken()) {
-        try {
-          const me = await fetchMe();
-          setLoggedInUser(me.user.username);
-          setClientIp(me.client_ip);
-          setTotpEnabled(me.user.totp_enabled);
-          setLoginOtpChannel(me.user.login_otp_channel || 'sms');
-        } catch {
-          setAuthToken(null);
+      try {
+        const alive = await checkBackendHealth();
+        setBackendOnline(alive);
+        if (alive && getAuthToken()) {
+          try {
+            const me = await fetchMe();
+            setLoggedInUser(me.user.username);
+            setClientIp(me.client_ip);
+            setTotpEnabled(me.user.totp_enabled);
+            setLoginOtpChannel(me.user.login_otp_channel || 'sms');
+          } catch {
+            setAuthToken(null);
+          }
         }
+      } finally {
+        setAuthChecking(false);
       }
     })();
   }, []);
@@ -856,6 +865,17 @@ export default function App() {
           window.history.replaceState({}, '', url.toString());
         }}
       />
+    );
+  }
+
+  if (authChecking) {
+    return (
+      <div className="flex min-h-screen items-center justify-center bg-slate-50 text-slate-600 dark:bg-[#070b14] dark:text-slate-300">
+        <div className="flex items-center gap-2.5 text-xs font-medium">
+          <span className="h-4 w-4 animate-spin rounded-full border-2 border-sky-500 border-t-transparent" />
+          正在恢复安全会话...
+        </div>
+      </div>
     );
   }
 
