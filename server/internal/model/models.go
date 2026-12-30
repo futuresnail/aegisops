@@ -22,7 +22,7 @@ type User struct {
 	Username        string     `gorm:"size:64;uniqueIndex;not null" json:"username"`
 	DisplayName     string     `gorm:"size:64" json:"display_name"`
 	PasswordHash    string     `gorm:"size:255;not null" json:"-"`
-	BoundPhone      string     `gorm:"size:32;not null;default:13800138000" json:"-"` // Immutable via Web API; reset only via server/DB
+	BoundPhone      string     `gorm:"size:32;not null;default:''" json:"bound_phone"` // Configurable by authenticated user with password (+2FA) verification
 	BoundEmail      string     `gorm:"size:128" json:"bound_email"`
 	LoginOTPChannel string     `gorm:"size:16;default:sms" json:"login_otp_channel"` // sms, email
 	Role            string     `gorm:"size:32;default:member" json:"role"`           // admin, member, readonly
@@ -371,6 +371,20 @@ type SystemUpgradeTask struct {
 	UpdatedAt      time.Time `json:"updated_at"`
 }
 
+// SMSGatewayConfig stores real SMS provider credentials (Aliyun / Tencent Cloud / Custom Webhook).
+type SMSGatewayConfig struct {
+	ID                 uint      `gorm:"primaryKey" json:"id"`
+	Enabled            bool      `gorm:"default:false" json:"enabled"`
+	Provider           string    `gorm:"size:32;default:aliyun" json:"provider"` // aliyun, tencent, webhook
+	AccessKeyID        string    `gorm:"size:128" json:"access_key_id"`
+	AccessKeySecretEnc string    `gorm:"type:text" json:"-"`
+	SignName           string    `gorm:"size:128" json:"sign_name"`
+	TemplateCode       string    `gorm:"size:128" json:"template_code"`
+	TencentAppID       string    `gorm:"size:64" json:"tencent_app_id"`
+	WebhookURL         string    `gorm:"size:512" json:"webhook_url"`
+	UpdatedAt          time.Time `json:"updated_at"`
+}
+
 func InitDB(driver, dsn, adminUser, adminPass, adminPhone, adminEmail string) (*gorm.DB, error) {
 	var dialector gorm.Dialector
 	switch strings.ToLower(strings.TrimSpace(driver)) {
@@ -482,6 +496,7 @@ func InitDB(driver, dsn, adminUser, adminPass, adminPhone, adminEmail string) (*
 		&CenterTLSRevision{},
 		&SystemUpgradeTask{},
 		&SiteBranding{},
+		&SMSGatewayConfig{},
 	); err != nil {
 		return nil, err
 	}
@@ -500,15 +515,12 @@ func seedDefaults(db *gorm.DB, adminUser, adminPass, adminPhone, adminEmail stri
 			log.Printf("failed to hash default admin password: %v", err)
 			return
 		}
-		if adminPhone == "" {
-			adminPhone = "13800138000"
-		}
 		admin := User{
 			Username:        adminUser,
 			DisplayName:     "超级管理员",
 			PasswordHash:    hash,
-			BoundPhone:      adminPhone,
-			BoundEmail:      adminEmail,
+			BoundPhone:      strings.TrimSpace(adminPhone),
+			BoundEmail:      strings.TrimSpace(adminEmail),
 			LoginOTPChannel: "sms",
 			Role:            "admin",
 			TOTPSecret:      crypto.GenerateTOTPSecret(),

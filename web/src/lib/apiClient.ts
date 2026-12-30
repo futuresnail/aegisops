@@ -110,6 +110,7 @@ export interface MeResponse {
     display_name: string;
     role: string;
     totp_enabled: boolean;
+    bound_phone?: string;
     bound_email: string;
     login_otp_channel: 'sms' | 'email';
   };
@@ -742,4 +743,83 @@ export async function updateSiteBranding(payload: {
     method: 'PUT',
     body: JSON.stringify(payload),
   });
+}
+
+// --- Contact Binding, Real SMS Gateway & GitHub Version Check ---
+
+export async function updateAdminContact(payload: {
+  current_password: string;
+  totp_code?: string;
+  bound_phone: string;
+  bound_email: string;
+}): Promise<{ bound_phone: string; bound_email: string }> {
+  return apiFetch('/api/auth/contact', {
+    method: 'PUT',
+    body: JSON.stringify(payload),
+  });
+}
+
+export interface SMSGatewayConfigDTO {
+  enabled: boolean;
+  provider: 'aliyun' | 'tencent' | 'webhook';
+  access_key_id: string;
+  access_key_id_raw?: string;
+  has_secret: boolean;
+  sign_name: string;
+  template_code: string;
+  tencent_app_id: string;
+  webhook_url: string;
+  updated_at?: string;
+}
+
+export async function fetchSMSConfig(): Promise<SMSGatewayConfigDTO> {
+  return apiFetch<SMSGatewayConfigDTO>('/api/system/sms');
+}
+
+export async function saveSMSConfig(payload: {
+  enabled: boolean;
+  provider: 'aliyun' | 'tencent' | 'webhook';
+  access_key_id: string;
+  access_key_secret?: string;
+  sign_name: string;
+  template_code: string;
+  tencent_app_id?: string;
+  webhook_url?: string;
+}): Promise<{ ok: boolean; enabled: boolean; provider: string; has_secret: boolean }> {
+  return apiFetch('/api/system/sms', {
+    method: 'PUT',
+    body: JSON.stringify(payload),
+  });
+}
+
+export async function sendTestSMS(payload: {
+  phone: string;
+  provider?: 'aliyun' | 'tencent' | 'webhook';
+  access_key_id?: string;
+  access_key_secret?: string;
+  sign_name?: string;
+  template_code?: string;
+  tencent_app_id?: string;
+  webhook_url?: string;
+}): Promise<{ ok: boolean; message: string }> {
+  return apiFetch('/api/system/sms/test', {
+    method: 'POST',
+    body: JSON.stringify(payload),
+  });
+}
+
+export interface VersionCheckDTO {
+  current_version: string;
+  latest_version: string;
+  has_update: boolean;
+  release_name?: string;
+  release_url: string;
+  release_notes?: string;
+  published_at?: string;
+  checked_at?: string;
+  check_error?: string;
+}
+
+export async function checkLatestVersion(force = false): Promise<VersionCheckDTO> {
+  return apiFetch<VersionCheckDTO>(`/api/system/version/check${force ? '?force=1' : ''}`);
 }

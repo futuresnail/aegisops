@@ -139,8 +139,8 @@ func Load() *Config {
 		OfflineThreshold:  getEnvInt("OPS_OFFLINE_THRESHOLD", 45),
 		DefaultAdminUser:  getEnv("OPS_ADMIN_USER", "admin"),
 		DefaultAdminPass:  adminPass,
-		DefaultAdminPhone: getEnv("OPS_ADMIN_PHONE", "13800138000"),
-		DefaultAdminEmail: getEnv("OPS_ADMIN_EMAIL", "admin@company.com"),
+		DefaultAdminPhone: getEnv("OPS_ADMIN_PHONE", ""),
+		DefaultAdminEmail: getEnv("OPS_ADMIN_EMAIL", ""),
 	}
 }
 

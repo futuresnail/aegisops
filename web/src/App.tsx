@@ -1,8 +1,10 @@
 import React, { Suspense, lazy, useEffect, useRef, useState } from 'react';
 import {
   Activity,
+  ArrowUpCircle,
   Bell,
   DatabaseBackup,
+  ExternalLink,
   FileClock,
   Globe,
   LayoutDashboard,
@@ -50,6 +52,7 @@ import {
   DomainSSLOnboardingStatus,
   apiFetch,
   checkBackendHealth,
+  checkLatestVersion,
   DEFAULT_SITE_BRANDING,
   fetchDomainSSLOnboardingStatus,
   fetchMe,
@@ -71,6 +74,7 @@ import {
   SiteBrandingDTO,
   updateOTPChannel,
   updateSiteBranding,
+  VersionCheckDTO,
 } from './lib/apiClient';
 
 const OverviewPage = lazy(() => import('./pages/OverviewPage').then((m) => ({ default: m.OverviewPage })));
@@ -303,6 +307,8 @@ export default function App() {
             setLoggedInUser(me.user.username);
             setClientIp(me.client_ip);
             setTotpEnabled(me.user.totp_enabled);
+            setBoundPhone(me.user.bound_phone || '');
+            setBoundEmail(me.user.bound_email || '');
             setLoginOtpChannel(me.user.login_otp_channel || 'sms');
           } catch {
             setAuthToken(null);
@@ -334,8 +340,32 @@ export default function App() {
     return () => clearInterval(timer);
   }, [loggedInUser, isLiveMode, refreshIntervalSec]);
 
-  // 2FA & Login OTP Channel state
+  useEffect(() => {
+    if (!loggedInUser || !isLiveMode) return;
+    let cancelled = false;
+    checkLatestVersion()
+      .then((res) => {
+        if (cancelled) return;
+        setVersionInfo(res);
+        if (res.has_update) {
+          const dismissed = localStorage.getItem('aegis_dismissed_version');
+          if (dismissed !== res.latest_version) {
+            setShowUpdateModal(true);
+          }
+        }
+      })
+      .catch(() => {});
+    return () => {
+      cancelled = true;
+    };
+  }, [loggedInUser, isLiveMode]);
+
+  // 2FA, Contact & Version Check state
   const [totpEnabled, setTotpEnabled] = useState(false);
+  const [boundPhone, setBoundPhone] = useState('');
+  const [boundEmail, setBoundEmail] = useState('');
+  const [versionInfo, setVersionInfo] = useState<VersionCheckDTO | null>(null);
+  const [showUpdateModal, setShowUpdateModal] = useState(false);
   const [requireTotpForGrant, setRequireTotpForGrant] = useState(true);
   const [loginOtpChannel, setLoginOtpChannel] = useState<'sms' | 'email'>('sms');
   const [show2FAModal, setShow2FAModal] = useState(false);
@@ -955,6 +985,8 @@ export default function App() {
                 .then((me) => {
                   if (loginToken === getAuthToken()) {
                     setTotpEnabled(Boolean(me.user.totp_enabled));
+                    setBoundPhone(me.user.bound_phone || '');
+                    setBoundEmail(me.user.bound_email || '');
                     setLoginOtpChannel(me.user.login_otp_channel || channel);
                   }
                 })
@@ -1109,6 +1141,38 @@ export default function App() {
               >
                 <LogOut className="h-3 w-3" />
                 退出
+              </button>
+            </div>
+            <div className="mt-2 border-t border-slate-200/70 pt-2 dark:border-slate-800/80">
+              <button
+                type="button"
+                onClick={() => {
+                  if (versionInfo?.has_update) {
+                    setShowUpdateModal(true);
+                  } else {
+                    setSettingsInitialTab('upgrade');
+                    handleNavigate('settings');
+                  }
+                }}
+                className="flex w-full items-center justify-between rounded-md px-1.5 py-1 text-[11px] transition hover:bg-slate-200/60 dark:hover:bg-slate-800/70"
+                title={
+                  versionInfo?.has_update
+                    ? `发现 GitHub 新版本 ${versionInfo.latest_version}，点击查看更新`
+                    : '点击进入系统与节点升级面板'
+                }
+              >
+                <span className="flex items-center gap-1.5 font-mono text-slate-500 dark:text-slate-400">
+                  <ArrowUpCircle className="h-3.5 w-3.5 text-sky-500 dark:text-cyan-400" />
+                  <span>{versionInfo?.current_version || 'v0.1.1'}</span>
+                </span>
+                {versionInfo?.has_update ? (
+                  <span className="inline-flex items-center gap-1 rounded-full bg-rose-500/15 px-1.5 py-0.5 text-[10px] font-semibold text-rose-600 dark:text-rose-300">
+                    <span className="h-1.5 w-1.5 animate-ping rounded-full bg-rose-500" />
+                    新版本 {versionInfo.latest_version}
+                  </span>
+                ) : (
+                  <span className="text-[10px] text-slate-400 dark:text-slate-500">已是最新</span>
+                )}
               </button>
             </div>
           </div>
@@ -1690,6 +1754,13 @@ export default function App() {
                   showToast('已更新站点品牌配置');
                 }}
                 totpEnabled={totpEnabled}
+                boundPhone={boundPhone}
+                boundEmail={boundEmail}
+                onContactUpdated={(phone, email) => {
+                  setBoundPhone(phone);
+                  setBoundEmail(email);
+                  showToast('已更新安全绑定手机号与邮箱');
+                }}
                 requireTotpForGrant={requireTotpForGrant}
                 loginOtpChannel={loginOtpChannel}
                 activeDbLabel={activeDbLabel}
@@ -2071,6 +2142,89 @@ export default function App() {
           showToast(`数据库配置已更新：${nameMap[drv]}（${mode === 'existing' ? '自由接入已有库' : '新建初始化'}）`);
         }}
       />
+
+      {/* First-Entry GitHub New Version Available Modal */}
+      {showUpdateModal && versionInfo?.has_update && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/65 p-4 backdrop-blur-sm">
+          <div className="ops-card w-full max-w-md rounded-[12px] p-6">
+            <div className="flex items-start justify-between gap-3 border-b border-slate-200 pb-3.5 dark:border-slate-800">
+              <div className="flex items-center gap-2.5">
+                <span className="flex h-9 w-9 items-center justify-center rounded-lg bg-rose-500/15 text-rose-500">
+                  <ArrowUpCircle className="h-5 w-5" />
+                </span>
+                <div>
+                  <h3 className="text-sm font-semibold text-slate-900 dark:text-white">
+                    发现新版本 {versionInfo.latest_version}
+                  </h3>
+                  <p className="text-[11px] text-slate-500 dark:text-slate-400">
+                    当前运行版本 <span className="font-mono">{versionInfo.current_version}</span> · GitHub 已发布更新
+                  </p>
+                </div>
+              </div>
+              <button
+                type="button"
+                onClick={() => setShowUpdateModal(false)}
+                className="text-slate-400 hover:text-slate-700 dark:hover:text-white"
+              >
+                <X className="h-4 w-4" />
+              </button>
+            </div>
+
+            <div className="mt-4 space-y-3 text-xs text-slate-600 dark:text-slate-300">
+              {versionInfo.release_name && (
+                <div className="font-semibold text-slate-800 dark:text-slate-100">{versionInfo.release_name}</div>
+              )}
+              {versionInfo.release_notes ? (
+                <div className="max-h-40 overflow-y-auto whitespace-pre-wrap rounded-lg bg-slate-100 p-3 font-mono text-[11px] leading-relaxed text-slate-700 dark:bg-slate-900/90 dark:text-slate-300">
+                  {versionInfo.release_notes}
+                </div>
+              ) : (
+                <p>建议前往「系统设置 → 系统与节点升级」完成中心端与节点 Agent 的平滑升级。</p>
+              )}
+              {versionInfo.release_url && (
+                <a
+                  href={versionInfo.release_url}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  className="inline-flex items-center gap-1 text-sky-600 hover:underline dark:text-cyan-400"
+                >
+                  查看 GitHub Release 更新日志
+                  <ExternalLink className="h-3 w-3" />
+                </a>
+              )}
+            </div>
+
+            <div className="mt-5 flex items-center justify-end gap-2">
+              <button
+                type="button"
+                onClick={() => {
+                  try {
+                    localStorage.setItem('aegis_dismissed_version', versionInfo.latest_version);
+                  } catch {
+                    // ignore
+                  }
+                  setShowUpdateModal(false);
+                }}
+                className="rounded-lg border border-slate-300 px-3.5 py-2 text-xs font-medium text-slate-600 hover:bg-slate-100 dark:border-slate-700 dark:text-slate-300 dark:hover:bg-slate-800"
+              >
+                忽略此版本
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  setShowUpdateModal(false);
+                  setSettingsInitialTab('upgrade');
+                  handleNavigate('settings');
+                }}
+                className="btn-primary inline-flex items-center gap-1.5 rounded-lg px-4 py-2 text-xs font-semibold"
+              >
+                <ArrowUpCircle className="h-3.5 w-3.5" />
+                立即前往升级
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
 
       {/* Toast */}
       {toast && (

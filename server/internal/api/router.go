@@ -1,6 +1,7 @@
 package api
 
 import (
+	"context"
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
@@ -132,6 +133,7 @@ func (s *Server) Router() *gin.Engine {
 		authGroup.POST("/auth/totp/disable", s.handleDisableTOTP)
 		authGroup.POST("/auth/password/change", s.handleChangePassword)
 		authGroup.PUT("/auth/otp-channel", s.handleUpdateOTPChannel)
+		authGroup.PUT("/auth/contact", s.handleUpdateContact)
 		authGroup.GET("/overview", s.handleOverview)
 
 		authGroup.GET("/nodes", s.handleListNodes)
@@ -179,6 +181,12 @@ func (s *Server) Router() *gin.Engine {
 		authGroup.POST("/system/db/test-connection", s.requireAdmin(), s.handleTestDatabaseConnection)
 		// White-label site name & custom logo customization (admin-only write)
 		authGroup.PUT("/system/branding", s.requireAdmin(), s.handleUpdateBranding)
+		// Real SMS Gateway configuration & live test (Aliyun / Tencent Cloud / Webhook)
+		authGroup.GET("/system/sms", s.requireAdmin(), s.handleGetSMSConfig)
+		authGroup.PUT("/system/sms", s.requireAdmin(), s.handleUpdateSMSConfig)
+		authGroup.POST("/system/sms/test", s.requireAdmin(), s.handleTestSMSConfig)
+		// GitHub latest release version check (cached 30 min)
+		authGroup.GET("/system/version/check", s.handleCheckLatestVersion)
 	}
 
 	// Native zero-Docker distribution routes (safe to register unconditionally:
@@ -522,10 +530,6 @@ func (s *Server) handleSendLoginSMS(c *gin.Context) {
 		c.JSON(http.StatusUnauthorized, gin.H{"error": "用户名或密码错误"})
 		return
 	}
-	if user.BoundPhone == "" {
-		c.JSON(http.StatusBadRequest, gin.H{"error": "账号未绑定安全手机号，请联系服务器管理员处理"})
-		return
-	}
 
 	// 3. Verify TOTP 2FA BEFORE sending any SMS (blocks SMS bombing completely)
 	if user.TOTPEnabled && !crypto.VerifyTOTP(user.TOTPSecret, req.TOTPCode) {
@@ -566,23 +570,25 @@ func (s *Server) handleSendLoginSMS(c *gin.Context) {
 	channelConfigured := false
 	bootstrapMode := false
 
-	// Check whether ANY OTP delivery channel (SMS or SMTP) has been initialized in DB
+	// Check whether ANY OTP delivery channel (SMS Gateway, legacy AlertChannel SMS, or SMTP) has been initialized in DB
 	var smsCount int64
 	s.db.Model(&model.AlertChannel{}).Where("type = ? AND enabled = ?", "tencent_sms", true).Count(&smsCount)
+	smsGatewayCfg, hasSMSGateway := s.getSMSGatewayConfig()
+	smsGatewayEnabled := hasSMSGateway && smsGatewayCfg.Enabled
 	var mailCfgCheck model.EmailReportConfig
 	emailConfigured := s.db.First(&mailCfgCheck).Error == nil && strings.TrimSpace(mailCfgCheck.SMTPHost) != ""
-	anyChannelInitialized := smsCount > 0 || emailConfigured
+	anyChannelInitialized := smsCount > 0 || smsGatewayEnabled || emailConfigured
 
 	if channel == "email" {
-		if user.BoundEmail == "" {
-			s.loginMu.Lock()
-			delete(s.smsCodes, user.Username)
-			s.loginMu.Unlock()
-			c.JSON(http.StatusBadRequest, gin.H{"error": "账号未绑定安全邮箱"})
-			return
-		}
 		if emailConfigured {
 			channelConfigured = true
+			if strings.TrimSpace(user.BoundEmail) == "" {
+				s.loginMu.Lock()
+				delete(s.smsCodes, user.Username)
+				s.loginMu.Unlock()
+				c.JSON(http.StatusBadRequest, gin.H{"error": "账号尚未绑定安全邮箱，请先登录后在「系统设置 -> 身份认证与 2FA」中配置"})
+				return
+			}
 			if pass, decErr := crypto.DecryptAESGCM(s.cfg.EncryptKey, mailCfgCheck.SMTPPassEnc); decErr == nil {
 				if sendErr := report.SendPDFEmail(report.SMTPSettings{
 					Host:       mailCfgCheck.SMTPHost,
@@ -595,6 +601,12 @@ func (s *Server) handleSendLoginSMS(c *gin.Context) {
 					delivered = true
 				}
 			}
+		} else if anyChannelInitialized && strings.TrimSpace(user.BoundEmail) == "" {
+			s.loginMu.Lock()
+			delete(s.smsCodes, user.Username)
+			s.loginMu.Unlock()
+			c.JSON(http.StatusBadRequest, gin.H{"error": "账号尚未绑定安全邮箱"})
+			return
 		}
 		parts := strings.Split(user.BoundEmail, "@")
 		if len(parts) == 2 && len(parts[0]) >= 2 {
@@ -603,11 +615,37 @@ func (s *Server) handleSendLoginSMS(c *gin.Context) {
 			maskedTarget = user.BoundEmail
 		}
 	} else {
-		var smsCh model.AlertChannel
-		if err := s.db.Where("type = ? AND enabled = ?", "tencent_sms", true).First(&smsCh).Error; err == nil {
+		if smsGatewayEnabled {
 			channelConfigured = true
-			if sendErr := s.alertEngine.SendToChannel(&smsCh, "P1", "AegisOps 登录验证码", fmt.Sprintf("验证码 %s，5分钟内有效", smsCode)); sendErr == nil {
-				delivered = true
+			if strings.TrimSpace(user.BoundPhone) == "" {
+				s.loginMu.Lock()
+				delete(s.smsCodes, user.Username)
+				s.loginMu.Unlock()
+				c.JSON(http.StatusBadRequest, gin.H{"error": "账号尚未绑定安全手机号，请先通过邮箱通道或管理员协助在「系统设置 -> 身份认证与 2FA」中配置手机号"})
+				return
+			}
+			if decCfg, decErr := s.buildDecryptedSMSConfig(smsGatewayCfg); decErr == nil {
+				ctx, cancel := context.WithTimeout(c.Request.Context(), 12*time.Second)
+				sendErr := alert.SendSMSCode(ctx, decCfg, user.BoundPhone, smsCode)
+				cancel()
+				if sendErr == nil {
+					delivered = true
+				}
+			}
+		} else {
+			var smsCh model.AlertChannel
+			if err := s.db.Where("type = ? AND enabled = ?", "tencent_sms", true).First(&smsCh).Error; err == nil {
+				channelConfigured = true
+				if strings.TrimSpace(user.BoundPhone) == "" {
+					s.loginMu.Lock()
+					delete(s.smsCodes, user.Username)
+					s.loginMu.Unlock()
+					c.JSON(http.StatusBadRequest, gin.H{"error": "账号尚未绑定安全手机号，请先在「系统设置 -> 身份认证与 2FA」中配置手机号"})
+					return
+				}
+				if sendErr := s.alertEngine.SendToChannel(&smsCh, "P1", "AegisOps 登录验证码", fmt.Sprintf("验证码 %s，5分钟内有效", smsCode)); sendErr == nil {
+					delivered = true
+				}
 			}
 		}
 		maskedTarget = user.BoundPhone

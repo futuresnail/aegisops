@@ -27,7 +27,14 @@ import { buildDailyReportPDFBlob, DailyReportSnapshot } from '../lib/pdfReport';
 import { CenterTLSManager } from '../components/CenterTLSManager';
 import { SystemUpgradePanel } from '../components/SystemUpgradePanel';
 import { BrandLogo } from '../components/BrandLogo';
-import { DEFAULT_SITE_BRANDING, SiteBrandingDTO } from '../lib/apiClient';
+import {
+  DEFAULT_SITE_BRANDING,
+  fetchSMSConfig,
+  saveSMSConfig,
+  sendTestSMS,
+  SiteBrandingDTO,
+  updateAdminContact,
+} from '../lib/apiClient';
 import { AlertChannel, NavKey, ThemeMode } from '../types';
 
 type SettingsTab = 'security' | 'tls' | 'upgrade' | 'messaging' | 'database' | 'preferences';
@@ -39,6 +46,9 @@ interface SettingsPageProps {
   branding?: SiteBrandingDTO;
   onSaveBranding?: (next: SiteBrandingDTO) => Promise<void> | void;
   totpEnabled: boolean;
+  boundPhone?: string;
+  boundEmail?: string;
+  onContactUpdated?: (phone: string, email: string) => void;
   requireTotpForGrant: boolean;
   loginOtpChannel: 'sms' | 'email';
   activeDbLabel: string;
@@ -105,6 +115,9 @@ export const SettingsPage: React.FC<SettingsPageProps> = ({
   branding = DEFAULT_SITE_BRANDING,
   onSaveBranding,
   totpEnabled,
+  boundPhone = '',
+  boundEmail = '',
+  onContactUpdated,
   requireTotpForGrant,
   loginOtpChannel,
   activeDbLabel,
@@ -204,26 +217,164 @@ export const SettingsPage: React.FC<SettingsPageProps> = ({
     onSaveSmsConfig(`重要账号 (admin) 已执行强密码随机重置（定期轮换周期：${pwdRotateDays} 天）`);
   };
 
-  // SMS Gateway state
-  const [smsEnabled, setSmsEnabled] = useState(true);
-  const [smsProvider, setSmsProvider] = useState<'tencent' | 'aliyun' | 'disabled'>('tencent');
-  const [smsAppId, setSmsAppId] = useState('1400891204');
-  const [smsSignName, setSmsSignName] = useState('海滩云卫运维');
-  const [smsTemplateId, setSmsTemplateId] = useState('2148902');
-  const [smsSecretId, setSmsSecretId] = useState('AKID••••••••••••48F9');
-  const [smsSecretKey, setSmsSecretKey] = useState('••••••••••••••••••••');
+  // Admin Contact Binding state (user-configured phone & email)
+  const [contactPhone, setContactPhone] = useState(boundPhone);
+  const [contactEmail, setContactEmail] = useState(boundEmail);
+  const [contactPwd, setContactPwd] = useState('');
+  const [contactTotp, setContactTotp] = useState('');
+  const [contactSaving, setContactSaving] = useState(false);
+  const [contactMsg, setContactMsg] = useState<{ type: 'ok' | 'err'; text: string } | null>(null);
+
+  useEffect(() => {
+    setContactPhone(boundPhone);
+    setContactEmail(boundEmail);
+  }, [boundPhone, boundEmail]);
+
+  const handleSaveContact = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!contactPwd.trim()) {
+      setContactMsg({ type: 'err', text: '请输入当前管理员密码后再保存' });
+      return;
+    }
+    setContactSaving(true);
+    setContactMsg(null);
+    try {
+      if (isLiveMode) {
+        const res = await updateAdminContact({
+          current_password: contactPwd,
+          totp_code: contactTotp.trim() || undefined,
+          bound_phone: contactPhone.trim(),
+          bound_email: contactEmail.trim(),
+        });
+        onContactUpdated?.(res.bound_phone, res.bound_email);
+      } else {
+        onContactUpdated?.(contactPhone.trim(), contactEmail.trim());
+      }
+      setContactPwd('');
+      setContactTotp('');
+      setContactMsg({ type: 'ok', text: '安全绑定手机号与邮箱已保存生效' });
+    } catch (err) {
+      setContactMsg({ type: 'err', text: err instanceof Error ? err.message : '保存联系方式失败' });
+    } finally {
+      setContactSaving(false);
+    }
+  };
+
+  // SMS Gateway state (real Aliyun / Tencent Cloud / Webhook)
+  const [smsEnabled, setSmsEnabled] = useState(false);
+  const [smsProvider, setSmsProvider] = useState<'aliyun' | 'tencent' | 'webhook'>('aliyun');
+  const [smsAppId, setSmsAppId] = useState('');
+  const [smsSignName, setSmsSignName] = useState('');
+  const [smsTemplateId, setSmsTemplateId] = useState('');
+  const [smsSecretId, setSmsSecretId] = useState('');
+  const [smsSecretKey, setSmsSecretKey] = useState('');
+  const [smsHasSecret, setSmsHasSecret] = useState(false);
+  const [smsWebhookUrl, setSmsWebhookUrl] = useState('');
   const [showSmsSecret, setShowSmsSecret] = useState(false);
-  const [smsTestMsg, setSmsTestMsg] = useState('');
+  const [smsTestPhone, setSmsTestPhone] = useState(boundPhone);
+  const [smsSaving, setSmsSaving] = useState(false);
+  const [smsTesting, setSmsTesting] = useState(false);
+  const [smsFeedback, setSmsFeedback] = useState<{ type: 'ok' | 'err'; text: string } | null>(null);
+
+  useEffect(() => {
+    if (boundPhone && !smsTestPhone) {
+      setSmsTestPhone(boundPhone);
+    }
+  }, [boundPhone]);
+
+  useEffect(() => {
+    if (!isLiveMode) return;
+    let cancelled = false;
+    fetchSMSConfig()
+      .then((cfg) => {
+        if (cancelled) return;
+        setSmsEnabled(Boolean(cfg.enabled));
+        if (cfg.provider === 'aliyun' || cfg.provider === 'tencent' || cfg.provider === 'webhook') {
+          setSmsProvider(cfg.provider);
+        }
+        setSmsAppId(cfg.tencent_app_id || '');
+        setSmsSignName(cfg.sign_name || '');
+        setSmsTemplateId(cfg.template_code || '');
+        setSmsSecretId(cfg.access_key_id_raw || cfg.access_key_id || '');
+        setSmsHasSecret(Boolean(cfg.has_secret));
+        setSmsWebhookUrl(cfg.webhook_url || '');
+      })
+      .catch(() => {});
+    return () => {
+      cancelled = true;
+    };
+  }, [isLiveMode]);
+
+  const handleSaveSmsGateway = async () => {
+    setSmsSaving(true);
+    setSmsFeedback(null);
+    try {
+      if (isLiveMode) {
+        const res = await saveSMSConfig({
+          enabled: smsEnabled,
+          provider: smsProvider,
+          access_key_id: smsSecretId.trim(),
+          access_key_secret: smsSecretKey.trim() || undefined,
+          sign_name: smsSignName.trim(),
+          template_code: smsTemplateId.trim(),
+          tencent_app_id: smsAppId.trim(),
+          webhook_url: smsWebhookUrl.trim(),
+        });
+        setSmsHasSecret(res.has_secret);
+        setSmsSecretKey('');
+      }
+      const summary = smsEnabled
+        ? `更新真实短信网关配置（${smsProvider} · 签名 ${smsSignName || '未填'} · 模板 ${smsTemplateId || '未填'}）`
+        : '已关闭短信网关';
+      onSaveSmsConfig(summary);
+      setSmsFeedback({ type: 'ok', text: '短信网关配置已加密保存至服务端' });
+    } catch (err) {
+      setSmsFeedback({ type: 'err', text: err instanceof Error ? err.message : '保存短信网关配置失败' });
+    } finally {
+      setSmsSaving(false);
+    }
+  };
+
+  const handleSendTestSms = async () => {
+    const phone = smsTestPhone.trim();
+    if (!phone) {
+      setSmsFeedback({ type: 'err', text: '请先输入测试接收手机号' });
+      return;
+    }
+    setSmsTesting(true);
+    setSmsFeedback(null);
+    try {
+      if (isLiveMode) {
+        const res = await sendTestSMS({
+          phone,
+          provider: smsProvider,
+          access_key_id: smsSecretId.trim(),
+          access_key_secret: smsSecretKey.trim() || undefined,
+          sign_name: smsSignName.trim(),
+          template_code: smsTemplateId.trim(),
+          tencent_app_id: smsAppId.trim(),
+          webhook_url: smsWebhookUrl.trim(),
+        });
+        setSmsFeedback({ type: 'ok', text: res.message || `测试短信已发送至 ${phone}` });
+      } else {
+        setSmsFeedback({ type: 'ok', text: `本地演示模式：请连接真实后端后向 ${phone} 发送真实短信` });
+      }
+    } catch (err) {
+      setSmsFeedback({ type: 'err', text: err instanceof Error ? err.message : '发送测试短信失败' });
+    } finally {
+      setSmsTesting(false);
+    }
+  };
 
   // Email & Daily PDF state
-  const [smtpHost, setSmtpHost] = useState('smtp.exmail.qq.com');
+  const [smtpHost, setSmtpHost] = useState('');
   const [smtpPort, setSmtpPort] = useState('465');
   const [smtpTls, setSmtpTls] = useState(true);
-  const [smtpUser, setSmtpUser] = useState('ops-alerts@example.com');
-  const [smtpPass, setSmtpPass] = useState('••••••••••••••••');
+  const [smtpUser, setSmtpUser] = useState('');
+  const [smtpPass, setSmtpPass] = useState('');
   const [showSmtpPass, setShowSmtpPass] = useState(false);
-  const [reportRecipients, setReportRecipients] = useState('admin@example.com, secops@example.com');
-  const [dailyPdfEnabled, setDailyPdfEnabled] = useState(true);
+  const [reportRecipients, setReportRecipients] = useState(boundEmail || '');
+  const [dailyPdfEnabled, setDailyPdfEnabled] = useState(false);
   const [dailyPdfTime, setDailyPdfTime] = useState('08:00');
   const [emailStatusMsg, setEmailStatusMsg] = useState('');
 
@@ -475,7 +626,9 @@ export const SettingsPage: React.FC<SettingsPageProps> = ({
                   <Smartphone className="h-4 w-4 shrink-0" />
                   <div>
                     <div className="text-xs font-semibold">手机短信验证码</div>
-                    <div className="text-[10px] opacity-80">绑定至安全手机号（数据库级锁定）</div>
+                    <div className="text-[10px] opacity-80">
+                      {boundPhone ? `已绑定：${boundPhone}` : '尚未绑定手机号（请先在下方设置）'}
+                    </div>
                   </div>
                 </button>
                 <button
@@ -490,11 +643,86 @@ export const SettingsPage: React.FC<SettingsPageProps> = ({
                   <Mail className="h-4 w-4 shrink-0" />
                   <div>
                     <div className="text-xs font-semibold">邮箱验证码</div>
-                    <div className="text-[10px] opacity-80">通过 SMTP 邮箱发送，免短信网关</div>
+                    <div className="text-[10px] opacity-80">
+                      {boundEmail ? `已绑定：${boundEmail}` : '尚未绑定邮箱（请先在下方设置）'}
+                    </div>
                   </div>
                 </button>
               </div>
             </div>
+
+            {/* Bound Phone & Email Configuration */}
+            <form onSubmit={handleSaveContact} className="rounded-lg border border-slate-200/80 p-4 space-y-3 dark:border-slate-800">
+              <div>
+                <div className="text-xs font-semibold text-slate-800 dark:text-slate-200">
+                  安全绑定手机号与邮箱
+                </div>
+                <p className="mt-0.5 text-[11px] text-slate-500 dark:text-slate-400">
+                  系统不预置任何默认手机号或邮箱；请手动绑定您的真实联系方式，用于接收登录验证码与告警通知。
+                </p>
+              </div>
+              <div className="grid grid-cols-1 gap-2.5 text-xs sm:grid-cols-2">
+                <label className="space-y-1">
+                  <span className="text-slate-500 dark:text-slate-400">安全手机号</span>
+                  <input
+                    value={contactPhone}
+                    onChange={(e) => setContactPhone(e.target.value)}
+                    placeholder="如 138xxxxxxxx 或 +86138xxxxxxxx"
+                    className="w-full rounded-lg border border-slate-300 bg-white px-3 py-2 font-mono text-slate-900 outline-none focus:border-sky-500 dark:border-slate-700 dark:bg-slate-900 dark:text-white"
+                  />
+                </label>
+                <label className="space-y-1">
+                  <span className="text-slate-500 dark:text-slate-400">安全邮箱</span>
+                  <input
+                    type="email"
+                    value={contactEmail}
+                    onChange={(e) => setContactEmail(e.target.value)}
+                    placeholder="如 ops@yourdomain.com"
+                    className="w-full rounded-lg border border-slate-300 bg-white px-3 py-2 font-mono text-slate-900 outline-none focus:border-sky-500 dark:border-slate-700 dark:bg-slate-900 dark:text-white"
+                  />
+                </label>
+                <label className={`space-y-1 ${totpEnabled ? '' : 'sm:col-span-2'}`}>
+                  <span className="text-slate-500 dark:text-slate-400">验证当前管理员密码 *</span>
+                  <input
+                    type="password"
+                    value={contactPwd}
+                    onChange={(e) => setContactPwd(e.target.value)}
+                    placeholder="输入当前登录密码以确认修改"
+                    className="w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-slate-900 outline-none focus:border-sky-500 dark:border-slate-700 dark:bg-slate-900 dark:text-white"
+                  />
+                </label>
+                {totpEnabled && (
+                  <label className="space-y-1">
+                    <span className="text-slate-500 dark:text-slate-400">6 位 2FA 动态口令 *</span>
+                    <input
+                      value={contactTotp}
+                      onChange={(e) => setContactTotp(e.target.value.replace(/\D/g, '').slice(0, 6))}
+                      placeholder="输入 6 位 2FA 验证码"
+                      className="w-full rounded-lg border border-slate-300 bg-white px-3 py-2 font-mono text-slate-900 outline-none focus:border-sky-500 dark:border-slate-700 dark:bg-slate-900 dark:text-white"
+                    />
+                  </label>
+                )}
+              </div>
+              {contactMsg && (
+                <div
+                  className={`rounded-lg px-3 py-2 text-xs ${
+                    contactMsg.type === 'ok'
+                      ? 'bg-emerald-500/10 text-emerald-700 dark:text-emerald-300'
+                      : 'bg-rose-500/10 text-rose-700 dark:text-rose-300'
+                  }`}
+                >
+                  {contactMsg.text}
+                </div>
+              )}
+              <button
+                type="submit"
+                disabled={contactSaving}
+                className="btn-primary inline-flex items-center gap-1.5 rounded-lg px-3.5 py-2 text-xs font-semibold disabled:opacity-50"
+              >
+                <Save className="h-3.5 w-3.5" />
+                {contactSaving ? '保存中...' : '保存安全联系方式'}
+              </button>
+            </form>
           </section>
 
           <section className="ops-card rounded-[10px] p-5 space-y-4">
@@ -642,9 +870,9 @@ export const SettingsPage: React.FC<SettingsPageProps> = ({
             <div className="grid grid-cols-3 gap-2">
               {(
                 [
-                  { k: 'tencent', label: '腾讯云 SMS' },
                   { k: 'aliyun', label: '阿里云 SMS' },
-                  { k: 'disabled', label: '不使用短信' },
+                  { k: 'tencent', label: '腾讯云 SMS' },
+                  { k: 'webhook', label: '自定义 Webhook' },
                 ] as const
               ).map((p) => (
                 <button
@@ -652,7 +880,7 @@ export const SettingsPage: React.FC<SettingsPageProps> = ({
                   type="button"
                   onClick={() => {
                     setSmsProvider(p.k);
-                    setSmsEnabled(p.k !== 'disabled');
+                    setSmsFeedback(null);
                   }}
                   className={`rounded-lg border py-2 text-xs font-medium transition ${
                     smsProvider === p.k
@@ -665,47 +893,73 @@ export const SettingsPage: React.FC<SettingsPageProps> = ({
               ))}
             </div>
 
-            {smsEnabled && smsProvider !== 'disabled' && (
-              <div className="grid grid-cols-1 gap-3 text-xs sm:grid-cols-2">
-                <label className="space-y-1">
-                  <span className="text-slate-500 dark:text-slate-400">SDK AppID</span>
+            {smsProvider === 'webhook' ? (
+              <div className="space-y-3 text-xs">
+                <label className="block space-y-1">
+                  <span className="text-slate-500 dark:text-slate-400">短信 Webhook 地址 (POST JSON: phone, code)</span>
                   <input
-                    value={smsAppId}
-                    onChange={(e) => setSmsAppId(e.target.value)}
+                    value={smsWebhookUrl}
+                    onChange={(e) => setSmsWebhookUrl(e.target.value)}
+                    placeholder="https://sms-gateway.yourdomain.com/send"
                     className="w-full rounded-lg border border-slate-300 bg-white px-3 py-2 font-mono text-slate-900 outline-none focus:border-sky-500 dark:border-slate-700 dark:bg-slate-900 dark:text-white"
                   />
                 </label>
+              </div>
+            ) : (
+              <div className="grid grid-cols-1 gap-3 text-xs sm:grid-cols-2">
+                {smsProvider === 'tencent' && (
+                  <label className="space-y-1 sm:col-span-2">
+                    <span className="text-slate-500 dark:text-slate-400">腾讯云 SmsSdkAppId *</span>
+                    <input
+                      value={smsAppId}
+                      onChange={(e) => setSmsAppId(e.target.value)}
+                      placeholder="例如 1400xxxxxx"
+                      className="w-full rounded-lg border border-slate-300 bg-white px-3 py-2 font-mono text-slate-900 outline-none focus:border-sky-500 dark:border-slate-700 dark:bg-slate-900 dark:text-white"
+                    />
+                  </label>
+                )}
                 <label className="space-y-1">
-                  <span className="text-slate-500 dark:text-slate-400">短信签名名称</span>
+                  <span className="text-slate-500 dark:text-slate-400">短信签名名称 (SignName) *</span>
                   <input
                     value={smsSignName}
                     onChange={(e) => setSmsSignName(e.target.value)}
+                    placeholder="云平台已审核通过的签名"
                     className="w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-slate-900 outline-none focus:border-sky-500 dark:border-slate-700 dark:bg-slate-900 dark:text-white"
                   />
                 </label>
                 <label className="space-y-1">
-                  <span className="text-slate-500 dark:text-slate-400">验证码模板 ID</span>
+                  <span className="text-slate-500 dark:text-slate-400">
+                    {smsProvider === 'aliyun' ? '模板 Code (如 SMS_123456) *' : '模板 ID (TemplateId) *'}
+                  </span>
                   <input
                     value={smsTemplateId}
                     onChange={(e) => setSmsTemplateId(e.target.value)}
+                    placeholder={smsProvider === 'aliyun' ? 'SMS_123456789' : '2148902'}
                     className="w-full rounded-lg border border-slate-300 bg-white px-3 py-2 font-mono text-slate-900 outline-none focus:border-sky-500 dark:border-slate-700 dark:bg-slate-900 dark:text-white"
                   />
                 </label>
                 <label className="space-y-1">
-                  <span className="text-slate-500 dark:text-slate-400">SecretId / AccessKey</span>
+                  <span className="text-slate-500 dark:text-slate-400">
+                    {smsProvider === 'aliyun' ? 'AccessKey ID *' : 'SecretId *'}
+                  </span>
                   <input
                     value={smsSecretId}
                     onChange={(e) => setSmsSecretId(e.target.value)}
+                    placeholder={smsProvider === 'aliyun' ? 'LTAI5t...' : 'AKID...'}
                     className="w-full rounded-lg border border-slate-300 bg-white px-3 py-2 font-mono text-slate-900 outline-none focus:border-sky-500 dark:border-slate-700 dark:bg-slate-900 dark:text-white"
                   />
                 </label>
-                <label className="space-y-1 sm:col-span-2">
-                  <span className="text-slate-500 dark:text-slate-400">SecretKey（已加密保存）</span>
+                <label className="space-y-1">
+                  <span className="text-slate-500 dark:text-slate-400">
+                    {smsProvider === 'aliyun' ? 'AccessKey Secret' : 'SecretKey'}
+                    {smsHasSecret ? '（已加密保存，留空不改）' : ' *'}
+                  </span>
                   <div className="relative">
                     <input
                       type={showSmsSecret ? 'text' : 'password'}
                       value={smsSecretKey}
                       onChange={(e) => setSmsSecretKey(e.target.value)}
+                      placeholder={smsHasSecret ? '已加密存储，如需替换请重新输入' : '服务端 AES-256-GCM 加密存储'}
                       className="w-full rounded-lg border border-slate-300 bg-white px-3 py-2 pr-9 font-mono text-slate-900 outline-none focus:border-sky-500 dark:border-slate-700 dark:bg-slate-900 dark:text-white"
                     />
                     <button
@@ -720,35 +974,51 @@ export const SettingsPage: React.FC<SettingsPageProps> = ({
               </div>
             )}
 
-            {smsTestMsg && (
-              <div className="rounded-lg bg-emerald-500/10 px-3 py-2 text-xs text-emerald-700 dark:text-emerald-300">
-                {smsTestMsg}
+            {/* Real Test SMS Phone Input */}
+            <div className="rounded-lg border border-slate-200/80 bg-slate-50/70 p-3 dark:border-slate-800 dark:bg-slate-900/50">
+              <div className="mb-1.5 text-[11px] font-medium text-slate-600 dark:text-slate-300">
+                真实发送测试（将向下方手机号发送一条 6 位随机验证码）
+              </div>
+              <div className="flex flex-col gap-2 sm:flex-row">
+                <input
+                  value={smsTestPhone}
+                  onChange={(e) => setSmsTestPhone(e.target.value)}
+                  placeholder="请输入接收测试短信的手机号（如 138xxxxxxxx）"
+                  className="flex-1 rounded-lg border border-slate-300 bg-white px-3 py-2 font-mono text-xs text-slate-900 outline-none focus:border-sky-500 dark:border-slate-700 dark:bg-slate-900 dark:text-white"
+                />
+                <button
+                  type="button"
+                  disabled={smsTesting}
+                  onClick={handleSendTestSms}
+                  className="inline-flex shrink-0 items-center justify-center gap-1.5 rounded-lg border border-sky-500/40 bg-sky-500/10 px-3.5 py-2 text-xs font-semibold text-sky-700 hover:bg-sky-500/20 disabled:opacity-40 dark:border-cyan-500/40 dark:bg-cyan-500/10 dark:text-cyan-300"
+                >
+                  <Send className="h-3.5 w-3.5" />
+                  {smsTesting ? '发送中...' : '发送测试短信'}
+                </button>
+              </div>
+            </div>
+
+            {smsFeedback && (
+              <div
+                className={`rounded-lg px-3 py-2 text-xs ${
+                  smsFeedback.type === 'ok'
+                    ? 'bg-emerald-500/10 text-emerald-700 dark:text-emerald-300'
+                    : 'bg-rose-500/10 text-rose-700 dark:text-rose-300'
+                }`}
+              >
+                {smsFeedback.text}
               </div>
             )}
 
             <div className="flex flex-wrap gap-2 pt-1">
               <button
                 type="button"
-                onClick={() => {
-                  const summary = smsEnabled
-                    ? `更新短信网关配置（${smsProvider} · 签名 ${smsSignName} · 模板 ${smsTemplateId}）`
-                    : '已关闭短信网关，登录验证码自动切换至邮箱通道';
-                  onSaveSmsConfig(summary);
-                  setSmsTestMsg('短信网关配置已保存');
-                }}
-                className="btn-primary inline-flex items-center gap-1.5 rounded-lg px-4 py-2 text-xs font-semibold"
+                disabled={smsSaving}
+                onClick={handleSaveSmsGateway}
+                className="btn-primary inline-flex items-center gap-1.5 rounded-lg px-4 py-2 text-xs font-semibold disabled:opacity-50"
               >
                 <Save className="h-3.5 w-3.5" />
-                保存短信配置
-              </button>
-              <button
-                type="button"
-                disabled={!smsEnabled}
-                onClick={() => setSmsTestMsg('测试短信指令已提交至短信网关（脱敏模拟校验通过）')}
-                className="inline-flex items-center gap-1.5 rounded-lg border border-slate-300 px-3.5 py-2 text-xs font-medium text-slate-700 hover:bg-slate-50 disabled:opacity-40 dark:border-slate-700 dark:text-slate-300 dark:hover:bg-slate-800"
-              >
-                <Send className="h-3.5 w-3.5" />
-                发送测试短信
+                {smsSaving ? '保存中...' : '保存短信配置'}
               </button>
             </div>
           </section>

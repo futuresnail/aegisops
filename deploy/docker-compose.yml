@@ -58,8 +58,8 @@ services:
       OPS_TRUSTED_PROXIES: ${OPS_TRUSTED_PROXIES:-127.0.0.1,::1,172.30.240.10}
       OPS_ADMIN_USER: ${OPS_ADMIN_USER:-admin}
       OPS_ADMIN_PASS: ${OPS_ADMIN_PASS:?OPS_ADMIN_PASS is required}
-      OPS_ADMIN_PHONE: ${OPS_ADMIN_PHONE:-13800138000}
-      OPS_ADMIN_EMAIL: ${OPS_ADMIN_EMAIL:-admin@company.com}
+      OPS_ADMIN_PHONE: ${OPS_ADMIN_PHONE:-}
+      OPS_ADMIN_EMAIL: ${OPS_ADMIN_EMAIL:-}
     volumes:
       - server_data:/data
       - ./ssl:/etc/aegisops/ssl:rw
