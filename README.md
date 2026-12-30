@@ -4,7 +4,7 @@
 ![Go 1.22+](https://img.shields.io/badge/Go-1.22%2B-00ADD8?logo=go&logoColor=white)
 ![React 18 + TypeScript](https://img.shields.io/badge/Frontend-React%2018%20%2B%20TypeScript-61DAFB?logo=react&logoColor=black)
 ![Databases](https://img.shields.io/badge/DB-SQLite%20%7C%20PostgreSQL%20%7C%20MySQL-4479A1)
-![Repo Status](https://img.shields.io/badge/Repository-Private-64748b)
+![Repo Status](https://img.shields.io/badge/Repository-Public-10b981)
 
 > 面向中小团队与独立开发者的多云服务器安全运维控制台：专为协助抵御 AI 自动化暴力破解、降低勒索删改备份风险与治理多云资产失管而设计（在遵守最小权限与云端版本控制/WORM 等前提下提供分层防护）。
 
@@ -17,8 +17,8 @@
 本项目分为 **社区版（`GPL-3.0-only`）** 与 **企业版（独立商业授权）**，均由 **河北海滩科技发展有限公司** 维护与发行：
 
 ### 1. 社区版（`GPL-3.0-only`）
-- **源码获取**：GitHub 仓库 [futuresnail/aegisops](https://github.com/futuresnail/aegisops)（当前处于**私有仓库**阶段，需联系仓库维护者 `@futuresnail` 申请访问权限后方可克隆与拉取）。
-- **本地部署入口**：获取源码后，可在项目根目录运行 [deploy/install-center.sh](./deploy/install-center.sh)（`sudo bash deploy/install-center.sh`）或使用 [deploy/docker-compose.yml](./deploy/docker-compose.yml) 启动中心端。
+- **源码获取**：GitHub 公开仓库 [futuresnail/aegisops](https://github.com/futuresnail/aegisops)，支持一行命令极速安装（默认裸机零 Docker，也支持 Docker Compose 交互式切换）。
+- **一键安装入口**：`curl -fsSL https://raw.githubusercontent.com/futuresnail/aegisops/main/deploy/install-center.sh | sudo bash`（或克隆后运行 [deploy/install-center.sh](./deploy/install-center.sh)）。
 - **合规商用与 GPL-3.0-only 许可边界**：
   - **允许合规商用**：社区版允许在遵守 [GNU General Public License v3.0 (`GPL-3.0-only`)](./LICENSE) 条款的前提下用于个人、企业内部运维或商业场景。
   - **内部自用与网络服务**　仅在同一组织内部使用、修改服务端，或仅让用户通过网络与服务端交互且未交付其副本，一般无须公开服务端补丁。
@@ -68,10 +68,11 @@ flowchart LR
     3. **恢复验证与演练步骤（上传成功 ≠ 恢复成功）**：建议按月在隔离恢复机执行：① 使用对象存储主账号或只读恢复子账号下载最新 `.tar.gz`；② 校验本地 `sha256sum` 与控制台记录一致；③ 执行 `tar -tzf` 与解压试导入测试库/目录；④ 启动验证业务核心查询通过后记录演练结果。
 - **多云域名与 TLS 证书守护**
   - 统一纳管阿里云 DNS、DNSPod、Cloudflare 解析记录，支持节点归属关联、解析漂移对比告警、证书与域名到期提醒、高防一致性检测与故障切换演练。
-- **三层防绕过登录 + 多数据库自由部署**
-  - 服务端校验的高清滑块拼图 → TOTP 2FA 动态口令 → 手机短信或邮箱验证码（无短信网关可随时切邮箱），支持重要账号密码定期轮换策略。
-  - 支持 **SQLite WAL / PostgreSQL 16 / MySQL 8.0**，新建数据库默认 Docker 一键拉起，密码与密钥全自动随机生成。
-  - 内置每日中文 PDF 运维安全日报定时邮件推送与全量审计时间线。
+- **三层防绕过登录 + 真实短信/SMTP + 多数据库自由部署**
+  - 服务端校验的高清滑块拼图 → TOTP 2FA 动态口令 → 真实阿里云 SMS / 腾讯云 SMS / 自定义 Webhook 或 SMTP 邮箱验证码（自动兼容 `AUTH LOGIN`），零预置默认手机/邮箱，全部由用户在设置中手动绑定。
+  - 配套 4 字母运维命令 `aops`（兼容 `aegisops`）：支持 `aops otp` 查首登引导码、`aops pass` 查初始账号密码、`aops recover` / `aops recover --reset-2fa` 本机应急恢复防锁死。
+  - 支持 **裸机极速安装（免 Docker，中心端 ~30MB 内存，Agent ~13MB 内存）** 与 **Docker Compose**，支持 **SQLite WAL / PostgreSQL 12–16 / MySQL 5.7 & 8.0**，支持 6 大云厂商纳管与 Agent 自动上报真实主机名。
+  - 内置每日中文 PDF 运维安全日报、中心端/节点滚动升级与 GitHub 新版本红点提醒，并支持后台白标定制（站点名称、Logo 与域名备案号 ICP）。
 
 <a id="quick-start"></a>
 
@@ -82,9 +83,7 @@ flowchart LR
 ### 1. 一行命令安装中心端（自动生成随机密钥、引导 TLS 证书并严格健康检查）
 
 ```bash
-# 当前仓库为私有状态，先使用已获授权的 Git 凭据克隆至服务器后一键安装：
-git clone https://github.com/futuresnail/aegisops.git /opt/aegisops
-cd /opt/aegisops && sudo OPS_PUBLIC_URL=https://ops.yourdomain.com bash deploy/install-center.sh
+curl -fsSL https://raw.githubusercontent.com/futuresnail/aegisops/main/deploy/install-center.sh | sudo bash
 ```
 
 > **资源规格与防护边界说明**：
@@ -92,12 +91,12 @@ cd /opt/aegisops && sudo OPS_PUBLIC_URL=https://ops.yourdomain.com bash deploy/i
 > - **协议与端口授权边界**：新建授权表单默认勾选「TCP + UDP 全端口（1–65535）」，仅对当前获授权来源 IP、选定目标节点、有效期内及 `AccessPolicy` 策略允许范围内的节点显式受保护端口生效；不会向公网开放、不会自动开启防火墙、不会改变官网 80/443 公网直通，也不绕过共享 443 的 Git/Jenkins 应用鉴权。当前防火墙管理覆盖 **Linux IPv4 `INPUT` 链（`iptables`）**，对已建立连接（`ESTABLISHED,RELATED`）与 UDP conntrack 状态不做未验证的强制即时断流；IPv6、纯 `nftables` 与 Docker `FORWARD` 转发链暂未自动接管。
 > - **默认 Docker 镜像构建**（[deploy/Dockerfile.web](./deploy/Dockerfile.web)）会通过多阶段构建自动编译 `ops-agent-linux-amd64`、`ops-agent-linux-arm64`（含强制校验 `.sha256`）与零 `docker.sock` 的内网 Nginx 重载器 `ops-nginx-reloader`；[deploy/nginx/center-dashboard.conf](./deploy/nginx/center-dashboard.conf) 仅精确暴露 `/deploy/install-agent.sh` 与 `/downloads/*`（其余 `/deploy/` 路径返回 `404`，避免暴露 `deploy/.env` 等敏感文件，且缺失文件绝不回退前端 HTML）。
 
-### 2. 首次安全登录与开启 2FA / 通道
+### 2. 首次安全登录、快捷命令 `aops` 与开启 2FA / 通道
 
-1. 查看随机生成的初始管理员密码（绝不打印到终端日志）：`grep '^OPS_ADMIN_PASS=' deploy/.env`；
+1. 查看随机生成的初始管理员账号与密码：`aops pass`（或 `grep '^OPS_ADMIN_PASS=' deploy/.env`）；
 2. 通过 HTTPS 打开控制台，输入账号密码并完成滑块拼图，**首次尚未绑定 2FA 时在 2FA 步骤留空直接点击下一步**；
-3. 系统检测到尚未初始化短信/邮箱网关时，会将一次性 6 位引导码写入 `0600` 受限文件 `/data/.bootstrap_login_otp`，执行 `docker compose -f deploy/docker-compose.yml exec server cat /data/.bootstrap_login_otp` 读取并完成首登（登录成功后自动删除；一旦配置了短信/邮箱通道或开启 2FA，投递失败将直接报错拒绝降级）；
-4. 试装期间限制控制台访问来源。先保留有效会话，在「系统设置」完成管理员密码修改（改密后自动吊销旧会话 Token）并配置可用短信或 SMTP 通道后，再启用真实 TOTP 2FA 绑定并验证重新登录。
+3. 系统检测到尚未初始化短信/邮箱网关时，在服务器终端执行 `aops otp` 读取 6 位一次性首登引导码完成登录（登录成功后自动销毁；如后续误配短信/SMTP 或丢失 2FA，可执行 `aops recover` / `aops recover --reset-2fa` 应急恢复）；
+4. 登录后在「系统设置」绑定真实手机号/邮箱、配置阿里云/腾讯云短信或 SMTP 邮箱并测试通过，再启用 TOTP 2FA 保护。
 
 ### 3. 配置中心端 HTTPS / WSS 证书与受控节点信任
 
