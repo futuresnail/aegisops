@@ -919,6 +919,12 @@ func (s *Server) currentOTPDeliveryConfigHash(user *model.User, ch string) (stri
 	if target == "" {
 		return "", "", fmt.Errorf("当前账号未绑定安全手机号，请先配置或切换为邮箱通道")
 	}
+	if smsCfg, ok := s.getSMSGatewayConfig(); ok && smsCfg.Enabled {
+		raw := fmt.Sprintf("sms_gw|%s|%s|%s|%s|%s|%s|%s|%s|%v",
+			target, smsCfg.Provider, smsCfg.AccessKeyID, smsCfg.AccessKeySecretEnc,
+			smsCfg.SignName, smsCfg.TemplateCode, smsCfg.TencentAppID, smsCfg.WebhookURL, smsCfg.Enabled)
+		return target, sha256Hex(raw), nil
+	}
 	var smsCh model.AlertChannel
 	if err := s.db.Where("type = ? AND enabled = ?", "tencent_sms", true).First(&smsCh).Error; err != nil {
 		return "", "", fmt.Errorf("请先配置并启用短信网关通道，或切换登录验证码为邮箱通道")
@@ -958,11 +964,20 @@ func (s *Server) handleSendTOTPVerifyCode(c *gin.Context) {
 			}
 		}
 	} else {
-		var smsCh model.AlertChannel
-		_ = s.db.Where("type = ? AND enabled = ?", "tencent_sms", true).First(&smsCh).Error
 		if s.otpDeliveryHook != nil {
 			sendErr = s.otpDeliveryHook("sms", target, code)
+		} else if smsCfg, ok := s.getSMSGatewayConfig(); ok && smsCfg.Enabled {
+			decCfg, decErr := s.buildDecryptedSMSConfig(smsCfg)
+			if decErr != nil {
+				sendErr = decErr
+			} else {
+				ctx, cancel := context.WithTimeout(c.Request.Context(), 15*time.Second)
+				sendErr = alert.SendSMSCode(ctx, decCfg, target, code)
+				cancel()
+			}
 		} else {
+			var smsCh model.AlertChannel
+			_ = s.db.Where("type = ? AND enabled = ?", "tencent_sms", true).First(&smsCh).Error
 			sendErr = s.alertEngine.SendToChannel(&smsCh, "P1", "启用 2FA 通道验证", fmt.Sprintf("验证码 %s，5 分钟内有效", code))
 		}
 	}
