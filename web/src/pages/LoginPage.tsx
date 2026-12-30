@@ -21,6 +21,7 @@ import {
 } from 'lucide-react';
 import { ThemeMode } from '../types';
 import { SlideCaptcha } from '../components/SlideCaptcha';
+import { BrandLogo } from '../components/BrandLogo';
 import {
   ApiError,
   requestSlideChallenge,
@@ -260,9 +261,7 @@ export const LoginPage: React.FC<LoginPageProps> = ({
         <div className="pointer-events-none absolute -bottom-24 -right-24 h-96 w-96 rounded-full bg-indigo-500/15 blur-3xl" />
 
         <div className="relative z-10 flex items-center gap-3">
-          <div className="flex h-11 w-11 items-center justify-center rounded-[10px] bg-gradient-to-br from-sky-400 via-cyan-400 to-indigo-500 text-slate-950 shadow-lg shadow-cyan-500/25">
-            <Shield className="h-6 w-6" />
-          </div>
+          <BrandLogo className="h-11 w-11 shadow-lg shadow-cyan-500/25 rounded-[11px]" />
           <div>
             <div className="flex items-center gap-2">
               <span className="text-lg font-bold tracking-tight">AegisOps</span>
@@ -322,9 +321,7 @@ export const LoginPage: React.FC<LoginPageProps> = ({
         <div className="ops-card w-full max-w-[400px] rounded-[10px] p-7 md:p-9">
           {/* Mobile Brand Header */}
           <div className="mb-7 flex items-center gap-2.5 lg:hidden">
-            <div className="flex h-9 w-9 items-center justify-center rounded-lg bg-gradient-to-br from-sky-500 to-indigo-600 text-white">
-              <Shield className="h-5 w-5" />
-            </div>
+            <BrandLogo className="h-9 w-9 rounded-lg shadow-md shadow-sky-500/20" />
             <div>
               <div className="text-sm font-bold text-slate-900 dark:text-white">AegisOps 运维大盘</div>
               <div className="text-[11px] text-slate-500 dark:text-slate-400">多云监控与安全管理平台</div>

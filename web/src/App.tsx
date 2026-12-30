@@ -32,6 +32,7 @@ import {
 } from './data/mockData';
 import { AccessGrant, AccessInvite, AlertEvent, AuditLog, BackupJob, NavKey, ProtectedApp, ServerNode, ThemeMode } from './types';
 import { TwoFactorModal } from './components/TwoFactorModal';
+import { BrandLogo } from './components/BrandLogo';
 import { SetupWizardModal } from './components/SetupWizardModal';
 import { DomainSSLOnboardingModal } from './components/DomainSSLOnboardingModal';
 import { DEFAULT_FULL_PORT_RULE, isFullPortRule, PortRuleInput, ProtocolPortSelector } from './components/ProtocolPortSelector';
@@ -999,9 +1000,7 @@ export default function App() {
       {/* Locked Executive Sidebar (never scrolls with main content) */}
       <aside className="hidden h-full w-60 shrink-0 flex-col overflow-y-auto border-r border-slate-200/80 bg-white/95 px-3.5 py-5 backdrop-blur-xl dark:border-slate-800/80 dark:bg-[#080D1A]/95 lg:flex">
         <div className="flex items-center gap-3 px-1">
-          <div className="flex h-10 w-10 items-center justify-center rounded-lg bg-gradient-to-br from-sky-500 via-cyan-500 to-indigo-600 text-white shadow-lg shadow-sky-500/25">
-            <Shield className="h-5 w-5" />
-          </div>
+          <BrandLogo className="h-10 w-10 shadow-lg shadow-sky-500/20 rounded-[10px]" />
           <div>
             <div className="flex items-center gap-1.5">
               <span className="text-[15px] font-bold tracking-tight text-slate-900 dark:text-white">AegisOps</span>
