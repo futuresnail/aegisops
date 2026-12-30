@@ -112,10 +112,10 @@ func main() {
 			if err := db.Model(&model.User{}).Where("role = ?", "admin").Update("totp_enabled", false).Error; err != nil {
 				log.Fatalf("reset admin 2fa failed: %v", err)
 			}
-			fmt.Println("[OK] 已重置短信/SMTP 登录通道并解绑管理员 2FA，现在可返回浏览器重新登录并使用 aegisops otp 获取 6 位引导验证码。")
+			fmt.Println("[OK] 已重置短信/SMTP 登录通道并解绑管理员 2FA，现在可返回浏览器重新登录并使用 aops otp 获取 6 位引导验证码。")
 		} else {
-			fmt.Println("[OK] 已清除误配的 SMTP 邮箱配置并暂停短信网关，现在可返回浏览器重新登录并使用 aegisops otp 获取 6 位引导验证码。")
-			fmt.Println("     （如已开启 2FA 且丢失手机验证器，请执行：aegisops recover --reset-2fa）")
+			fmt.Println("[OK] 已清除误配的 SMTP 邮箱配置并暂停短信网关，现在可返回浏览器重新登录并使用 aops otp 获取 6 位引导验证码。")
+			fmt.Println("     （如已开启 2FA 且丢失手机验证器，请执行：aops recover --reset-2fa）")
 		}
 		os.Exit(0)
 	}

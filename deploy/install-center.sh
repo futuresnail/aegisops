@@ -689,8 +689,9 @@ if [[ "$READY" -ne 1 ]]; then
 fi
 
 if [[ -f "${WORK_DIR}/deploy/scripts/aegisops-cli.sh" && -w "/usr/local/bin" ]]; then
-  cp "${WORK_DIR}/deploy/scripts/aegisops-cli.sh" /usr/local/bin/aegisops
-  chmod 755 /usr/local/bin/aegisops
+  cp "${WORK_DIR}/deploy/scripts/aegisops-cli.sh" /usr/local/bin/aops
+  chmod 755 /usr/local/bin/aops
+  ln -sf /usr/local/bin/aops /usr/local/bin/aegisops
 fi
 
 EFFECTIVE_ADMIN_PASS="$(read_env_val "OPS_ADMIN_PASS" "$ENV_FILE")"
@@ -718,12 +719,12 @@ else
   echo "  TLS 证书状态     : 已加载 CA 签发证书 (deploy/ssl/server.crt)"
 fi
 echo "------------------------------------------------------------------------"
-echo "  快捷管理菜单     : aegisops           （查看入口/状态/日志/重启）"
-echo "  首登 6 位引导码  : aegisops otp       （登录页触发发送后执行）"
-echo "  重查账号与密码   : aegisops pass"
+echo "  快捷管理菜单     : aops               （查看入口/状态/日志/重启/应急恢复）"
+echo "  首登 6 位引导码  : aops otp           （登录页触发发送后执行）"
+echo "  重查账号与密码   : aops pass          （同时兼容旧命令 aegisops）"
 echo "------------------------------------------------------------------------"
 echo "  下一步建议："
-echo "  1. 通过 HTTPS 打开控制台，使用上方随机账号密码与 aegisops otp 引导码完成登录；"
+echo "  1. 通过 HTTPS 打开控制台，使用上方随机账号密码与 aops otp 引导码完成登录；"
 echo "  2. 进入「系统设置」绑定 TOTP 2FA、配置 SMTP 邮箱或短信网关并按需修改初始密码；"
 echo "  3. 进入「服务器节点 -> 添加节点」生成短期一次性注册命令，纳管受控 Linux 主机。"
 echo "========================================================================"

@@ -668,7 +668,7 @@ func (s *Server) handleSendLoginSMS(c *gin.Context) {
 			delete(s.smsCodes, user.Username)
 			s.loginMu.Unlock()
 			c.JSON(http.StatusBadGateway, gin.H{
-				"error": "验证码通道投递失败（已配置通道或已启用 2FA 时禁止自动降级到本地引导码）。请检查短信/SMTP 配置；如误配导致无法登录，请在服务器终端执行 aegisops recover 恢复首登引导码",
+				"error": "验证码通道投递失败（已配置通道或已启用 2FA 时禁止自动降级到本地引导码）。请检查短信/SMTP 配置；如误配导致无法登录，请在服务器终端执行 aops recover 恢复首登引导码",
 			})
 			return
 		}
@@ -695,8 +695,8 @@ func (s *Server) handleSendLoginSMS(c *gin.Context) {
 			c.JSON(http.StatusInternalServerError, gin.H{"error": "写入本地引导码文件失败，拒绝假报发送成功: " + err.Error()})
 			return
 		}
-		bootstrapHint = "尚未配置短信/邮箱网关，请在服务器终端执行 aegisops otp 获取 6 位首登验证码"
-		maskedTarget = "命令获取 (aegisops otp)"
+		bootstrapHint = "尚未配置短信/邮箱网关，请在服务器终端执行 aops otp 获取 6 位首登验证码"
+		maskedTarget = "命令获取 (aops otp)"
 	}
 
 	s.loginMu.Lock()
@@ -742,7 +742,7 @@ func (s *Server) handleLogin(c *gin.Context) {
 		return
 	}
 	if strings.TrimSpace(req.SMSCode) == "" {
-		c.JSON(http.StatusBadRequest, gin.H{"error": "请输入 6 位验证码（首次未配置通道请在服务器执行 aegisops otp 获取）"})
+		c.JSON(http.StatusBadRequest, gin.H{"error": "请输入 6 位验证码（首次未配置通道请在服务器执行 aops otp 获取）"})
 		return
 	}
 

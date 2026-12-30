@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
-# AegisOps 海滩云卫 · 宝塔风格快捷管理命令 (/usr/local/bin/aegisops)
+# AegisOps 海滩云卫 · 宝塔风格快捷管理命令 (/usr/local/bin/aops，兼容软链 aegisops)
 # 自动识别 native (systemd 裸机) 与 docker (Docker Compose) 双模式
 WORK_DIR="${AEGIS_INSTALL_DIR:-/opt/aegisops}"
 ENV_FILE="${WORK_DIR}/deploy/.env"
@@ -136,7 +136,7 @@ case "$cmd" in
     echo "  3) 查看服务运行状态"
     echo "  4) 查看中心端实时日志"
     echo "  5) 重启中心端服务"
-    echo "  6) 应急恢复登录通道（清除误配的短信/SMTP，恢复 aegisops otp）"
+    echo "  6) 应急恢复登录通道（清除误配的短信/SMTP，恢复 aops otp）"
     echo "  0) 退出"
     echo "====================================================================="
     read -rp "请输入编号 [0-6]: " choice
