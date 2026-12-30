@@ -140,6 +140,12 @@ export const NodesPage: React.FC<NodesPageProps> = ({
   };
 
   const isDark = theme === 'dark';
+  const activeProviders = CLOUD_PROVIDERS.filter((p) => nodes.some((n) => n.provider === p));
+  useEffect(() => {
+    if (providerFilter !== '全部' && !activeProviders.includes(providerFilter)) {
+      setProviderFilter('全部');
+    }
+  }, [providerFilter, nodes]);
   const filtered = nodes.filter((n) => providerFilter === '全部' || n.provider === providerFilter);
   const selectedNode = filtered.find((n) => n.id === selectedId) ?? filtered[0] ?? null;
 
@@ -257,7 +263,7 @@ export const NodesPage: React.FC<NodesPageProps> = ({
       {/* Toolbar */}
       <div className="flex flex-wrap items-center justify-between gap-3">
         <div className="flex flex-wrap items-center gap-1 rounded-lg border border-slate-200 bg-white p-1 dark:border-slate-800 dark:bg-slate-900/70">
-          {(['全部', ...CLOUD_PROVIDERS] as const).map((tab) => (
+          {(['全部', ...activeProviders] as const).map((tab) => (
             <button
               key={tab}
               onClick={() => setProviderFilter(tab)}

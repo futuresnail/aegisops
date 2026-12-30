@@ -1152,19 +1152,32 @@ export default function App() {
             <div className="mt-2 border-t border-slate-200/70 pt-2 dark:border-slate-800/80">
               <button
                 type="button"
-                onClick={() => {
+                onClick={async () => {
                   if (versionInfo?.has_update) {
                     setShowUpdateModal(true);
-                  } else {
-                    setSettingsInitialTab('upgrade');
-                    handleNavigate('settings');
+                    return;
                   }
+                  if (isLiveMode) {
+                    try {
+                      const fresh = await checkLatestVersion(true);
+                      setVersionInfo(fresh);
+                      if (fresh.has_update) {
+                        setShowUpdateModal(true);
+                      } else {
+                        showToast(`当前已是最新版本（${fresh.current_version}）`);
+                      }
+                      return;
+                    } catch {
+                      // fallback to cached current version toast
+                    }
+                  }
+                  showToast(`当前已是最新版本（${versionInfo?.current_version || 'v0.1.1'}）`);
                 }}
                 className="flex w-full items-center justify-between rounded-md px-1.5 py-1 text-[11px] transition hover:bg-slate-200/60 dark:hover:bg-slate-800/70"
                 title={
                   versionInfo?.has_update
                     ? `发现 GitHub 新版本 ${versionInfo.latest_version}，点击查看更新`
-                    : '点击进入系统与节点升级面板'
+                    : '点击检查 GitHub 最新版本'
                 }
               >
                 <span className="flex items-center gap-1.5 font-mono text-slate-500 dark:text-slate-400">

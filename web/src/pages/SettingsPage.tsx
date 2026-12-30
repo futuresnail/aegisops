@@ -547,14 +547,14 @@ export const SettingsPage: React.FC<SettingsPageProps> = ({
               type="button"
               onClick={() => setActiveTab(t.key)}
               title={t.desc}
-              className={`ops-card flex shrink-0 items-center gap-2 rounded-[10px] px-3 py-2.5 text-left transition lg:min-w-0 ${
+              className={`flex shrink-0 items-center gap-2 rounded-[10px] border px-3 py-2.5 text-left transition lg:min-w-0 ${
                 active
-                  ? 'border-sky-500 bg-sky-500/10 ring-1 ring-sky-500/30 dark:border-cyan-400 dark:bg-cyan-500/10'
-                  : 'hover:border-slate-300 dark:hover:border-slate-700'
+                  ? 'border-sky-500 bg-sky-500/12 shadow-[0_6px_20px_-8px_rgba(14,165,233,0.45)] ring-1 ring-sky-500/35 dark:border-cyan-400/90 dark:bg-cyan-500/15 dark:shadow-[0_6px_22px_-6px_rgba(34,211,238,0.38)] dark:ring-cyan-400/30'
+                  : 'ops-card hover:border-slate-300 dark:hover:border-slate-700'
               }`}
             >
               <span
-                className={`flex h-7 w-7 shrink-0 items-center justify-center rounded-lg ${
+                className={`flex h-7 w-7 shrink-0 items-center justify-center rounded-lg transition-colors ${
                   active
                     ? 'bg-sky-500 text-white dark:bg-cyan-500 dark:text-slate-950'
                     : 'bg-slate-100 text-slate-500 dark:bg-slate-800 dark:text-slate-400'
@@ -562,7 +562,11 @@ export const SettingsPage: React.FC<SettingsPageProps> = ({
               >
                 {t.icon}
               </span>
-              <span className="truncate whitespace-nowrap text-xs font-semibold text-slate-900 dark:text-white">
+              <span
+                className={`truncate whitespace-nowrap text-xs font-semibold ${
+                  active ? 'text-sky-700 dark:text-cyan-300' : 'text-slate-900 dark:text-white'
+                }`}
+              >
                 {t.label}
               </span>
             </button>
