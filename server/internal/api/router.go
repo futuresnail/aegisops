@@ -28,6 +28,7 @@ import (
 	"github.com/golang-jwt/jwt/v5"
 	"github.com/gorilla/websocket"
 	"gorm.io/gorm"
+	"gorm.io/gorm/clause"
 )
 
 type loginBucket struct {
@@ -50,27 +51,38 @@ type smsCodeItem struct {
 	expiresAt    time.Time
 }
 
+type totpVerifyItem struct {
+	code       string
+	channel    string
+	target     string
+	configHash string
+	expiresAt  time.Time
+}
+
 type Server struct {
-	cfg         *config.Config
-	db          *gorm.DB
-	hub         *ws.Hub
-	alertEngine *alert.Engine
-	tlsMgr      *sslcert.Manager
-	loginMu     sync.Mutex
-	loginFails  map[string]loginBucket
-	captchas    map[string]captchaItem
-	smsCodes    map[string]smsCodeItem // keyed by username
+	cfg             *config.Config
+	db              *gorm.DB
+	hub             *ws.Hub
+	alertEngine     *alert.Engine
+	tlsMgr          *sslcert.Manager
+	loginMu         sync.Mutex
+	loginFails      map[string]loginBucket
+	captchas        map[string]captchaItem
+	smsCodes        map[string]smsCodeItem // keyed by username
+	totpVerifyCodes map[string]totpVerifyItem
+	otpDeliveryHook func(channel, target, code string) error
 }
 
 func NewServer(cfg *config.Config, db *gorm.DB, hub *ws.Hub, alertEngine *alert.Engine) *Server {
 	s := &Server{
-		cfg:         cfg,
-		db:          db,
-		hub:         hub,
-		alertEngine: alertEngine,
-		loginFails:  make(map[string]loginBucket),
-		captchas:    make(map[string]captchaItem),
-		smsCodes:    make(map[string]smsCodeItem),
+		cfg:             cfg,
+		db:              db,
+		hub:             hub,
+		alertEngine:     alertEngine,
+		loginFails:      make(map[string]loginBucket),
+		captchas:        make(map[string]captchaItem),
+		smsCodes:        make(map[string]smsCodeItem),
+		totpVerifyCodes: make(map[string]totpVerifyItem),
 	}
 	s.tlsMgr = sslcert.NewManager(
 		db, alertEngine, cfg.EncryptKey, cfg.SSLDir,
@@ -114,6 +126,7 @@ func (s *Server) Router() *gin.Engine {
 	{
 		authGroup.GET("/auth/me", s.handleMe)
 		authGroup.POST("/auth/totp/prepare", s.handlePrepareTOTP)
+		authGroup.POST("/auth/totp/send-verify-code", s.handleSendTOTPVerifyCode)
 		authGroup.POST("/auth/totp/enable", s.handleEnableTOTP)
 		authGroup.POST("/auth/totp/disable", s.handleDisableTOTP)
 		authGroup.POST("/auth/password/change", s.handleChangePassword)
@@ -159,6 +172,8 @@ func (s *Server) Router() *gin.Engine {
 		s.registerInviteRoutes(r, authGroup)
 		// Center HTTPS/WSS SSL Certificate Management (Self-signed / Upload / ACME DNS-01)
 		s.registerTLSRoutes(authGroup)
+		// Center Upgrade Panel & Target Node Agent Rolling Upgrade
+		s.registerUpgradeRoutes(authGroup)
 	}
 
 	return r
@@ -219,6 +234,22 @@ func (s *Server) clientIP(c *gin.Context) string {
 		return remote
 	}
 	return c.ClientIP()
+}
+
+// resolveSelfServiceClientIP strictly rejects self-service IP grants/redemptions when an UNTRUSTED
+// proxy carries X-Real-IP / X-Forwarded-For headers (preventing silently persisting the proxy's own IP
+// as the user's IP), while still allowing direct non-proxied access and explicitly trusted proxies.
+func (s *Server) resolveSelfServiceClientIP(c *gin.Context) (string, error) {
+	remote := strings.TrimSpace(c.RemoteIP())
+	hasProxyHeaders := strings.TrimSpace(c.GetHeader("X-Real-IP")) != "" || strings.TrimSpace(c.GetHeader("X-Forwarded-For")) != ""
+	if hasProxyHeaders && !s.isTrustedProxyIP(remote) {
+		return "", fmt.Errorf("检测到未受信任的反向代理 (%s) 携带转发头，为防止误将代理 IP 落库放行已拒绝；请在部署配置 OPS_TRUSTED_PROXIES 中显式加入可信代理 IP", remote)
+	}
+	ip := s.clientIP(c)
+	if net.ParseIP(ip) == nil {
+		return "", fmt.Errorf("无法识别有效的客户端来源 IP (%q)", ip)
+	}
+	return ip, nil
 }
 
 func (s *Server) jwtAuthMiddleware() gin.HandlerFunc {
@@ -702,6 +733,10 @@ func (s *Server) handleUpdateOTPChannel(c *gin.Context) {
 		updates["bound_email"] = strings.TrimSpace(req.BoundEmail)
 	}
 	s.db.Model(user).Updates(updates)
+	// Invalidate any pending TOTP delivery proof when OTP channel or recipient changes
+	s.loginMu.Lock()
+	delete(s.totpVerifyCodes, user.Username)
+	s.loginMu.Unlock()
 	s.db.Create(&model.AuditLog{
 		Actor:    user.Username,
 		Action:   "otp_channel_switch",
@@ -735,23 +770,139 @@ func (s *Server) handlePrepareTOTP(c *gin.Context) {
 	})
 }
 
+func (s *Server) currentOTPDeliveryConfigHash(user *model.User, ch string) (string, string, error) {
+	if ch == "email" {
+		target := strings.TrimSpace(user.BoundEmail)
+		if target == "" {
+			return "", "", fmt.Errorf("当前账号未绑定收件邮箱，请先设置绑定邮箱")
+		}
+		var mailCfg model.EmailReportConfig
+		if err := s.db.First(&mailCfg).Error; err != nil || strings.TrimSpace(mailCfg.SMTPHost) == "" || strings.TrimSpace(mailCfg.SMTPUser) == "" {
+			return "", "", fmt.Errorf("请先配置完整的 SMTP 邮箱通道后再验证收码")
+		}
+		raw := fmt.Sprintf("email|%s|%s|%d|%s|%s|%v", target, mailCfg.SMTPHost, mailCfg.SMTPPort, mailCfg.SMTPUser, mailCfg.SMTPPassEnc, mailCfg.UseTLS)
+		return target, sha256Hex(raw), nil
+	}
+	target := strings.TrimSpace(user.BoundPhone)
+	if target == "" {
+		return "", "", fmt.Errorf("当前账号未绑定安全手机号，请先配置或切换为邮箱通道")
+	}
+	var smsCh model.AlertChannel
+	if err := s.db.Where("type = ? AND enabled = ?", "tencent_sms", true).First(&smsCh).Error; err != nil {
+		return "", "", fmt.Errorf("请先配置并启用短信网关通道，或切换登录验证码为邮箱通道")
+	}
+	raw := fmt.Sprintf("sms|%s|%d|%s|%v", target, smsCh.ID, smsCh.ConfigEnc, smsCh.Enabled)
+	return target, sha256Hex(raw), nil
+}
+
+func (s *Server) handleSendTOTPVerifyCode(c *gin.Context) {
+	user := c.MustGet("user").(*model.User)
+	ch := strings.ToLower(strings.TrimSpace(user.LoginOTPChannel))
+	if ch != "email" {
+		ch = "sms"
+	}
+	target, cfgHash, cfgErr := s.currentOTPDeliveryConfigHash(user, ch)
+	if cfgErr != nil {
+		c.JSON(http.StatusPreconditionFailed, gin.H{"error": cfgErr.Error()})
+		return
+	}
+
+	code := randomSixDigitPasscode()
+	var sendErr error
+	if ch == "email" {
+		var mailCfg model.EmailReportConfig
+		_ = s.db.First(&mailCfg).Error
+		if s.otpDeliveryHook != nil {
+			sendErr = s.otpDeliveryHook("email", target, code)
+		} else {
+			pass, decErr := crypto.DecryptAESGCM(s.cfg.EncryptKey, mailCfg.SMTPPassEnc)
+			if decErr != nil {
+				sendErr = fmt.Errorf("SMTP 授权码解密失败")
+			} else {
+				sendErr = report.SendPDFEmail(report.SMTPSettings{
+					Host: mailCfg.SMTPHost, Port: mailCfg.SMTPPort, User: mailCfg.SMTPUser,
+					Pass: pass, UseTLS: mailCfg.UseTLS, Recipients: []string{target},
+				}, "【海滩云卫】启用 2FA 前通道收码验证", fmt.Sprintf("您的通道验证一次性验证码为：%s（5 分钟内有效）。", code), "", nil)
+			}
+		}
+	} else {
+		var smsCh model.AlertChannel
+		_ = s.db.Where("type = ? AND enabled = ?", "tencent_sms", true).First(&smsCh).Error
+		if s.otpDeliveryHook != nil {
+			sendErr = s.otpDeliveryHook("sms", target, code)
+		} else {
+			sendErr = s.alertEngine.SendToChannel(&smsCh, "P1", "启用 2FA 通道验证", fmt.Sprintf("验证码 %s，5 分钟内有效", code))
+		}
+	}
+
+	if sendErr != nil {
+		c.JSON(http.StatusBadGateway, gin.H{"error": fmt.Sprintf("投递通道实际发送失败，禁止启用强制 2FA 以防锁死: %v", sendErr)})
+		return
+	}
+
+	s.loginMu.Lock()
+	s.totpVerifyCodes[user.Username] = totpVerifyItem{
+		code:       code,
+		channel:    ch,
+		target:     target,
+		configHash: cfgHash,
+		expiresAt:  time.Now().Add(5 * time.Minute),
+	}
+	s.loginMu.Unlock()
+
+	c.JSON(http.StatusOK, gin.H{
+		"sent":    true,
+		"channel": ch,
+		"target":  maskContactSimple(target),
+	})
+}
+
+func maskContactSimple(s string) string {
+	s = strings.TrimSpace(s)
+	if len(s) <= 4 {
+		return "****"
+	}
+	return s[:2] + "****" + s[len(s)-2:]
+}
+
 func (s *Server) handleEnableTOTP(c *gin.Context) {
 	user := c.MustGet("user").(*model.User)
 	var req struct {
-		Code string `json:"code" binding:"required"`
+		Code         string `json:"code" binding:"required"`
+		DeliveryCode string `json:"delivery_code"`
 	}
 	if err := c.ShouldBindJSON(&req); err != nil || !crypto.VerifyTOTP(user.TOTPSecret, strings.TrimSpace(req.Code)) {
 		c.JSON(http.StatusBadRequest, gin.H{"error": "2FA 动态验证码校验失败，请检查设备时间同步后重试"})
 		return
 	}
-	// Ensure at least one usable OTP delivery channel (SMS or SMTP) is configured before enforcing 2FA to prevent lockout
-	var smsCount int64
-	s.db.Model(&model.AlertChannel{}).Where("type = ? AND enabled = ?", "tencent_sms", true).Count(&smsCount)
-	var mailCfg model.EmailReportConfig
-	emailOK := s.db.First(&mailCfg).Error == nil && strings.TrimSpace(mailCfg.SMTPHost) != "" && strings.TrimSpace(mailCfg.SMTPUser) != ""
-	if smsCount == 0 && !emailOK {
+	// P0-5: Require real delivery proof bound to CURRENT channel, recipient, and SMTP/SMS config!
+	ch := strings.ToLower(strings.TrimSpace(user.LoginOTPChannel))
+	if ch != "email" {
+		ch = "sms"
+	}
+	curTarget, curCfgHash, cfgErr := s.currentOTPDeliveryConfigHash(user, ch)
+	if cfgErr != nil {
+		c.JSON(http.StatusPreconditionFailed, gin.H{"error": cfgErr.Error()})
+		return
+	}
+
+	s.loginMu.Lock()
+	vItem, hasProof := s.totpVerifyCodes[user.Username]
+	now := time.Now()
+	proofOK := false
+	if hasProof && !now.After(vItem.expiresAt) &&
+		strings.TrimSpace(req.DeliveryCode) != "" &&
+		strings.TrimSpace(req.DeliveryCode) == vItem.code &&
+		vItem.channel == ch &&
+		vItem.target == curTarget &&
+		vItem.configHash == curCfgHash {
+		proofOK = true
+		delete(s.totpVerifyCodes, user.Username)
+	}
+	s.loginMu.Unlock()
+	if !proofOK {
 		c.JSON(http.StatusPreconditionFailed, gin.H{
-			"error": "请先配置可用的短信网关或完整 SMTP 邮箱通道后再启用强制 2FA，以防启用后因无投递通道导致锁死",
+			"error": "启用强制 2FA 前必须使用当前收件人与当前投递通道配置重新完成收码验证（收件人或通道配置变更后原验证码自动失效）",
 		})
 		return
 	}
@@ -1196,6 +1347,10 @@ func (s *Server) handleUpdateNodeProtectedPorts(c *gin.Context) {
 		c.JSON(http.StatusBadRequest, gin.H{"error": err.Error()})
 		return
 	}
+	if err := acl.ValidateProtectedPorts(norm); err != nil {
+		c.JSON(http.StatusBadRequest, gin.H{"error": err.Error()})
+		return
+	}
 	user := c.MustGet("user").(*model.User)
 	if err := s.db.Model(&node).Update("protected_ports_json", acl.MarshalRulesJSON(norm)).Error; err != nil {
 		c.JSON(http.StatusInternalServerError, gin.H{"error": "保存节点受保护端口失败"})
@@ -1244,11 +1399,21 @@ func (s *Server) handleRetryDelivery(c *gin.Context) {
 			c.JSON(http.StatusNotFound, gin.H{"error": "关联备份任务不存在"})
 			return
 		}
-		sent, cmdID, st := s.dispatchBackupJob(&job)
+		// Supersede the previous unacked poll entry so retry doesn't dispatch both old and new command IDs
+		s.hub.AckPollCommand(delivery.NodeID, delivery.CommandID)
+		sent, cmdID, st, derr := s.dispatchBackupJob(&job)
+		if derr != nil {
+			c.JSON(http.StatusInternalServerError, gin.H{"error": "写入备份下发记录失败，已中止发送: " + derr.Error()})
+			return
+		}
 		c.JSON(http.StatusOK, gin.H{"retried": true, "command_type": "run_backup", "command_id": cmdID, "status": st, "queued_over_ws": sent, "node_id": node.ID})
 		return
 	}
 	sent, cmdID := scheduler.SyncNodeACLForGrant(s.db, s.hub, &node, delivery.GrantID)
+	if cmdID == "" {
+		c.JSON(http.StatusInternalServerError, gin.H{"error": "写入 ACL 重试下发记录失败，已中止发送"})
+		return
+	}
 	c.JSON(http.StatusOK, gin.H{"retried": true, "command_type": "sync_acl", "command_id": cmdID, "grant_id": delivery.GrantID, "queued_over_ws": sent, "node_id": node.ID})
 }
 
@@ -1291,8 +1456,12 @@ func (s *Server) handleGrantCurrentIP(c *gin.Context) {
 		return
 	}
 
-	// Self-service always binds strictly to trusted-proxy-verified client IP
-	targetIP := s.clientIP(c)
+	// Self-service always binds strictly to trusted-proxy-verified client IP (rejects untrusted proxy headers!)
+	targetIP, ipErr := s.resolveSelfServiceClientIP(c)
+	if ipErr != nil {
+		c.JSON(http.StatusBadRequest, gin.H{"error": ipErr.Error()})
+		return
+	}
 
 	exp := time.Now().Add(time.Duration(req.Hours) * time.Hour)
 	grant := model.AccessGrant{
@@ -1337,21 +1506,20 @@ func (s *Server) handleGrantCurrentIP(c *gin.Context) {
 		return
 	}
 
-	// Push revoked snapshot to any previously authorized nodes that are NOT in the new target scope
+	// P0-4: Push revoked snapshot to any previously authorized nodes that are NOT in the new target scope,
+	// linked to grant.ID so if an old node is offline, grant.SyncStatus will NOT falsely report "applied"!
 	if removedNodes := subtractNodeScopes(oldNodeIDs, grant.NodeIDs, s.db); removedNodes != "" {
-		scheduler.SyncTargetNodesACL(s.db, s.hub, 0, removedNodes)
+		scheduler.SyncTargetNodesACL(s.db, s.hub, grant.ID, removedNodes)
 	}
 
-	ver, queued, total := scheduler.SyncTargetNodesACL(s.db, s.hub, grant.ID, grant.NodeIDs)
-	syncStatus := "offline"
+	ver, _, total := scheduler.SyncTargetNodesACL(s.db, s.hub, grant.ID, grant.NodeIDs)
+	s.db.Model(&grant).Update("policy_version", ver)
 	if total == 0 {
-		syncStatus = "pending"
-	} else if queued > 0 {
-		syncStatus = "queued"
+		s.db.Model(&grant).Update("sync_status", "pending")
+	} else {
+		scheduler.RecomputeGrantSyncStatus(s.db, grant.ID)
 	}
-	s.db.Model(&grant).Updates(map[string]any{"policy_version": ver, "sync_status": syncStatus})
-	grant.PolicyVersion = ver
-	grant.SyncStatus = syncStatus
+	s.db.First(&grant, grant.ID)
 	c.JSON(http.StatusCreated, grant)
 }
 
@@ -1473,16 +1641,14 @@ func (s *Server) handleCreateFixedGrant(c *gin.Context) {
 		ClientIP: s.clientIP(c),
 		Detail:   fmt.Sprintf("添加白名单 %s (%s) 节点:%s 服务:%s 规则数:%d", grant.OwnerLabel, grant.IPAddress, grant.NodeIDs, grant.Services, len(normRules)),
 	})
-	ver, queued, total := scheduler.SyncTargetNodesACL(s.db, s.hub, grant.ID, grant.NodeIDs)
-	syncStatus := "offline"
+	ver, _, total := scheduler.SyncTargetNodesACL(s.db, s.hub, grant.ID, grant.NodeIDs)
+	s.db.Model(&grant).Update("policy_version", ver)
 	if total == 0 {
-		syncStatus = "pending"
-	} else if queued > 0 {
-		syncStatus = "queued"
+		s.db.Model(&grant).Update("sync_status", "pending")
+	} else {
+		scheduler.RecomputeGrantSyncStatus(s.db, grant.ID)
 	}
-	s.db.Model(&grant).Updates(map[string]any{"policy_version": ver, "sync_status": syncStatus})
-	grant.PolicyVersion = ver
-	grant.SyncStatus = syncStatus
+	s.db.First(&grant, grant.ID)
 	c.JSON(http.StatusCreated, grant)
 }
 
@@ -1578,7 +1744,7 @@ func (s *Server) handleCreateBackupJob(c *gin.Context) {
 	c.JSON(http.StatusCreated, job)
 }
 
-func (s *Server) dispatchBackupJob(job *model.BackupJob) (bool, string, string) {
+func (s *Server) dispatchBackupJob(job *model.BackupJob) (bool, string, string, error) {
 	ak, _ := crypto.DecryptAESGCM(s.cfg.EncryptKey, job.AccessKeyEnc)
 	sk, _ := crypto.DecryptAESGCM(s.cfg.EncryptKey, job.SecretKeyEnc)
 	cmdID := fmt.Sprintf("bk-%d-%s", job.ID, crypto.GenerateRandomToken(6))
@@ -1586,7 +1752,7 @@ func (s *Server) dispatchBackupJob(job *model.BackupJob) (bool, string, string) 
 	var node model.Node
 	_ = s.db.Select("name").First(&node, job.NodeID).Error
 
-	// Insert DB delivery BEFORE sending to hub to avoid fast-ACK race
+	// P0-4: Insert DB delivery BEFORE sending to hub; if DB write fails, ABORT and NEVER send!
 	delivery := model.NodeCommandDelivery{
 		CommandID:   cmdID,
 		CommandType: "run_backup",
@@ -1596,7 +1762,9 @@ func (s *Server) dispatchBackupJob(job *model.BackupJob) (bool, string, string) 
 		Status:      "queued",
 		Message:     fmt.Sprintf("备份任务 %s 已下发，等待节点回执", job.Name),
 	}
-	_ = s.db.Create(&delivery).Error
+	if err := s.db.Create(&delivery).Error; err != nil {
+		return false, "", "failed", err
+	}
 
 	sent := s.hub.SendToNode(job.NodeID, "run_backup", ws.BackupCommandPayload{
 		CommandID:     cmdID,
@@ -1625,7 +1793,7 @@ func (s *Server) dispatchBackupJob(job *model.BackupJob) (bool, string, string) 
 				}).Error
 		}
 	}
-	return sent, cmdID, st
+	return sent, cmdID, st, nil
 }
 
 func (s *Server) handleTriggerBackup(c *gin.Context) {
@@ -1636,7 +1804,11 @@ func (s *Server) handleTriggerBackup(c *gin.Context) {
 		c.JSON(http.StatusNotFound, gin.H{"error": "备份任务不存在"})
 		return
 	}
-	sent, cmdID, st := s.dispatchBackupJob(&job)
+	sent, cmdID, st, derr := s.dispatchBackupJob(&job)
+	if derr != nil {
+		c.JSON(http.StatusInternalServerError, gin.H{"error": "写入备份下发记录失败，已中止派发: " + derr.Error()})
+		return
+	}
 	s.db.Create(&model.AuditLog{
 		Actor:    user.Username,
 		Action:   "backup_trigger",
@@ -1742,6 +1914,7 @@ var wsUpgrader = websocket.Upgrader{
 }
 
 type agentMetricsPayload struct {
+	BootID        string  `json:"boot_id"`
 	Seq           uint64  `json:"seq"`
 	RecordedAt    int64   `json:"recorded_at"` // optional Unix timestamp for offline buffered replay
 	OSInfo        string  `json:"os_info"`
@@ -1762,6 +1935,15 @@ func (s *Server) ingestNodeMetrics(node *model.Node, req agentMetricsPayload) er
 	if req.RecordedAt > 0 {
 		sampleTime = time.Unix(req.RecordedAt, 0)
 	}
+	bootID := strings.TrimSpace(req.BootID)
+	seq := req.Seq
+	if bootID == "" {
+		if seq > 0 {
+			bootID = "default"
+		} else {
+			bootID = fmt.Sprintf("ts-%d", sampleTime.UnixNano())
+		}
+	}
 
 	// Reload fresh node state for accurate out-of-order check
 	var fresh model.Node
@@ -1771,24 +1953,23 @@ func (s *Server) ingestNodeMetrics(node *model.Node, req agentMetricsPayload) er
 	isOlderSample := fresh.LastMetricAt != nil && sampleTime.Before(*fresh.LastMetricAt)
 
 	if err := s.db.Transaction(func(tx *gorm.DB) error {
-		// Deduplicate buffered replay samples by (node_id, recorded_at)
-		var dupCount int64
-		if req.RecordedAt > 0 {
-			tx.Model(&model.NodeMetric{}).Where("node_id = ? AND recorded_at = ?", node.ID, sampleTime).Count(&dupCount)
-		}
-		if dupCount == 0 {
-			if err := tx.Create(&model.NodeMetric{
-				NodeID:     node.ID,
-				CPUUsage:   req.CPUUsage,
-				MemUsage:   req.MemUsage,
-				DiskUsage:  req.DiskUsage,
-				Load1:      req.Load1,
-				NetInKBps:  req.NetInKBps,
-				NetOutKBps: req.NetOutKBps,
-				RecordedAt: sampleTime,
-			}).Error; err != nil {
-				return err
-			}
+		// P1: DB-level concurrent idempotent deduplication on (node_id, boot_id, seq)
+		if err := tx.Clauses(clause.OnConflict{
+			Columns:   []clause.Column{{Name: "node_id"}, {Name: "boot_id"}, {Name: "seq"}},
+			DoNothing: true,
+		}).Create(&model.NodeMetric{
+			NodeID:     node.ID,
+			BootID:     bootID,
+			Seq:        seq,
+			CPUUsage:   req.CPUUsage,
+			MemUsage:   req.MemUsage,
+			DiskUsage:  req.DiskUsage,
+			Load1:      req.Load1,
+			NetInKBps:  req.NetInKBps,
+			NetOutKBps: req.NetOutKBps,
+			RecordedAt: sampleTime,
+		}).Error; err != nil {
+			return err
 		}
 
 		// Older buffered samples must NOT overwrite latest node online status or metrics!
@@ -1828,17 +2009,20 @@ func (s *Server) ingestNodeMetrics(node *model.Node, req agentMetricsPayload) er
 	return nil
 }
 
-func (s *Server) handleAgentWS(c *gin.Context) {
-	node := c.MustGet("node").(*model.Node)
-	var caps map[string]bool
-	if rawCaps := strings.TrimSpace(c.GetHeader("X-Agent-Capabilities")); rawCaps != "" {
-		caps = make(map[string]bool)
-		for _, item := range strings.Split(rawCaps, ",") {
-			if k := strings.TrimSpace(item); k != "" {
-				caps[k] = true
-			}
+func parseCapabilitiesHeader(raw string) map[string]bool {
+	caps := make(map[string]bool)
+	for _, item := range strings.Split(strings.TrimSpace(raw), ",") {
+		if k := strings.TrimSpace(item); k != "" {
+			caps[k] = true
 		}
 	}
+	return caps
+}
+
+func (s *Server) handleAgentWS(c *gin.Context) {
+	node := c.MustGet("node").(*model.Node)
+	// Always record negotiated capabilities (empty map for legacy agents without X-Agent-Capabilities)
+	caps := parseCapabilitiesHeader(c.GetHeader("X-Agent-Capabilities"))
 	respHeader := http.Header{}
 	respHeader.Set("X-Center-Capabilities", "stream_metrics,port_rules,metrics_ack,pong_rtt")
 	conn, err := wsUpgrader.Upgrade(c.Writer, c.Request, respHeader)
@@ -1886,6 +2070,9 @@ func (s *Server) handleAgentWS(c *gin.Context) {
 		case "ack":
 			var ack ws.CommandAckPayload
 			if err := json.Unmarshal(msg.Payload, &ack); err == nil {
+				if ack.CommandType == "run_backup" || ack.CommandType == "upgrade_agent" {
+					s.hub.AckPollCommand(node.ID, ack.CommandID)
+				}
 				_ = scheduler.RecordCommandAck(s.db, node.ID, ack)
 			}
 		case "metrics":
@@ -1935,6 +2122,9 @@ func (s *Server) handleAgentWS(c *gin.Context) {
 // handleAgentPoll provides HTTPS long-polling fallback when WSS is blocked or unavailable.
 func (s *Server) handleAgentPoll(c *gin.Context) {
 	node := c.MustGet("node").(*model.Node)
+	s.hub.SetNodeCapabilities(node.ID, parseCapabilitiesHeader(c.GetHeader("X-Agent-Capabilities")))
+	c.Header("X-Center-Capabilities", "stream_metrics,port_rules,metrics_ack,pong_rtt")
+
 	waitSec, _ := strconv.Atoi(c.DefaultQuery("wait", "15"))
 	if waitSec < 0 {
 		waitSec = 0
@@ -1957,7 +2147,7 @@ func (s *Server) handleAgentPoll(c *gin.Context) {
 		}
 	}
 
-	cmds := s.hub.DrainPollCommands(node.ID, time.Duration(waitSec)*time.Second)
+	cmds := s.hub.DrainPollCommandsCtx(c.Request.Context(), node.ID, time.Duration(waitSec)*time.Second)
 	c.JSON(http.StatusOK, gin.H{"commands": cmds, "policy_version": curVer})
 }
 
@@ -1967,6 +2157,9 @@ func (s *Server) handleAgentAck(c *gin.Context) {
 	if err := c.ShouldBindJSON(&ack); err != nil {
 		c.JSON(http.StatusBadRequest, gin.H{"error": err.Error()})
 		return
+	}
+	if ack.CommandType == "run_backup" || ack.CommandType == "upgrade_agent" {
+		s.hub.AckPollCommand(node.ID, ack.CommandID)
 	}
 	if err := scheduler.RecordCommandAck(s.db, node.ID, ack); err != nil {
 		c.JSON(http.StatusBadRequest, gin.H{"error": err.Error()})
@@ -1993,6 +2186,7 @@ func (s *Server) handleAgentBackupReport(c *gin.Context) {
 	node := c.MustGet("node").(*model.Node)
 	var req struct {
 		JobID           uint   `json:"job_id" binding:"required"`
+		RunToken        string `json:"run_token"`
 		Success         bool   `json:"success"`
 		ObjectKey       string `json:"object_key"`
 		SizeBytes       int64  `json:"size_bytes"`
@@ -2009,6 +2203,16 @@ func (s *Server) handleAgentBackupReport(c *gin.Context) {
 	if err := s.db.Where("id = ? AND node_id = ?", req.JobID, node.ID).First(&job).Error; err != nil {
 		c.JSON(http.StatusForbidden, gin.H{"error": "job not found for authenticated node"})
 		return
+	}
+
+	runToken := strings.TrimSpace(req.RunToken)
+	// Idempotent replay check: if this (job_id, run_token) was already persisted, return 200 without duplicating!
+	if runToken != "" {
+		var existing model.BackupRun
+		if err := s.db.Where("job_id = ? AND run_token = ?", job.ID, runToken).First(&existing).Error; err == nil {
+			c.JSON(http.StatusOK, gin.H{"status": job.LastStatus, "idempotent_replay": true, "run_id": existing.ID})
+			return
+		}
 	}
 
 	// Calculate size delta compared to recent successful runs
@@ -2031,37 +2235,69 @@ func (s *Server) handleAgentBackupReport(c *gin.Context) {
 	if !req.Success {
 		runStatus = "failed"
 		jobStatus = "failed"
-		s.alertEngine.Fire(node.ID, node.Name, "P1", "backup",
-			fmt.Sprintf("备份失败: %s", job.Name),
-			fmt.Sprintf("节点 %s 备份任务 %s 失败: %s", node.Name, job.Name, req.ErrorMessage))
 	} else if req.SizeBytes == 0 || (len(prevRuns) > 0 && -deltaPct > job.SizeDropThreshold) {
 		runStatus = "size_anomaly"
 		jobStatus = "size_anomaly"
-		s.alertEngine.Fire(node.ID, node.Name, "P1", "backup",
-			fmt.Sprintf("备份体积异常骤降: %s", job.Name),
-			fmt.Sprintf("节点 %s 本次备份大小 %d 字节，较近7次均值变化 %.1f%%，请排查是否导出空文件", node.Name, req.SizeBytes, deltaPct))
 	}
 
 	now := time.Now()
-	s.db.Create(&model.BackupRun{
-		JobID:           job.ID,
-		NodeID:          node.ID,
-		Status:          runStatus,
-		ObjectKey:       req.ObjectKey,
-		SizeBytes:       req.SizeBytes,
-		SizeDeltaPct:    deltaPct,
-		SHA256:          req.SHA256,
-		DurationSeconds: req.DurationSeconds,
-		ErrorMessage:    req.ErrorMessage,
-		StartedAt:       now.Add(-time.Duration(req.DurationSeconds) * time.Second),
-		FinishedAt:      now,
+	replayed := false
+	txErr := s.db.Transaction(func(tx *gorm.DB) error {
+		if runToken != "" {
+			var dup model.BackupRun
+			if err := tx.Where("job_id = ? AND run_token = ?", job.ID, runToken).First(&dup).Error; err == nil {
+				replayed = true
+				return nil
+			}
+		}
+		run := model.BackupRun{
+			JobID:           job.ID,
+			RunToken:        runToken,
+			NodeID:          node.ID,
+			Status:          runStatus,
+			ObjectKey:       req.ObjectKey,
+			SizeBytes:       req.SizeBytes,
+			SizeDeltaPct:    deltaPct,
+			SHA256:          req.SHA256,
+			DurationSeconds: req.DurationSeconds,
+			ErrorMessage:    req.ErrorMessage,
+			StartedAt:       now.Add(-time.Duration(req.DurationSeconds) * time.Second),
+			FinishedAt:      now,
+		}
+		if err := tx.Create(&run).Error; err != nil {
+			// Handle concurrent duplicate race on unique (job_id, run_token)
+			if runToken != "" {
+				var dup model.BackupRun
+				if ferr := tx.Where("job_id = ? AND run_token = ?", job.ID, runToken).First(&dup).Error; ferr == nil {
+					replayed = true
+					return nil
+				}
+			}
+			return err
+		}
+		return tx.Model(&job).Updates(map[string]any{
+			"last_status":     jobStatus,
+			"last_run_at":     &now,
+			"last_size_bytes": req.SizeBytes,
+		}).Error
 	})
-	s.db.Model(&job).Updates(map[string]any{
-		"last_status":     jobStatus,
-		"last_run_at":     &now,
-		"last_size_bytes": req.SizeBytes,
-	})
-	c.JSON(http.StatusOK, gin.H{"status": jobStatus})
+	if txErr != nil {
+		c.JSON(http.StatusInternalServerError, gin.H{"error": "持久化备份执行记录失败: " + txErr.Error()})
+		return
+	}
+
+	if !replayed {
+		if runStatus == "failed" {
+			s.alertEngine.Fire(node.ID, node.Name, "P1", "backup",
+				fmt.Sprintf("备份失败: %s", job.Name),
+				fmt.Sprintf("节点 %s 备份任务 %s 失败: %s", node.Name, job.Name, req.ErrorMessage))
+		} else if runStatus == "size_anomaly" {
+			s.alertEngine.Fire(node.ID, node.Name, "P1", "backup",
+				fmt.Sprintf("备份体积异常骤降: %s", job.Name),
+				fmt.Sprintf("节点 %s 本次备份大小 %d 字节，较近7次均值变化 %.1f%%，请排查是否导出空文件", node.Name, req.SizeBytes, deltaPct))
+		}
+	}
+	c.JSON(http.StatusOK, gin.H{"status": jobStatus, "idempotent_replay": replayed})
 }
 
 func (s *Server) handleAgentSecurityEvent(c *gin.Context) {

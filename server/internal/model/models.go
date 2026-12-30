@@ -87,7 +87,9 @@ type NodeRegistrationToken struct {
 
 type NodeMetric struct {
 	ID         uint      `gorm:"primaryKey" json:"id"`
-	NodeID     uint      `gorm:"index:idx_node_ts,priority:1;not null" json:"node_id"`
+	NodeID     uint      `gorm:"index:idx_node_ts,priority:1;uniqueIndex:idx_node_metric_seq,priority:1;not null" json:"node_id"`
+	BootID     string    `gorm:"size:64;uniqueIndex:idx_node_metric_seq,priority:2;not null;default:''" json:"boot_id"`
+	Seq        uint64    `gorm:"uniqueIndex:idx_node_metric_seq,priority:3;not null;default:0" json:"seq"`
 	CPUUsage   float64   `json:"cpu_usage"`
 	MemUsage   float64   `json:"mem_usage"`
 	DiskUsage  float64   `json:"disk_usage"`
@@ -95,6 +97,15 @@ type NodeMetric struct {
 	NetInKBps  float64   `json:"net_in_kbps"`
 	NetOutKBps float64   `json:"net_out_kbps"`
 	RecordedAt time.Time `gorm:"index:idx_node_ts,priority:2;not null" json:"recorded_at"`
+}
+
+// BeforeCreate ensures legacy inserts with empty BootID and Seq=0 get a unique BootID
+// so they never collide on idx_node_metric_seq while explicit (boot_id, seq) inserts deduplicate strictly.
+func (m *NodeMetric) BeforeCreate(tx *gorm.DB) error {
+	if m.BootID == "" && m.Seq == 0 {
+		m.BootID = fmt.Sprintf("legacy-%d-%s", m.RecordedAt.UnixNano(), crypto.GenerateRandomToken(4))
+	}
+	return nil
 }
 
 type NodeMetricHourly struct {
@@ -198,7 +209,8 @@ type BackupJob struct {
 
 type BackupRun struct {
 	ID              uint      `gorm:"primaryKey" json:"id"`
-	JobID           uint      `gorm:"index;not null" json:"job_id"`
+	JobID           uint      `gorm:"index;uniqueIndex:idx_backup_run_token,priority:1;not null" json:"job_id"`
+	RunToken        string    `gorm:"size:128;uniqueIndex:idx_backup_run_token,priority:2;not null;default:''" json:"run_token"`
 	NodeID          uint      `gorm:"index;not null" json:"node_id"`
 	Status          string    `gorm:"size:24;not null" json:"status"` // success, failed, size_anomaly
 	ObjectKey       string    `gorm:"size:255" json:"object_key"`
@@ -209,6 +221,13 @@ type BackupRun struct {
 	ErrorMessage    string    `gorm:"type:text" json:"error_message"`
 	StartedAt       time.Time `json:"started_at"`
 	FinishedAt      time.Time `json:"finished_at"`
+}
+
+func (b *BackupRun) BeforeCreate(tx *gorm.DB) error {
+	if strings.TrimSpace(b.RunToken) == "" {
+		b.RunToken = fmt.Sprintf("legacy-run-%d-%s", time.Now().UnixNano(), crypto.GenerateRandomToken(4))
+	}
+	return nil
 }
 
 type AlertChannel struct {
@@ -326,6 +345,21 @@ type CenterTLSRevision struct {
 	CreatedAt         time.Time `json:"created_at"`
 }
 
+// SystemUpgradeTask tracks center bundle staging and per-node Agent rolling upgrade batches.
+type SystemUpgradeTask struct {
+	ID             uint      `gorm:"primaryKey" json:"id"`
+	Scope          string    `gorm:"size:24;index;not null" json:"scope"` // center, agent
+	TargetVersion  string    `gorm:"size:64;not null" json:"target_version"`
+	TargetNodeIDs  string    `gorm:"size:255" json:"target_node_ids"`
+	BundleFilename string    `gorm:"size:255" json:"bundle_filename"`
+	ExpectedSHA256 string    `gorm:"size:128" json:"expected_sha256"`
+	Status         string    `gorm:"size:32;default:queued" json:"status"` // staged, queued, running, succeeded, partial_failed, rolled_back, failed
+	Message        string    `gorm:"type:text" json:"message"`
+	CreatedBy      string    `gorm:"size:64" json:"created_by"`
+	CreatedAt      time.Time `json:"created_at"`
+	UpdatedAt      time.Time `json:"updated_at"`
+}
+
 func InitDB(driver, dsn, adminUser, adminPass, adminPhone, adminEmail string) (*gorm.DB, error) {
 	var dialector gorm.Dialector
 	switch strings.ToLower(strings.TrimSpace(driver)) {
@@ -364,6 +398,49 @@ func InitDB(driver, dsn, adminUser, adminPass, adminPhone, adminEmail string) (*
 		}
 	}
 
+	// Old-DB upgrade compatibility (SQLite / MySQL / PostgreSQL):
+	// Handle legacy node_metrics without boot_id/seq AND partial failed migrations with empty boot_id
+	// BEFORE AutoMigrate creates UNIQUE INDEX idx_node_metric_seq (node_id, boot_id, seq).
+	if db.Migrator().HasTable(&NodeMetric{}) {
+		if !db.Migrator().HasColumn(&NodeMetric{}, "boot_id") {
+			if err := db.Migrator().AddColumn(&NodeMetric{}, "boot_id"); err != nil {
+				return nil, fmt.Errorf("migrate node_metrics add boot_id: %w", err)
+			}
+		}
+		if !db.Migrator().HasColumn(&NodeMetric{}, "seq") {
+			if err := db.Migrator().AddColumn(&NodeMetric{}, "seq"); err != nil {
+				return nil, fmt.Errorf("migrate node_metrics add seq: %w", err)
+			}
+		}
+		var backfillErr error
+		if strings.ToLower(driver) == "mysql" {
+			backfillErr = db.Exec("UPDATE node_metrics SET boot_id = CONCAT('legacy-', id), seq = COALESCE(seq, 0) WHERE boot_id IS NULL OR boot_id = ''").Error
+		} else {
+			backfillErr = db.Exec("UPDATE node_metrics SET boot_id = 'legacy-' || CAST(id AS TEXT), seq = COALESCE(seq, 0) WHERE boot_id IS NULL OR boot_id = ''").Error
+		}
+		if backfillErr != nil {
+			return nil, fmt.Errorf("migrate node_metrics backfill legacy boot_id: %w", backfillErr)
+		}
+	}
+
+	// Old-DB upgrade compatibility for backup_runs (unique (job_id, run_token) across SQLite / MySQL / PostgreSQL)
+	if db.Migrator().HasTable(&BackupRun{}) {
+		if !db.Migrator().HasColumn(&BackupRun{}, "run_token") {
+			if err := db.Migrator().AddColumn(&BackupRun{}, "run_token"); err != nil {
+				return nil, fmt.Errorf("migrate backup_runs add run_token: %w", err)
+			}
+		}
+		var bfErr error
+		if strings.ToLower(driver) == "mysql" {
+			bfErr = db.Exec("UPDATE backup_runs SET run_token = CONCAT('legacy-run-', id) WHERE run_token IS NULL OR run_token = ''").Error
+		} else {
+			bfErr = db.Exec("UPDATE backup_runs SET run_token = 'legacy-run-' || CAST(id AS TEXT) WHERE run_token IS NULL OR run_token = ''").Error
+		}
+		if bfErr != nil {
+			return nil, fmt.Errorf("migrate backup_runs backfill legacy run_token: %w", bfErr)
+		}
+	}
+
 	if err := db.AutoMigrate(
 		&User{},
 		&Node{},
@@ -392,6 +469,7 @@ func InitDB(driver, dsn, adminUser, adminPass, adminPhone, adminEmail string) (*
 		&DailyReportLog{},
 		&CenterTLSConfig{},
 		&CenterTLSRevision{},
+		&SystemUpgradeTask{},
 	); err != nil {
 		return nil, err
 	}

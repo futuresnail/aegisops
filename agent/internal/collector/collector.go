@@ -78,7 +78,7 @@ func (c *Collector) Collect() MetricsPayload {
 
 	return MetricsPayload{
 		OSInfo:        runtime.GOOS + "/" + runtime.GOARCH,
-		AgentVersion:  "1.0.0",
+		AgentVersion:  "v0.1.0",
 		CPUUsage:      round1(cpuPct),
 		MemUsage:      round1(readMemUsage()),
 		DiskUsage:     round1(readDiskUsage()),

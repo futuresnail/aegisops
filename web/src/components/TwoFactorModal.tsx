@@ -14,6 +14,7 @@ import {
   disableTOTP,
   enableTOTP,
   prepareTOTP,
+  sendTOTPVerifyCode,
 } from '../lib/apiClient';
 
 interface TwoFactorModalProps {
@@ -44,6 +45,9 @@ export const TwoFactorModal: React.FC<TwoFactorModalProps> = ({
   onPasswordChanged,
 }) => {
   const [code, setCode] = useState('');
+  const [deliveryCode, setDeliveryCode] = useState('');
+  const [deliverySentHint, setDeliverySentHint] = useState('');
+  const [sendingDelivery, setSendingDelivery] = useState(false);
   const [secret, setSecret] = useState('');
   const [recoveryCode, setRecoveryCode] = useState('');
   const [unbindPassword, setUnbindPassword] = useState('');
@@ -86,6 +90,21 @@ export const TwoFactorModal: React.FC<TwoFactorModalProps> = ({
     }
   };
 
+  const handleSendDeliveryVerify = async () => {
+    if (!isLiveMode || sendingDelivery) return;
+    setError('');
+    setOkMsg('');
+    setSendingDelivery(true);
+    try {
+      const res = await sendTOTPVerifyCode();
+      setDeliverySentHint(`已通过 ${res.channel === 'email' ? '邮箱' : '短信'} 发送至 ${res.target}，请查收并填写 6 位码`);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : '发送通道验证码失败');
+    } finally {
+      setSendingDelivery(false);
+    }
+  };
+
   const handleBind = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!/^\d{6}$/.test(code.trim())) {
@@ -100,10 +119,16 @@ export const TwoFactorModal: React.FC<TwoFactorModalProps> = ({
       setOkMsg('演示模式已模拟开启 2FA（真实校验需连接后端）');
       return;
     }
+    if (!/^\d{6}$/.test(deliveryCode.trim())) {
+      setError('请先点击「发送收码验证」并输入当前短信/邮箱通道收到的 6 位验证码');
+      return;
+    }
     setBusy(true);
     try {
-      const res = await enableTOTP(code.trim());
+      const res = await enableTOTP(code.trim(), deliveryCode.trim());
       setCode('');
+      setDeliveryCode('');
+      setDeliverySentHint('');
       if (res.recovery_code) setRecoveryCode(res.recovery_code);
       onEnableTotp();
       setOkMsg('已通过服务端校验并正式绑定 TOTP 2FA，请妥善保存下方一次性恢复码！');
@@ -242,20 +267,43 @@ export const TwoFactorModal: React.FC<TwoFactorModalProps> = ({
                   </button>
                 )}
               </div>
-              <div className="flex gap-2">
-                <input
-                  value={code}
-                  onChange={(e) => setCode(e.target.value.replace(/\D/g, '').slice(0, 6))}
-                  placeholder="输入 6 位 TOTP 验证码"
-                  className="flex-1 rounded-lg border border-slate-300 bg-white px-3 py-2 font-mono text-xs text-slate-900 outline-none dark:border-slate-700 dark:bg-slate-900 dark:text-white"
-                />
-                <button
-                  type="submit"
-                  disabled={busy}
-                  className="btn-primary rounded-lg px-4 py-2 text-xs font-semibold disabled:opacity-50"
-                >
-                  {busy ? '校验中...' : '校验并绑定'}
-                </button>
+              <div className="space-y-2">
+                {isLiveMode && (
+                  <div className="flex gap-2">
+                    <input
+                      value={deliveryCode}
+                      onChange={(e) => setDeliveryCode(e.target.value.replace(/\D/g, '').slice(0, 6))}
+                      placeholder="输入短信/邮箱通道收到的 6 位收码验证码"
+                      className="flex-1 rounded-lg border border-slate-300 bg-white px-3 py-2 font-mono text-xs text-slate-900 outline-none dark:border-slate-700 dark:bg-slate-900 dark:text-white"
+                    />
+                    <button
+                      type="button"
+                      disabled={sendingDelivery}
+                      onClick={() => void handleSendDeliveryVerify()}
+                      className="rounded-lg border border-sky-500/40 bg-sky-500/10 px-3 py-2 text-xs font-semibold text-sky-700 hover:bg-sky-500/20 disabled:opacity-50 dark:text-cyan-300"
+                    >
+                      {sendingDelivery ? '发送中...' : '发送收码验证'}
+                    </button>
+                  </div>
+                )}
+                {deliverySentHint && (
+                  <p className="text-[11px] text-emerald-600 dark:text-emerald-400">{deliverySentHint}</p>
+                )}
+                <div className="flex gap-2">
+                  <input
+                    value={code}
+                    onChange={(e) => setCode(e.target.value.replace(/\D/g, '').slice(0, 6))}
+                    placeholder="输入 6 位 TOTP 验证码"
+                    className="flex-1 rounded-lg border border-slate-300 bg-white px-3 py-2 font-mono text-xs text-slate-900 outline-none dark:border-slate-700 dark:bg-slate-900 dark:text-white"
+                  />
+                  <button
+                    type="submit"
+                    disabled={busy}
+                    className="btn-primary rounded-lg px-4 py-2 text-xs font-semibold disabled:opacity-50"
+                  >
+                    {busy ? '校验中...' : '校验并绑定'}
+                  </button>
+                </div>
               </div>
             </form>
           ) : (

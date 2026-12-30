@@ -228,23 +228,35 @@ func (s *Server) handleRedeemInvite(c *gin.Context) {
 		return
 	}
 
-	ip := s.clientIP(c)
+	ip, ipErr := s.resolveSelfServiceClientIP(c)
+	if ipErr != nil {
+		c.JSON(http.StatusBadRequest, gin.H{"error": ipErr.Error()})
+		return
+	}
 	now := time.Now()
 	exp := now.Add(time.Duration(inv.GrantHours) * time.Hour)
 
 	var grant model.AccessGrant
 	err := s.db.Transaction(func(tx *gorm.DB) error {
-		// Re-check creator's AccessPolicy if invite was created by a non-admin user
-		if inv.CreatorUserID > 0 {
-			var creator model.User
-			if err := tx.First(&creator, inv.CreatorUserID).Error; err == nil && creator.Role != "admin" {
-				var policy model.AccessPolicy
-				if err := tx.Where("user_id = ? AND enabled = ?", creator.ID, true).First(&policy).Error; err != nil {
-					return fmt.Errorf("policy_revoked")
-				}
-				if err := acl.ValidateGrantAgainstPolicy(&policy, defaultStr(inv.NodeScope, "*"), inv.Services, nil, inv.GrantHours); err != nil {
-					return fmt.Errorf("policy_exceeded: %v", err)
-				}
+		// P0-5: ALWAYS re-verify creator existence, active status, current role, and current AccessPolicy!
+		// Any DB error, missing/disabled creator, or tightened policy MUST reject WITHOUT consuming the invite!
+		if inv.CreatorUserID == 0 {
+			return fmt.Errorf("creator_missing")
+		}
+		var creator model.User
+		if err := tx.First(&creator, inv.CreatorUserID).Error; err != nil {
+			return fmt.Errorf("creator_lookup_failed: %v", err)
+		}
+		if !creator.Active {
+			return fmt.Errorf("creator_disabled")
+		}
+		if creator.Role != "admin" {
+			var policy model.AccessPolicy
+			if err := tx.Where("user_id = ? AND enabled = ?", creator.ID, true).First(&policy).Error; err != nil {
+				return fmt.Errorf("policy_revoked")
+			}
+			if err := acl.ValidateGrantAgainstPolicy(&policy, defaultStr(inv.NodeScope, "*"), inv.Services, nil, inv.GrantHours); err != nil {
+				return fmt.Errorf("policy_exceeded: %v", err)
 			}
 		}
 
@@ -287,22 +299,21 @@ func (s *Server) handleRedeemInvite(c *gin.Context) {
 		}).Error
 	})
 	if err != nil {
-		if strings.HasPrefix(err.Error(), "policy_") {
-			c.JSON(http.StatusForbidden, gin.H{"error": "邀请创建人授权策略已收紧或失效，拒绝核销"})
+		if strings.HasPrefix(err.Error(), "policy_") || strings.HasPrefix(err.Error(), "creator_") {
+			c.JSON(http.StatusForbidden, gin.H{"error": "邀请创建人账号已禁用/删除或权限策略已收紧，拒绝核销（邀请未消耗）"})
 			return
 		}
 		c.JSON(http.StatusConflict, gin.H{"error": "该邀请链接已被核销或已过期"})
 		return
 	}
 
-	ver, queued, total := scheduler.SyncTargetNodesACL(s.db, s.hub, grant.ID, grant.NodeIDs)
-	syncStatus := "offline"
+	ver, _, total := scheduler.SyncTargetNodesACL(s.db, s.hub, grant.ID, grant.NodeIDs)
+	s.db.Model(&grant).Update("policy_version", ver)
 	if total == 0 {
-		syncStatus = "pending"
-	} else if queued > 0 {
-		syncStatus = "queued"
+		s.db.Model(&grant).Update("sync_status", "pending")
+	} else {
+		scheduler.RecomputeGrantSyncStatus(s.db, grant.ID)
 	}
-	s.db.Model(&grant).Updates(map[string]any{"policy_version": ver, "sync_status": syncStatus})
 
 	c.JSON(http.StatusOK, gin.H{
 		"status":     "ok",

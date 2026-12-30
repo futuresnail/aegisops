@@ -36,6 +36,7 @@ type JobCommand struct {
 
 type ReportPayload struct {
 	JobID           uint   `json:"job_id"`
+	RunToken        string `json:"run_token"`
 	Success         bool   `json:"success"`
 	ObjectKey       string `json:"object_key"`
 	SizeBytes       int64  `json:"size_bytes"`
@@ -70,7 +71,11 @@ func (r *Runner) SetCenterClient(c *http.Client) {
 
 func (r *Runner) Execute(cmd JobCommand) error {
 	start := time.Now()
-	report := ReportPayload{JobID: cmd.JobID}
+	runTok := strings.TrimSpace(cmd.RunToken)
+	if runTok == "" {
+		runTok = strings.TrimSpace(cmd.CommandID)
+	}
+	report := ReportPayload{JobID: cmd.JobID, RunToken: runTok}
 
 	jobDir := filepath.Join(r.workDir, fmt.Sprintf("job_%d", cmd.JobID))
 	if err := os.MkdirAll(jobDir, 0o700); err != nil {
@@ -134,7 +139,9 @@ func (r *Runner) Execute(cmd JobCommand) error {
 	report.ObjectKey = objectKey
 	report.SizeBytes = info.Size()
 	report.SHA256 = hashHex
-	r.sendReport(report, start)
+	if err := r.sendReport(report, start); err != nil {
+		return fmt.Errorf("backup uploaded but center report failed: %w", err)
+	}
 	return nil
 }
 
@@ -253,25 +260,39 @@ func (r *Runner) cleanupLocal(jobDir string, keepDays int) {
 	}
 }
 
-func (r *Runner) sendReport(report ReportPayload, start time.Time) {
+func (r *Runner) sendReport(report ReportPayload, start time.Time) error {
 	report.DurationSeconds = int(time.Since(start).Seconds())
 	body, _ := json.Marshal(report)
-	req, err := http.NewRequest(http.MethodPost, r.serverURL+"/api/agent/backup-report", bytes.NewReader(body))
-	if err != nil {
-		return
-	}
-	req.Header.Set("Content-Type", "application/json")
-	req.Header.Set("X-Node-Token", r.nodeToken)
 	cli := r.centerClient
 	if cli == nil {
 		cli = r.httpClient
 	}
-	resp, err := cli.Do(req)
-	if err != nil {
-		log.Printf("[BACKUP] failed to report result: %v", err)
-		return
+	var lastErr error
+	for attempt := 0; attempt < 3; attempt++ {
+		if attempt > 0 {
+			time.Sleep(time.Duration(attempt) * 200 * time.Millisecond)
+		}
+		req, err := http.NewRequest(http.MethodPost, r.serverURL+"/api/agent/backup-report", bytes.NewReader(body))
+		if err != nil {
+			return err
+		}
+		req.Header.Set("Content-Type", "application/json")
+		req.Header.Set("X-Node-Token", r.nodeToken)
+		resp, err := cli.Do(req)
+		if err != nil {
+			lastErr = err
+			log.Printf("[BACKUP] report attempt %d failed: %v", attempt+1, err)
+			continue
+		}
+		respBody, _ := io.ReadAll(io.LimitReader(resp.Body, 512))
+		_ = resp.Body.Close()
+		if resp.StatusCode >= 200 && resp.StatusCode < 300 {
+			return nil
+		}
+		lastErr = fmt.Errorf("center backup-report HTTP %d: %s", resp.StatusCode, strings.TrimSpace(string(respBody)))
+		log.Printf("[BACKUP] report attempt %d rejected: %v", attempt+1, lastErr)
 	}
-	_ = resp.Body.Close()
+	return lastErr
 }
 
 func fileSHA256(path string) (string, error) {

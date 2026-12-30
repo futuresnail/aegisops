@@ -266,13 +266,15 @@ export default function App() {
   // Database Setup Wizard state (SQLite / PostgreSQL / MySQL)
   const [showSetupWizard, setShowSetupWizard] = useState(false);
   const [onboardingStatus, setOnboardingStatus] = useState<DomainSSLOnboardingStatus | null>(null);
-  const [settingsInitialTab, setSettingsInitialTab] = useState<'security' | 'tls' | 'messaging' | 'database' | 'preferences' | undefined>(undefined);
+  const [settingsInitialTab, setSettingsInitialTab] = useState<'security' | 'tls' | 'upgrade' | 'messaging' | 'database' | 'preferences' | undefined>(undefined);
   const [activeDbLabel, setActiveDbLabel] = useState('MySQL 8.0');
   const [autoReplaceDynamicIp, setAutoReplaceDynamicIp] = useState(true);
 
-  // Quick-grant modal state
+  // Quick-grant modal state (separated Service Mode vs Protocol/Port Mode, with target node selector)
   const [showQuickGrantModal, setShowQuickGrantModal] = useState(false);
   const [quickHours, setQuickHours] = useState(4);
+  const [quickMode, setQuickMode] = useState<'port_rules' | 'services'>('port_rules');
+  const [quickNodeScope, setQuickNodeScope] = useState<string>('*');
   const [quickServices, setQuickServices] = useState<string[]>(['ssh', 'git', 'jenkins']);
   const [quickRules, setQuickRules] = useState<PortRuleInput[]>([{ ...DEFAULT_FULL_PORT_RULE }]);
   const [quickConfirmFull, setQuickConfirmFull] = useState(false);
@@ -791,7 +793,7 @@ export default function App() {
   };
 
   const handleConfirmQuickGrant = async () => {
-    if (isFullPortRule(quickRules) && !quickConfirmFull) {
+    if (quickMode === 'port_rules' && isFullPortRule(quickRules) && !quickConfirmFull) {
       setQuickTotpErr('请先勾选确认全端口放行说明');
       return;
     }
@@ -800,7 +802,9 @@ export default function App() {
       return;
     }
     setQuickTotpErr('');
-    const ok = await handleGrantCurrentIp(quickHours, quickServices, quickRules, quickTotp.trim());
+    const sendServices = quickMode === 'services' ? quickServices : [];
+    const sendRules = quickMode === 'port_rules' ? quickRules : [];
+    const ok = await handleGrantCurrentIp(quickHours, sendServices, sendRules, quickTotp.trim(), quickNodeScope);
     if (ok !== false) {
       setQuickTotp('');
       setShowQuickGrantModal(false);
@@ -1685,29 +1689,77 @@ export default function App() {
               </div>
 
               <div className="flex items-center justify-between">
-                <span className="text-slate-500 dark:text-slate-400">放行服务</span>
-                <div className="flex gap-1.5">
-                  {(['ssh', 'git', 'jenkins'] as const).map((svc) => (
-                    <button
-                      key={svc}
-                      onClick={() => toggleQuickSvc(svc)}
-                      className={`rounded-[10px] px-3 py-1.5 font-medium uppercase transition ${
-                        quickServices.includes(svc)
-                          ? 'bg-sky-500/15 text-sky-700 ring-1 ring-sky-500/40 dark:bg-cyan-500/20 dark:text-cyan-300'
-                          : 'bg-slate-100 text-slate-500 dark:bg-slate-800'
-                      }`}
-                    >
-                      {svc}
-                    </button>
+                <span className="text-slate-500 dark:text-slate-400">目标节点</span>
+                <select
+                  value={quickNodeScope}
+                  onChange={(e) => setQuickNodeScope(e.target.value)}
+                  className="rounded-lg border border-slate-300 bg-white px-2.5 py-1 text-xs text-slate-900 outline-none focus:border-sky-500 dark:border-slate-700 dark:bg-slate-900 dark:text-white"
+                >
+                  <option value="*">策略允许的全部节点 (*)</option>
+                  {nodes.map((n) => (
+                    <option key={n.id} value={String(n.id)}>
+                      {n.name} ({n.publicIp})
+                    </option>
                   ))}
+                </select>
+              </div>
+
+              <div className="flex items-center justify-between">
+                <span className="text-slate-500 dark:text-slate-400">授权模式</span>
+                <div className="flex gap-1.5">
+                  <button
+                    type="button"
+                    onClick={() => setQuickMode('port_rules')}
+                    className={`rounded-[10px] px-3 py-1.5 font-medium transition ${
+                      quickMode === 'port_rules'
+                        ? 'bg-sky-500/15 text-sky-700 ring-1 ring-sky-500/40 dark:bg-cyan-500/20 dark:text-cyan-300'
+                        : 'bg-slate-100 text-slate-500 dark:bg-slate-800'
+                    }`}
+                  >
+                    协议/端口模式
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setQuickMode('services')}
+                    className={`rounded-[10px] px-3 py-1.5 font-medium transition ${
+                      quickMode === 'services'
+                        ? 'bg-sky-500/15 text-sky-700 ring-1 ring-sky-500/40 dark:bg-cyan-500/20 dark:text-cyan-300'
+                        : 'bg-slate-100 text-slate-500 dark:bg-slate-800'
+                    }`}
+                  >
+                    按服务快捷模式
+                  </button>
                 </div>
               </div>
+
+              {quickMode === 'services' && (
+                <div className="flex items-center justify-between">
+                  <span className="text-slate-500 dark:text-slate-400">放行服务</span>
+                  <div className="flex gap-1.5">
+                    {(['ssh', 'git', 'jenkins'] as const).map((svc) => (
+                      <button
+                        type="button"
+                        key={svc}
+                        onClick={() => toggleQuickSvc(svc)}
+                        className={`rounded-[10px] px-3 py-1.5 font-medium uppercase transition ${
+                          quickServices.includes(svc)
+                            ? 'bg-sky-500/15 text-sky-700 ring-1 ring-sky-500/40 dark:bg-cyan-500/20 dark:text-cyan-300'
+                            : 'bg-slate-100 text-slate-500 dark:bg-slate-800'
+                        }`}
+                      >
+                        {svc}
+                      </button>
+                    ))}
+                  </div>
+                </div>
+              )}
 
               <div className="flex items-center justify-between">
                 <span className="text-slate-500 dark:text-slate-400">有效时长</span>
                 <div className="flex gap-1.5">
                   {[2, 4, 12, 24].map((h) => (
                     <button
+                      type="button"
                       key={h}
                       onClick={() => setQuickHours(h)}
                       className={`rounded-[10px] px-3 py-1.5 font-medium transition ${
@@ -1722,15 +1774,17 @@ export default function App() {
                 </div>
               </div>
 
-              <ProtocolPortSelector
-                rules={quickRules}
-                onChange={setQuickRules}
-                sourceIpPreview={clientIp}
-                targetNodesPreview="策略允许的全部节点 (*)"
-                expiresPreview={`${quickHours} 小时后自动回收`}
+              {quickMode === 'port_rules' && (
+                <ProtocolPortSelector
+                  rules={quickRules}
+                  onChange={setQuickRules}
+                  sourceIpPreview={clientIp}
+                  targetNodesPreview={quickNodeScope === '*' ? '策略允许的全部节点 (*)' : `节点 #${quickNodeScope}`}
+                  expiresPreview={`${quickHours} 小时后自动回收`}
                 confirmFullAccess={quickConfirmFull}
                 onConfirmFullAccessChange={setQuickConfirmFull}
               />
+              )}
 
               {totpEnabled && requireTotpForGrant && (
                 <div>

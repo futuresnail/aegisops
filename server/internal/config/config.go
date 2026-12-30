@@ -25,6 +25,9 @@ type Config struct {
 	NginxReloadToken  string // Shared secret for Nginx reload hook
 	NginxVerifyAddr   string // Live Nginx TLS address for post-reload certificate verification (e.g. web:443)
 	TrustedProxies    string // Comma-separated trusted proxy IPs/CIDRs (default loopback only)
+	CenterVersion     string // Current center version (e.g. v1.4.0)
+	DownloadsDir      string // Directory containing ops-agent-linux-{amd64,arm64} and .sha256
+	UpgradeDir        string // Directory for staged center upgrade bundles
 	MetricsKeepDays   int
 	OfflineThreshold  int // seconds before marking node offline
 	DefaultAdminUser  string
@@ -121,6 +124,9 @@ func Load() *Config {
 		NginxReloadToken:  strings.TrimSpace(getEnv("OPS_NGINX_RELOAD_TOKEN", "")),
 		NginxVerifyAddr:   strings.TrimSpace(getEnv("OPS_NGINX_VERIFY_ADDR", "")),
 		TrustedProxies:    strings.TrimSpace(getEnv("OPS_TRUSTED_PROXIES", "127.0.0.1,::1")),
+		CenterVersion:     strings.TrimSpace(getEnv("OPS_CENTER_VERSION", "v0.1.0")),
+		DownloadsDir:      getEnv("OPS_DOWNLOADS_DIR", filepath.Join(dataDir, "downloads")),
+		UpgradeDir:        getEnv("OPS_UPGRADE_DIR", filepath.Join(dataDir, "upgrades")),
 		MetricsKeepDays:   getEnvInt("OPS_METRICS_KEEP_DAYS", 7),
 		OfflineThreshold:  getEnvInt("OPS_OFFLINE_THRESHOLD", 45),
 		DefaultAdminUser:  getEnv("OPS_ADMIN_USER", "admin"),

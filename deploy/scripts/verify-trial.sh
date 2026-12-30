@@ -10,6 +10,8 @@ for f in deploy/.env deploy/ssl/server.key; do
 done
 url=$(sed -n 's/^OPS_PUBLIC_URL=//p' deploy/.env)
 [[ "$url" =~ ^https://[a-zA-Z0-9.-]+$ ]] || fail "仅支持默认 443 端口的 HTTPS 域名或 IPv4"
+trusted_proxies=$(sed -n 's/^OPS_TRUSTED_PROXIES=//p' deploy/.env)
+[[ -n "$trusted_proxies" ]] || fail "deploy/.env 缺少 OPS_TRUSTED_PROXIES 显式可信代理白名单"
 host=${url#https://}
 dc=(docker compose --env-file deploy/.env -f deploy/docker-compose.yml)
 "${dc[@]}" config -q

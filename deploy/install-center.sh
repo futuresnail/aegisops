@@ -10,6 +10,8 @@ set -euo pipefail
 # ==============================================================================
 
 REPO_URL="${AEGIS_REPO_URL:-https://github.com/futuresnail/aegisops.git}"
+BUNDLE_URL="${AEGIS_BUNDLE_URL:-}"
+BUNDLE_SHA256="${AEGIS_BUNDLE_SHA256:-}"
 INSTALL_DIR="${AEGIS_INSTALL_DIR:-/opt/aegisops}"
 DB_PROFILE="${AEGIS_DB_PROFILE:-}" # 留空默认 SQLite WAL；可选 mysql 或 postgres
 PUBLIC_URL_INPUT="${OPS_PUBLIC_URL:-}"
@@ -20,6 +22,8 @@ while [[ $# -gt 0 ]]; do
     --prepare-only) PREPARE_ONLY=1; shift ;;
     --public-url) PUBLIC_URL_INPUT="${2:-}"; shift 2 ;;
     --db-profile) DB_PROFILE="${2:-}"; shift 2 ;;
+    --bundle-url) BUNDLE_URL="${2:-}"; shift 2 ;;
+    --bundle-sha256) BUNDLE_SHA256="${2:-}"; shift 2 ;;
     *) shift ;;
   esac
 done
@@ -105,18 +109,32 @@ if [[ "$PREPARE_ONLY" -ne 1 ]]; then
   ok "Docker 与 Docker Compose 环境就绪"
 fi
 
-# 2. 定位或拉取项目源码
+# 2. 定位或拉取项目源码（支持优先 --bundle-url 直下 .tar.gz + SHA-256 校验，无需 git）
 if [[ -f "./deploy/docker-compose.yml" && -f "./deploy/init-secrets.sh" ]]; then
   WORK_DIR="$(pwd)"
   info "检测到当前目录已是 AegisOps 项目：${WORK_DIR}"
 else
   WORK_DIR="$INSTALL_DIR"
   if [[ ! -d "$WORK_DIR/.git" && ! -f "$WORK_DIR/deploy/docker-compose.yml" ]]; then
-    if ! command -v git >/dev/null 2>&1; then
-      fatal "未检测到 git，请先安装 git（apt/yum install -y git）或将项目上传至 ${WORK_DIR} 后重试。"
+    if [[ -n "$BUNDLE_URL" ]]; then
+      info "正在从 ${BUNDLE_URL} 下载发布包至 ${WORK_DIR} ..."
+      mkdir -p -m 700 "$WORK_DIR"
+      TMP_BUNDLE="$(mktemp /tmp/aegisops-bundle.XXXXXX.tar.gz)"
+      curl -fsSL "$BUNDLE_URL" -o "$TMP_BUNDLE" || fatal "下载发布包失败: ${BUNDLE_URL}"
+      if [[ -n "$BUNDLE_SHA256" ]]; then
+        ACTUAL_SHA="$(sha256sum "$TMP_BUNDLE" 2>/dev/null | awk '{print tolower($1)}' || shasum -a 256 "$TMP_BUNDLE" | awk '{print tolower($1)}')"
+        EXPECTED_SHA="$(printf '%s' "$BUNDLE_SHA256" | tr '[:upper:]' '[:lower:]')"
+        [[ "$ACTUAL_SHA" == "$EXPECTED_SHA" ]] || { rm -f "$TMP_BUNDLE"; fatal "发布包 SHA-256 不匹配（预期 ${EXPECTED_SHA}，实际 ${ACTUAL_SHA}）"; }
+      fi
+      tar --no-same-owner -xzf "$TMP_BUNDLE" -C "$WORK_DIR"
+      rm -f "$TMP_BUNDLE"
+    else
+      if ! command -v git >/dev/null 2>&1; then
+        fatal "未检测到 git，请先安装 git（apt/yum install -y git）或使用 --bundle-url 指定发布包地址。"
+      fi
+      info "正在拉取项目源码至 ${WORK_DIR} ..."
+      git clone --depth=1 "$REPO_URL" "$WORK_DIR"
     fi
-    info "正在拉取项目源码至 ${WORK_DIR} ..."
-    git clone --depth=1 "$REPO_URL" "$WORK_DIR"
   fi
 fi
 
@@ -163,6 +181,12 @@ if [[ -z "$(read_env_val "OPS_NGINX_RELOAD_TOKEN" "$ENV_FILE")" ]]; then
   fi
   set_env_val "OPS_NGINX_RELOAD_TOKEN" "$NEW_RELOAD_TOKEN" "$ENV_FILE"
   info "已为现有 ${ENV_FILE} 安全补齐 OPS_NGINX_RELOAD_TOKEN (权限 600，未回显)"
+fi
+
+# 升级兼容：若已有 .env 缺少 OPS_TRUSTED_PROXIES，显式补齐仅信任回环与 Compose 固定 web 入口 IP
+if [[ -z "$(read_env_val "OPS_TRUSTED_PROXIES" "$ENV_FILE")" ]]; then
+  set_env_val "OPS_TRUSTED_PROXIES" "127.0.0.1,::1,172.30.240.10" "$ENV_FILE"
+  info "已为现有 ${ENV_FILE} 补齐显式可信代理白名单 OPS_TRUSTED_PROXIES=127.0.0.1,::1,172.30.240.10"
 fi
 
 case "$DB_PROFILE" in
@@ -287,25 +311,34 @@ if [[ "$READY" -ne 1 ]]; then
   fatal "中心端健康检查未通过。请执行 docker compose --env-file deploy/.env -f deploy/docker-compose.yml logs --tail=100 排查。"
 fi
 
+if [[ -f "${WORK_DIR}/deploy/scripts/aegisops-cli.sh" && -w "/usr/local/bin" ]]; then
+  cp "${WORK_DIR}/deploy/scripts/aegisops-cli.sh" /usr/local/bin/aegisops
+  chmod 755 /usr/local/bin/aegisops
+fi
+
+EFFECTIVE_ADMIN_PASS="$(read_env_val "OPS_ADMIN_PASS" "$ENV_FILE")"
+
 echo ""
 echo "========================================================================"
 printf "\033[1;32m  AegisOps 海滩云卫 · 中心端安装并健康校验通过！\033[0m\n"
 echo "========================================================================"
 echo "  访问地址 (HTTPS) : ${EFFECTIVE_PUBLIC_URL}"
+echo "  随机管理员账号   : ${EFFECTIVE_ADMIN_USER}"
+echo "  随机管理员密码   : ${EFFECTIVE_ADMIN_PASS}"
 echo "  数据库引擎       : ${EFFECTIVE_DB_DRIVER:-sqlite}"
-echo "  管理员账号       : ${EFFECTIVE_ADMIN_USER:-admin}"
-echo "  密钥与密码文件   : ${ENV_FILE} (权限 600，已禁止在日志中打印明文密钥)"
+echo "  密钥配置文件     : ${ENV_FILE} (权限 600，请妥善保存)"
 if [[ "$CERT_IS_SELF_SIGNED" -eq 1 ]]; then
-  echo "  TLS 证书状态     : 自签引导证书（首次初始化后请替换 deploy/ssl/server.crt & server.key 为正式 CA 证书）"
+  echo "  TLS 证书状态     : 自签引导证书（首次登录后可在「系统设置 -> SSL 证书管理」切换正式证书）"
 else
   echo "  TLS 证书状态     : 已加载 CA 签发证书 (deploy/ssl/server.crt)"
 fi
 echo "------------------------------------------------------------------------"
-echo "  安全查看初始密码 : grep '^OPS_ADMIN_PASS=' ${ENV_FILE}"
-echo "  首次无通道引导码 : 首次登录触发验证码后，执行 docker compose -f deploy/docker-compose.yml exec server cat /data/.bootstrap_login_otp"
+echo "  快捷管理菜单     : aegisops           （查看入口/状态/日志/重启）"
+echo "  首登 6 位引导码  : aegisops otp       （登录页触发发送后执行）"
+echo "  重查账号与密码   : aegisops pass"
 echo "------------------------------------------------------------------------"
 echo "  下一步建议："
-echo "  1. 通过 HTTPS 打开控制台，使用初始账号密码与首次引导码完成登录；"
-echo "  2. 进入「系统设置」绑定 TOTP 2FA、配置 SMTP 邮箱或短信网关并修改初始密码；"
+echo "  1. 通过 HTTPS 打开控制台，使用上方随机账号密码与 aegisops otp 引导码完成登录；"
+echo "  2. 进入「系统设置」绑定 TOTP 2FA、配置 SMTP 邮箱或短信网关并按需修改初始密码；"
 echo "  3. 进入「服务器节点 -> 添加节点」生成短期一次性注册命令，纳管受控 Linux 主机。"
 echo "========================================================================"

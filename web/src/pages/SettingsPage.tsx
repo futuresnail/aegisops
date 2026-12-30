@@ -1,5 +1,6 @@
 import React, { useEffect, useState } from 'react';
 import {
+  ArrowUpCircle,
   Check,
   CheckCircle2,
   Copy,
@@ -24,9 +25,10 @@ import {
 } from 'lucide-react';
 import { buildDailyReportPDFBlob, DailyReportSnapshot } from '../lib/pdfReport';
 import { CenterTLSManager } from '../components/CenterTLSManager';
+import { SystemUpgradePanel } from '../components/SystemUpgradePanel';
 import { AlertChannel, NavKey, ThemeMode } from '../types';
 
-type SettingsTab = 'security' | 'tls' | 'messaging' | 'database' | 'preferences';
+type SettingsTab = 'security' | 'tls' | 'upgrade' | 'messaging' | 'database' | 'preferences';
 
 interface SettingsPageProps {
   theme: ThemeMode;
@@ -246,6 +248,7 @@ export const SettingsPage: React.FC<SettingsPageProps> = ({
   const TABS: { key: SettingsTab; label: string; desc: string; icon: React.ReactNode }[] = [
     { key: 'security', label: '身份认证与 2FA', desc: 'TOTP、登录验证渠道与门禁策略', icon: <ShieldCheck className="h-4 w-4" /> },
     { key: 'tls', label: 'SSL 证书管理', desc: '自签引导、PEM 上传与 ACME 自动续期', icon: <Lock className="h-4 w-4" /> },
+    { key: 'upgrade', label: '系统与节点升级', desc: '中心端升级包校验与指定节点滚动升级', icon: <ArrowUpCircle className="h-4 w-4" /> },
     { key: 'messaging', label: '短信与邮箱日报', desc: '短信网关、SMTP 与每日 PDF 报告', icon: <Mail className="h-4 w-4" /> },
     { key: 'database', label: '数据库与存储', desc: 'SQLite / PostgreSQL / MySQL 引擎', icon: <Database className="h-4 w-4" /> },
     { key: 'preferences', label: '界面与系统偏好', desc: '明暗主题、刷新频率与通道总览', icon: <Settings className="h-4 w-4" /> },
@@ -1161,6 +1164,10 @@ export const SettingsPage: React.FC<SettingsPageProps> = ({
             </div>
           </section>
         </div>
+      )}
+      {/* Tab: System & Node Agent Upgrade Panel */}
+      {activeTab === 'upgrade' && (
+        <SystemUpgradePanel isLiveMode={isLiveMode} totpEnabled={totpEnabled} />
       )}
     </div>
   );

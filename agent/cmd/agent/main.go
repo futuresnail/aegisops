@@ -27,6 +27,7 @@ import (
 	"ops-monitor/agent/internal/firewall"
 	"ops-monitor/agent/internal/gate"
 	"ops-monitor/agent/internal/security"
+	"ops-monitor/agent/internal/upgrade"
 
 	"github.com/gorilla/websocket"
 )
@@ -55,6 +56,7 @@ type CommandAckPayload struct {
 }
 
 type MetricsEnvelope struct {
+	BootID        string  `json:"boot_id"`
 	Seq           uint64  `json:"seq"`
 	RecordedAt    int64   `json:"recorded_at"`
 	OSInfo        string  `json:"os_info"`
@@ -161,21 +163,69 @@ type AgentTransport struct {
 	ackMu      sync.Mutex
 	metricsAck map[uint64]chan metricsAckResult
 
-	seenMu     sync.Mutex
-	seenCmdIDs map[string]time.Time
-	lastACLVer int64
+	seenMu        sync.Mutex
+	seenCmdIDs    map[string]time.Time
+	seenCmdFile   string // 0600 file persisting executed backup command IDs ONLY (never stores cloud secrets!)
+	lastACLVer    int64
 }
 
 func NewAgentTransport(cfg *config.Config, tlsCfg *tls.Config, nodeCred string) *AgentTransport {
-	return &AgentTransport{
-		cfg:        cfg,
-		tlsCfg:     tlsCfg,
-		nodeCred:   nodeCred,
-		httpCli:    newHTTPClient(tlsCfg, 30*time.Second),
-		highPri:    make(chan []byte, 64),
-		lowPri:     make(chan []byte, 32),
-		metricsAck: make(map[uint64]chan metricsAckResult),
-		seenCmdIDs: make(map[string]time.Time),
+	seenFile := ""
+	if cfg != nil && strings.TrimSpace(cfg.BackupWorkDir) != "" {
+		seenFile = filepath.Join(cfg.BackupWorkDir, ".executed_backup_cmds.json")
+	}
+	t := &AgentTransport{
+		cfg:         cfg,
+		tlsCfg:      tlsCfg,
+		nodeCred:    nodeCred,
+		httpCli:     newHTTPClient(tlsCfg, 30*time.Second),
+		highPri:     make(chan []byte, 64),
+		lowPri:      make(chan []byte, 32),
+		metricsAck:  make(map[uint64]chan metricsAckResult),
+		seenCmdIDs:  make(map[string]time.Time),
+		seenCmdFile: seenFile,
+	}
+	t.loadSeenCommands()
+	return t
+}
+
+func (t *AgentTransport) loadSeenCommands() {
+	if strings.TrimSpace(t.seenCmdFile) == "" {
+		return
+	}
+	raw, err := os.ReadFile(t.seenCmdFile)
+	if err != nil {
+		return
+	}
+	var m map[string]int64
+	if err := json.Unmarshal(raw, &m); err != nil {
+		return
+	}
+	cutoff := time.Now().Add(-24 * time.Hour)
+	for k, ts := range m {
+		tm := time.Unix(ts, 0)
+		if tm.After(cutoff) {
+			t.seenCmdIDs[k] = tm
+		}
+	}
+}
+
+func (t *AgentTransport) persistSeenCommandsLocked() {
+	if strings.TrimSpace(t.seenCmdFile) == "" {
+		return
+	}
+	_ = os.MkdirAll(filepath.Dir(t.seenCmdFile), 0o700)
+	out := make(map[string]int64, len(t.seenCmdIDs))
+	for k, ts := range t.seenCmdIDs {
+		out[k] = ts.Unix()
+	}
+	b, err := json.Marshal(out)
+	if err != nil {
+		return
+	}
+	tmp := fmt.Sprintf("%s.tmp.%d", t.seenCmdFile, time.Now().UnixNano())
+	if err := os.WriteFile(tmp, b, 0o600); err == nil {
+		_ = os.Rename(tmp, t.seenCmdFile)
 	}
 }
 
@@ -274,6 +324,7 @@ func (t *AgentTransport) MarkCommandSeen(cmdID string) bool {
 		return true
 	}
 	t.seenCmdIDs[cmdID] = time.Now()
+	t.persistSeenCommandsLocked()
 	return false
 }
 
@@ -295,6 +346,7 @@ func (t *AgentTransport) SendAck(ack CommandAckPayload) {
 	}
 	req.Header.Set("Content-Type", "application/json")
 	req.Header.Set("X-Node-Token", t.nodeCred)
+	req.Header.Set("X-Agent-Capabilities", "stream_metrics,port_rules,metrics_ack,pong_rtt")
 	resp, err := t.httpCli.Do(req)
 	if err != nil {
 		log.Printf("[ACK] HTTPS fallback ack failed (cmd=%s): %v", ack.CommandID, err)
@@ -356,6 +408,7 @@ func (t *AgentTransport) SendMetrics(m MetricsEnvelope) error {
 	}
 	req.Header.Set("Content-Type", "application/json")
 	req.Header.Set("X-Node-Token", t.nodeCred)
+	req.Header.Set("X-Agent-Capabilities", "stream_metrics,port_rules,metrics_ack,pong_rtt")
 	resp, err := t.httpCli.Do(req)
 	if err != nil {
 		return err
@@ -445,7 +498,7 @@ func exchangeRegisterToken(cfg *config.Config, tlsCfg *tls.Config, regToken stri
 	payload, _ := json.Marshal(map[string]string{
 		"register_token": regToken,
 		"os_info":        fmt.Sprintf("%s/%s", runtime.GOOS, runtime.GOARCH),
-		"agent_version":  "v1.3.0",
+		"agent_version":  "v0.1.0",
 	})
 	req, err := http.NewRequest(http.MethodPost, cfg.ServerURL+"/api/agent/register", bytes.NewReader(payload))
 	if err != nil {
@@ -566,13 +619,42 @@ func main() {
 	}
 	offlineBuf := NewOfflineMetricsBuffer(300)
 
-	// Share center TLS config (--ca-cert / --cert-pin-sha256) with backup & security reporters
+	// Share center TLS config (--ca-cert / --cert-pin-sha256) with backup, security & self-upgrader
 	bk := backup.New(cfg.BackupWorkDir, cfg.ServerURL, nodeCred)
 	bk.SetCenterClient(newHTTPClient(tlsCfg, 30*time.Second))
 	sec := security.New(cfg.ServerURL, nodeCred)
 	sec.SetCenterClient(newHTTPClient(tlsCfg, 15*time.Second))
 	sec.SetWSSender(transport.SendSecurityEvent)
 	sec.Start()
+
+	exePath, _ := os.Executable()
+	upg := upgrade.New(cfg.ServerURL, nodeCred, newHTTPClient(tlsCfg, 2*time.Minute), exePath, filepath.Dir(cfg.SnapshotFile))
+	if cmdID, st, msg, hasPending := upg.VerifyOrRollbackOnStartup(func() error {
+		req, err := http.NewRequest(http.MethodGet, cfg.ServerURL+"/api/health", nil)
+		if err != nil {
+			return err
+		}
+		resp, err := transport.httpCli.Do(req)
+		if err != nil {
+			return err
+		}
+		_ = resp.Body.Close()
+		if resp.StatusCode != http.StatusOK {
+			return fmt.Errorf("health HTTP %d", resp.StatusCode)
+		}
+		return nil
+	}); hasPending {
+		log.Printf("[UPGRADE] startup verification result: cmd=%s status=%s msg=%s", cmdID, st, msg)
+		transport.SendAck(CommandAckPayload{
+			CommandID:   cmdID,
+			CommandType: "upgrade_agent",
+			Status:      st,
+			Message:     msg,
+		})
+		if st == "rolled_back" {
+			os.Exit(0)
+		}
+	}
 
 	handleMessage := func(msg WireMessage) {
 		switch msg.Type {
@@ -581,14 +663,11 @@ func main() {
 			if err := json.Unmarshal(msg.Payload, &payload); err != nil {
 				return
 			}
-			// Monotonic policy version guard: ignore stale ACL versions
+			// Monotonic policy version guard: ignore stale ACL versions, but advance lastACLVer ONLY AFTER ApplySnapshot succeeds!
 			transport.seenMu.Lock()
 			if payload.Version > 0 && payload.Version < transport.lastACLVer {
 				transport.seenMu.Unlock()
 				return
-			}
-			if payload.Version > transport.lastACLVer {
-				transport.lastACLVer = payload.Version
 			}
 			transport.seenMu.Unlock()
 
@@ -601,6 +680,7 @@ func main() {
 				Rules:          payload.Rules,
 			})
 			if res.Status == "applied" || res.Status == "monitor_only" {
+				transport.SetLastACLVersion(payload.Version)
 				gateSrv.UpdateRules(payload.Rules)
 			}
 			transport.SendAck(CommandAckPayload{
@@ -655,6 +735,43 @@ func main() {
 					DurationMs:  time.Since(start).Milliseconds(),
 				})
 			}(cmd, cmdID)
+
+		case "upgrade_agent":
+			var cmd upgrade.Command
+			if err := json.Unmarshal(msg.Payload, &cmd); err != nil {
+				return
+			}
+			if transport.MarkCommandSeen(cmd.CommandID) {
+				log.Printf("[UPGRADE] duplicate command_id=%s ignored (idempotent)", cmd.CommandID)
+				return
+			}
+			transport.SendAck(CommandAckPayload{
+				CommandID:   cmd.CommandID,
+				CommandType: "upgrade_agent",
+				Status:      "received",
+				Message:     fmt.Sprintf("已收到升级指令，目标版本 %s", cmd.TargetVersion),
+			})
+			go func(c upgrade.Command) {
+				start := time.Now()
+				err := upg.Execute(c, func(st, message string) {
+					transport.SendAck(CommandAckPayload{
+						CommandID:   c.CommandID,
+						CommandType: "upgrade_agent",
+						Status:      st,
+						Message:     message,
+						DurationMs:  time.Since(start).Milliseconds(),
+					})
+				})
+				if err != nil {
+					transport.SendAck(CommandAckPayload{
+						CommandID:   c.CommandID,
+						CommandType: "upgrade_agent",
+						Status:      "failed",
+						Message:     err.Error(),
+						DurationMs:  time.Since(start).Milliseconds(),
+					})
+				}
+			}(cmd)
 
 		case "metrics_ack":
 			var ack metricsAckResult
@@ -814,6 +931,7 @@ func pollOnce(t *AgentTransport, handle func(WireMessage)) {
 		return
 	}
 	req.Header.Set("X-Node-Token", t.nodeCred)
+	req.Header.Set("X-Agent-Capabilities", "stream_metrics,port_rules,metrics_ack,pong_rtt")
 	resp, err := t.httpCli.Do(req)
 	if err != nil {
 		log.Printf("[POLL] HTTPS fallback poll failed: %v", err)
@@ -842,11 +960,15 @@ func reportMetricsLoop(cfg *config.Config, t *AgentTransport, buf *OfflineMetric
 		interval = 10 * time.Second
 	}
 	var seq uint64
+	bootBytes := make([]byte, 8)
+	_, _ = rand.Read(bootBytes)
+	bootID := hex.EncodeToString(bootBytes)
 
 	sendSample := func() {
 		m := col.Collect()
 		sec.CheckHighCPUProcess(m.CPUUsage)
 		env := MetricsEnvelope{
+			BootID:        bootID,
 			Seq:           atomic.AddUint64(&seq, 1),
 			RecordedAt:    time.Now().Unix(),
 			OSInfo:        m.OSInfo,

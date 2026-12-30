@@ -445,6 +445,7 @@ func pushACLToNode(db *gorm.DB, hub *ws.Hub, node *model.Node, grants []model.Ac
 	}
 
 	// Persist delivery BEFORE sending over WSS to eliminate fast-ACK race conditions!
+	// P0-4: If DB persistence fails, ABORT immediately and NEVER send the command to the node!
 	var delivery model.NodeCommandDelivery
 	if db != nil {
 		delivery = model.NodeCommandDelivery{
@@ -457,7 +458,10 @@ func pushACLToNode(db *gorm.DB, hub *ws.Hub, node *model.Node, grants []model.Ac
 			Status:        "queued",
 			Message:       "已通过 WSS 下发，等待节点应用并回执 (ACK)",
 		}
-		_ = db.Create(&delivery).Error
+		if err := db.Create(&delivery).Error; err != nil {
+			log.Printf("[ACL] abort push to node %d: persist delivery failed: %v", node.ID, err)
+			return false, ""
+		}
 	}
 
 	sent := hub.SendToNode(node.ID, "sync_acl", payload)
@@ -472,7 +476,8 @@ func pushACLToNode(db *gorm.DB, hub *ws.Hub, node *model.Node, grants []model.Ac
 	return sent, cmdID
 }
 
-// RecordCommandAck records an Agent ACK with strict CommandType & monotonic version protection.
+// RecordCommandAck records an Agent ACK with strict CommandType, EXACT PolicyVersion,
+// per-command-type status allowlist, and terminal-state immutability protection.
 func RecordCommandAck(db *gorm.DB, nodeID uint, ack ws.CommandAckPayload) error {
 	if strings.TrimSpace(ack.CommandID) == "" {
 		return fmt.Errorf("missing command_id")
@@ -482,38 +487,52 @@ func RecordCommandAck(db *gorm.DB, nodeID uint, ack ws.CommandAckPayload) error 
 		return err
 	}
 
-	if ct := strings.TrimSpace(ack.CommandType); ct != "" && ct != delivery.CommandType {
-		return fmt.Errorf("command_type mismatch: expected %s, got %s", delivery.CommandType, ct)
+	// Require exact CommandType match (missing or mismatched type rejected)
+	ct := strings.TrimSpace(ack.CommandType)
+	if ct == "" || ct != delivery.CommandType {
+		return fmt.Errorf("command_type mismatch: expected %q, got %q", delivery.CommandType, ct)
 	}
 
-	// Reject mismatched or stale policy version ACK
+	// Require EXACT PolicyVersion match for sync_acl (reject 0/missing, stale, AND future versions like v11 acking v10!)
 	if delivery.CommandType == "sync_acl" {
-		if ack.PolicyVersion > 0 && delivery.PolicyVersion > 0 && ack.PolicyVersion < delivery.PolicyVersion {
-			return fmt.Errorf("stale policy_version %d < delivery version %d", ack.PolicyVersion, delivery.PolicyVersion)
+		if ack.PolicyVersion <= 0 {
+			return fmt.Errorf("missing policy_version in sync_acl ack")
 		}
-		checkVer := delivery.PolicyVersion
-		if ack.PolicyVersion > checkVer {
-			checkVer = ack.PolicyVersion
+		if delivery.PolicyVersion > 0 && ack.PolicyVersion != delivery.PolicyVersion {
+			return fmt.Errorf("policy_version mismatch: delivery=%d, ack=%d", delivery.PolicyVersion, ack.PolicyVersion)
 		}
-		if checkVer > 0 {
-			var newerCount int64
-			db.Model(&model.NodeCommandDelivery{}).
-				Where("node_id = ? AND command_type = ? AND policy_version > ? AND acked_at IS NOT NULL", nodeID, "sync_acl", checkVer).
-				Count(&newerCount)
-			if newerCount > 0 {
-				return nil
-			}
+		var newerCount int64
+		db.Model(&model.NodeCommandDelivery{}).
+			Where("node_id = ? AND command_type = ? AND policy_version > ? AND acked_at IS NOT NULL", nodeID, "sync_acl", delivery.PolicyVersion).
+			Count(&newerCount)
+		if newerCount > 0 {
+			return fmt.Errorf("superseded by newer acked policy_version on node %d", nodeID)
 		}
 	}
 
-	allowed := map[string]bool{
-		"applied": true, "partial_failed": true, "monitor_only": true, "unsupported": true,
-		"received": true, "running": true, "succeeded": true, "failed": true,
-	}
+	// Strict status allowlist per CommandType
 	st := strings.ToLower(strings.TrimSpace(ack.Status))
-	if !allowed[st] {
-		st = "failed"
+	var validStatus bool
+	switch delivery.CommandType {
+	case "sync_acl":
+		validStatus = st == "applied" || st == "partial_failed" || st == "monitor_only" || st == "unsupported"
+	case "run_backup":
+		validStatus = st == "received" || st == "running" || st == "succeeded" || st == "failed"
+	case "upgrade_agent":
+		validStatus = st == "received" || st == "downloading" || st == "verifying" || st == "restarting" || st == "succeeded" || st == "rolled_back" || st == "failed"
 	}
+	if !validStatus {
+		return fmt.Errorf("invalid ack status %q for command_type %q", st, delivery.CommandType)
+	}
+
+	// Prevent terminal state regression (duplicate or late non-terminal ACK must not overwrite terminal status)
+	terminalStates := map[string]bool{
+		"applied": true, "monitor_only": true, "unsupported": true, "succeeded": true, "rolled_back": true, "failed": true,
+	}
+	if terminalStates[delivery.Status] {
+		return fmt.Errorf("delivery %s already in terminal state %q", delivery.CommandID, delivery.Status)
+	}
+
 	now := time.Now()
 	dur := ack.DurationMs
 	if dur <= 0 {

@@ -310,10 +310,14 @@ export async function prepareTOTP(): Promise<{ already_enabled: boolean; secret?
   return apiFetch('/api/auth/totp/prepare', { method: 'POST' });
 }
 
-export async function enableTOTP(code: string): Promise<{ status: string; totp_enabled: boolean; recovery_code?: string }> {
+export async function sendTOTPVerifyCode(): Promise<{ sent: boolean; channel: string; target: string }> {
+  return apiFetch('/api/auth/totp/send-verify-code', { method: 'POST' });
+}
+
+export async function enableTOTP(code: string, deliveryCode?: string): Promise<{ status: string; totp_enabled: boolean; recovery_code?: string }> {
   return apiFetch('/api/auth/totp/enable', {
     method: 'POST',
-    body: JSON.stringify({ code }),
+    body: JSON.stringify({ code, delivery_code: deliveryCode || '' }),
   });
 }
 
@@ -353,6 +357,90 @@ export async function fetchAccessDeliveries(grantId?: number): Promise<NodeDeliv
 
 export async function retryAccessDelivery(deliveryId: number) {
   return apiFetch(`/api/access/deliveries/${deliveryId}/retry`, { method: 'POST' });
+}
+
+// --- System Upgrade Panel & Target Node Rolling Upgrade ---
+
+export interface UpgradeOverviewResponse {
+  center_version: string;
+  public_url: string;
+  artifacts: Array<{
+    arch: string;
+    filename: string;
+    available: boolean;
+    size_bytes: number;
+    sha256: string;
+  }>;
+  nodes: Array<{
+    id: number;
+    name: string;
+    provider: string;
+    public_ip: string;
+    os_info: string;
+    arch: 'amd64' | 'arm64';
+    agent_version: string;
+    status: string;
+    control_channel: string;
+    needs_upgrade: boolean;
+  }>;
+  tasks: Array<{
+    id: number;
+    scope: 'center' | 'agent';
+    target_version: string;
+    target_node_ids: string;
+    bundle_filename: string;
+    expected_sha256: string;
+    status: string;
+    message: string;
+    created_by: string;
+    created_at: string;
+  }>;
+  deliveries: NodeDeliveryDTO[];
+}
+
+export async function fetchUpgradeOverview(): Promise<UpgradeOverviewResponse> {
+  return apiFetch('/api/system/upgrade/overview');
+}
+
+export async function triggerNodesAgentUpgrade(payload: {
+  node_ids: number[];
+  target_version?: string;
+  expected_sha256_amd64?: string;
+  expected_sha256_arm64?: string;
+  totp_code?: string;
+}) {
+  return apiFetch<{
+    task: UpgradeOverviewResponse['tasks'][number];
+    dispatched: Array<{ node_id: number; node_name: string; arch: string; command_id: string; status: string; queued_over_ws: boolean }>;
+  }>('/api/system/upgrade/nodes', {
+    method: 'POST',
+    body: JSON.stringify(payload),
+  });
+}
+
+export async function stageCenterUpgradeBundle(formOrJson: FormData | {
+  target_version: string;
+  bundle_filename: string;
+  expected_sha256: string;
+  totp_code?: string;
+}): Promise<{ task: UpgradeOverviewResponse['tasks'][number]; staged_path: string; upgrade_command: string }> {
+  if (formOrJson instanceof FormData) {
+    const tok = getAuthToken();
+    const resp = await fetch('/api/system/upgrade/center/stage', {
+      method: 'POST',
+      headers: tok ? { Authorization: `Bearer ${tok}` } : {},
+      body: formOrJson,
+    });
+    const data = await resp.json().catch(() => ({}));
+    if (!resp.ok) {
+      throw new ApiError(resp.status, data?.error || `上传暂存失败 (HTTP ${resp.status})`);
+    }
+    return data;
+  }
+  return apiFetch('/api/system/upgrade/center/stage', {
+    method: 'POST',
+    body: JSON.stringify(formOrJson),
+  });
 }
 
 export async function updateNodeProtectedPorts(

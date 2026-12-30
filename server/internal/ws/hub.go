@@ -1,6 +1,7 @@
 package ws
 
 import (
+	"context"
 	"encoding/json"
 	"log"
 	"sync"
@@ -57,6 +58,14 @@ type BackupCommandPayload struct {
 	SecretKey     string `json:"secret_key"`
 }
 
+type UpgradeAgentPayload struct {
+	CommandID      string `json:"command_id"`
+	TargetVersion  string `json:"target_version"`
+	Arch           string `json:"arch"`          // amd64, arm64
+	DownloadPath   string `json:"download_path"` // relative path on center, e.g. /downloads/ops-agent-linux-amd64
+	ExpectedSHA256 string `json:"expected_sha256"`
+}
+
 type CommandAckPayload struct {
 	CommandID     string `json:"command_id"`
 	CommandType   string `json:"command_type"` // sync_acl, run_backup
@@ -76,17 +85,21 @@ type clientConn struct {
 }
 
 type Hub struct {
-	mu          sync.RWMutex
-	clients     map[uint]*clientConn
-	pollQueues  map[uint][]AgentMessage // HTTPS long-poll fallback command queue
-	pollWaiters map[uint][]chan struct{}
+	mu                sync.RWMutex
+	clients           map[uint]*clientConn
+	nodeCaps          map[uint]map[string]bool       // negotiated capabilities across WSS & HTTPS poll
+	pollQueues        map[uint][]AgentMessage        // HTTPS long-poll fallback command queue
+	pendingBackupPoll map[uint]map[string]AgentMessage // unacked run_backup commands for poll loss re-delivery
+	pollWaiters       map[uint][]chan struct{}
 }
 
 func NewHub() *Hub {
 	return &Hub{
-		clients:     make(map[uint]*clientConn),
-		pollQueues:  make(map[uint][]AgentMessage),
-		pollWaiters: make(map[uint][]chan struct{}),
+		clients:           make(map[uint]*clientConn),
+		nodeCaps:          make(map[uint]map[string]bool),
+		pollQueues:        make(map[uint][]AgentMessage),
+		pendingBackupPoll: make(map[uint]map[string]AgentMessage),
+		pollWaiters:       make(map[uint][]chan struct{}),
 	}
 }
 
@@ -118,14 +131,27 @@ func (h *Hub) RegisterWithCaps(nodeID uint, conn *websocket.Conn, caps map[strin
 		_ = old.conn.Close()
 	}
 	h.clients[nodeID] = c
-	// Preserve non-sync_acl commands (e.g. run_backup) queued during disconnect and flush over WSS;
+	if caps != nil {
+		h.nodeCaps[nodeID] = caps
+	}
+	// Preserve non-sync_acl commands (e.g. run_backup) queued or unacked during disconnect and flush over WSS;
 	// stale sync_acl items are superseded by the fresh full calibration snapshot pushed on reconnect.
+	seenBackup := map[string]bool{}
 	for _, item := range h.pollQueues[nodeID] {
 		if item.Type != "sync_acl" {
+			if id := extractCommandID(item); id != "" {
+				seenBackup[id] = true
+			}
+			pendingNonACL = append(pendingNonACL, item)
+		}
+	}
+	for id, item := range h.pendingBackupPoll[nodeID] {
+		if !seenBackup[id] {
 			pendingNonACL = append(pendingNonACL, item)
 		}
 	}
 	delete(h.pollQueues, nodeID)
+	delete(h.pendingBackupPoll, nodeID)
 	h.mu.Unlock()
 
 	go c.writePump()
@@ -146,19 +172,55 @@ func (h *Hub) RegisterWithCaps(nodeID uint, conn *websocket.Conn, caps map[strin
 	return c
 }
 
-// HasCapability reports whether a connected node explicitly advertises the given capability.
-// Returns (hasCap, capsAdvertised).
+// SetNodeCapabilities records negotiated capabilities for a node across both WSS and HTTPS long-poll.
+func (h *Hub) SetNodeCapabilities(nodeID uint, caps map[string]bool) {
+	if caps == nil {
+		return
+	}
+	h.mu.Lock()
+	h.nodeCaps[nodeID] = caps
+	h.mu.Unlock()
+}
+
+// HasCapability reports whether a node explicitly advertises the given capability.
+// Returns (hasCap, capsKnown).
 func (h *Hub) HasCapability(nodeID uint, capName string) (bool, bool) {
 	h.mu.RLock()
 	defer h.mu.RUnlock()
-	c, ok := h.clients[nodeID]
-	if !ok || c.closed {
-		return false, false
+	if c, ok := h.clients[nodeID]; ok && !c.closed && c.capabilities != nil {
+		return c.capabilities[capName], true
 	}
-	if c.capabilities == nil {
-		return false, false
+	if caps, ok := h.nodeCaps[nodeID]; ok && caps != nil {
+		return caps[capName], true
 	}
-	return c.capabilities[capName], true
+	return false, false
+}
+
+// AckPollCommand removes an unacked run_backup command from the HTTPS poll re-delivery buffer.
+func (h *Hub) AckPollCommand(nodeID uint, cmdID string) {
+	if cmdID == "" {
+		return
+	}
+	h.mu.Lock()
+	if m, ok := h.pendingBackupPoll[nodeID]; ok {
+		delete(m, cmdID)
+		if len(m) == 0 {
+			delete(h.pendingBackupPoll, nodeID)
+		}
+	}
+	h.mu.Unlock()
+}
+
+func extractCommandID(msg AgentMessage) string {
+	var meta struct {
+		CommandID string `json:"command_id"`
+		RunToken  string `json:"run_token"`
+	}
+	_ = json.Unmarshal(msg.Payload, &meta)
+	if meta.CommandID != "" {
+		return meta.CommandID
+	}
+	return meta.RunToken
 }
 
 // SendLowPri sends a non-control response (such as pong or metrics_ack) to a connected WS node.
@@ -276,10 +338,42 @@ func (h *Hub) SendToNode(nodeID uint, msgType string, payload any) bool {
 
 // DrainPollCommands returns queued commands immediately or waits up to waitDur for HTTPS long-polling.
 func (h *Hub) DrainPollCommands(nodeID uint, waitDur time.Duration) []AgentMessage {
+	return h.DrainPollCommandsCtx(context.Background(), nodeID, waitDur)
+}
+
+// DrainPollCommandsCtx supports request context cancellation and retains unacked run_backup commands
+// in pendingBackupPoll so dropped HTTP poll responses are re-delivered on the next poll until ACKed.
+func (h *Hub) DrainPollCommandsCtx(ctx context.Context, nodeID uint, waitDur time.Duration) []AgentMessage {
+	collectLocked := func() []AgentMessage {
+		var out []AgentMessage
+		seen := map[string]bool{}
+		// Re-deliver any unacked run_backup commands first
+		for id, item := range h.pendingBackupPoll[nodeID] {
+			seen[id] = true
+			out = append(out, item)
+		}
+		if q := h.pollQueues[nodeID]; len(q) > 0 {
+			for _, item := range q {
+				if item.Type == "run_backup" || item.Type == "upgrade_agent" {
+					if id := extractCommandID(item); id != "" {
+						if seen[id] {
+							continue
+						}
+						if h.pendingBackupPoll[nodeID] == nil {
+							h.pendingBackupPoll[nodeID] = make(map[string]AgentMessage)
+						}
+						h.pendingBackupPoll[nodeID][id] = item
+					}
+				}
+				out = append(out, item)
+			}
+			delete(h.pollQueues, nodeID)
+		}
+		return out
+	}
+
 	h.mu.Lock()
-	if q := h.pollQueues[nodeID]; len(q) > 0 {
-		out := append([]AgentMessage(nil), q...)
-		delete(h.pollQueues, nodeID)
+	if out := collectLocked(); len(out) > 0 {
 		h.mu.Unlock()
 		return out
 	}
@@ -296,11 +390,12 @@ func (h *Hub) DrainPollCommands(nodeID uint, waitDur time.Duration) []AgentMessa
 	select {
 	case <-ch:
 	case <-timer.C:
+	case <-ctx.Done():
 	}
 
 	h.mu.Lock()
 	defer h.mu.Unlock()
-	// Always remove this waiter channel to prevent unbounded pollWaiters growth on timeouts
+	// Always remove this waiter channel to prevent unbounded pollWaiters growth on timeouts/cancellations
 	if waiters := h.pollWaiters[nodeID]; len(waiters) > 0 {
 		filtered := waiters[:0]
 		for _, w := range waiters {
@@ -314,12 +409,10 @@ func (h *Hub) DrainPollCommands(nodeID uint, waitDur time.Duration) []AgentMessa
 			h.pollWaiters[nodeID] = filtered
 		}
 	}
-	if q := h.pollQueues[nodeID]; len(q) > 0 {
-		out := append([]AgentMessage(nil), q...)
-		delete(h.pollQueues, nodeID)
-		return out
+	if ctx.Err() != nil {
+		return nil
 	}
-	return nil
+	return collectLocked()
 }
 
 func (c *clientConn) writePump() {

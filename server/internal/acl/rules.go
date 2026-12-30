@@ -186,6 +186,29 @@ func MarshalRulesJSON(rules []PortRule) string {
 	return string(b)
 }
 
+// ValidateProtectedPorts strictly blocks any protected-port rule that covers public web/control
+// TCP ports 80 or 443 (including single ports, ranges, all_ports, or protocol="both").
+func ValidateProtectedPorts(rules []PortRule) error {
+	reservedTCP := []int{80, 443}
+	for idx, r := range rules {
+		proto := strings.ToLower(strings.TrimSpace(r.Protocol))
+		if proto != "tcp" && proto != "both" {
+			continue
+		}
+		if r.AllPorts {
+			return fmt.Errorf("第 %d 条受保护端口规则包含 TCP 全端口，将覆盖公共官网/控制通道端口 80/443，已拒绝", idx+1)
+		}
+		for _, rng := range r.Ranges {
+			for _, port := range reservedTCP {
+				if rng.Start <= port && port <= rng.End {
+					return fmt.Errorf("第 %d 条受保护端口规则覆盖公共官网/控制通道端口 TCP %d（区间 %d-%d），为防止误封官网与控制台已拒绝", idx+1, port, rng.Start, rng.End)
+				}
+			}
+		}
+	}
+	return nil
+}
+
 func RangesCoveredBy(requested, allowed []PortRange) bool {
 	if len(requested) == 0 {
 		return true

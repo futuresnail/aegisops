@@ -71,6 +71,7 @@ export const NodesPage: React.FC<NodesPageProps> = ({
   const [ppProto, setPpProto] = useState<'tcp' | 'udp' | 'both'>('udp');
   const [ppPortText, setPpPortText] = useState('51820');
   const [ppSaving, setPpSaving] = useState(false);
+  const [ppError, setPpError] = useState('');
 
   const parseProtectedPorts = (raw?: string): ProtectedPortRule[] => {
     if (!raw) return [];
@@ -87,12 +88,21 @@ export const NodesPage: React.FC<NodesPageProps> = ({
     const parts = ppPortText.trim().split('-').map((s) => Number(s.trim()));
     const start = parts[0];
     const end = parts.length > 1 ? parts[1] : start;
-    if (!Number.isInteger(start) || !Number.isInteger(end) || start < 1 || end > 65535 || start > end) return;
+    if (!Number.isInteger(start) || !Number.isInteger(end) || start < 1 || end > 65535 || start > end) {
+      setPpError('端口格式无效，请填写 1-65535 的单端口或起止区间');
+      return;
+    }
+    if ((ppProto === 'tcp' || ppProto === 'both') && ((start <= 80 && end >= 80) || (start <= 443 && end >= 443))) {
+      setPpError('禁止将公共官网/控制通道端口 TCP 80 或 443 加入受保护端口，以免误封官网与控制台');
+      return;
+    }
+    setPpError('');
     const existing = parseProtectedPorts(node.protectedPortsJson);
     const next: ProtectedPortRule[] = [...existing, { protocol: ppProto, ranges: [{ start, end }] }];
     setPpSaving(true);
     try {
-      await onUpdateProtectedPorts(node.id, next);
+      const res = await onUpdateProtectedPorts(node.id, next);
+      if (res && !res.ok && res.error) setPpError(res.error);
     } finally {
       setPpSaving(false);
     }
@@ -451,6 +461,7 @@ export const NodesPage: React.FC<NodesPageProps> = ({
                       添加并下发
                     </button>
                   </div>
+                  {ppError && <p className="mt-1.5 text-[11px] text-rose-500">{ppError}</p>}
                 </div>
               )}
             </>

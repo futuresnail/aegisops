@@ -2,9 +2,12 @@
 
 本文件记录 **AegisOps 海滩云卫** 的主要版本与里程碑变更。格式参考 [Keep a Changelog](https://keepachangelog.com/zh-CN/1.1.0/)。
 
-## [Unreleased]
+## [0.1.0] - 2026-12-30
 
 ### Added
+- **中心端升级面板与指定节点 Agent 滚动升级**：支持在「系统设置 → 系统与节点升级」勾选灰度/批量节点下发 `upgrade_agent`（仅从可信中心端拉取，强制校验 ELF 头与 SHA-256，启动探活失败自动回滚 `.bak`），以及零逃逸宿主机升级脚本 `deploy/upgrade-center.sh` 与宝塔风格 `aegisops` 短命令。
+- **随机管理员账号与一键直下安装**：`deploy/init-secrets.sh` 自动生成随机初始管理员账号（`ops_*`）与 20 位强密码，安装完成直接输出入口卡片；`deploy/install-center.sh` 支持 `--bundle-url` + `--bundle-sha256` 压缩包直下校验安装。
+- **通信与协议端口授权加固**：实现 WSS 双向流式上报（含 `metrics_ack` 与离线补报）、HTTPS 长轮询降级、逐节点执行回执（精确版本/类型/终态保护）、跨节点撤销追踪、公共 80/443 双端拦截、显式受保护端口交集、完整快照预写与回滚、备份上报事务与 `run_token` 幂等、以及真收码绑定 TOTP 2FA。
 - **Agent 分发与安装全链路**：
   - `deploy/Dockerfile.web` 新增 Go 多阶段构建，自动编译 `ops-agent-linux-amd64`、`ops-agent-linux-arm64` 及对应 `.sha256` 校验文件并仅复制安装脚本与二进制至 Nginx 下载目录。
   - `deploy/nginx/center-dashboard.conf` 新增精确匹配 `/deploy/install-agent.sh`、阻断 `/deploy/` 其余路径（返回 `404`）与 `/downloads/` 静态分发路由（缺失返回 `404`，避免回退前端 HTML）。

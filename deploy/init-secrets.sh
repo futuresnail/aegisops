@@ -34,9 +34,14 @@ gen_pass() {
   openssl rand -base64 24 | tr -dc 'A-Za-z0-9@#%^&*' | head -c 20
 }
 
+gen_admin_user() {
+  printf "ops_%s" "$(openssl rand -hex 4)"
+}
+
 JWT_SECRET="$(gen_hex 24)"
 ENCRYPT_KEY="$(gen_hex 16)"
 NGINX_RELOAD_TOKEN="$(gen_hex 24)"
+ADMIN_USER="${OPS_ADMIN_USER:-$(gen_admin_user)}"
 ADMIN_PASS="$(gen_pass)"
 MYSQL_ROOT_PASS="$(gen_pass)"
 MYSQL_APP_PASS="$(gen_pass)"
@@ -65,10 +70,11 @@ PG_USER=ops_monitor
 PG_PASSWORD=${PG_APP_PASS}
 
 OPS_PUBLIC_URL=${PUBLIC_URL}
+OPS_TRUSTED_PROXIES=127.0.0.1,::1,172.30.240.10
 OPS_JWT_SECRET=${JWT_SECRET}
 OPS_ENCRYPT_KEY=${ENCRYPT_KEY}
 OPS_NGINX_RELOAD_TOKEN=${NGINX_RELOAD_TOKEN}
-OPS_ADMIN_USER=admin
+OPS_ADMIN_USER=${ADMIN_USER}
 OPS_ADMIN_PASS=${ADMIN_PASS}
 OPS_ADMIN_PHONE=13800138000
 OPS_ADMIN_EMAIL=admin@company.com
@@ -77,7 +83,7 @@ EOF
 chmod 600 "$ENV_FILE"
 echo "============================================================"
 echo "已生成随机密钥配置文件: ${ENV_FILE} (权限 600)"
-echo "初始管理员账号: admin"
+echo "随机初始管理员账号: ${ADMIN_USER}"
 echo "出于安全考虑，密码与长期密钥未打印到终端或日志。"
 echo "请在受控终端按需查看初始密码: grep '^OPS_ADMIN_PASS=' ${ENV_FILE}"
 echo "上线前请检查 OPS_PUBLIC_URL、OPS_ADMIN_PHONE 与 OPS_ADMIN_EMAIL，并在首次登录后修改密码与绑定 2FA。"

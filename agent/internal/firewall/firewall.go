@@ -71,8 +71,9 @@ type Manager struct {
 	exec         Executor
 	osOverride    string // for unit testing on non-linux hosts
 	nowFn         func() time.Time
-	lastSnap      *ACLSnapshot
-	appliedDigest string // digest of last successfully applied active rule set
+	pendingSnap   *ACLSnapshot // latest target snapshot to apply/retry
+	appliedSnap   *ACLSnapshot // last snapshot that actually succeeded
+	appliedDigest string       // full digest (version, ssh/git ports, protected ports, active rules) of appliedSnap
 }
 
 func New(enabled bool, emergencyIPs []string) *Manager {
@@ -102,6 +103,7 @@ func (m *Manager) SetExecutorForTest(ex Executor, osName string, nowFn func() ti
 
 // LoadAndApplyPersisted restores the latest ACL snapshot on agent startup (even while offline)
 // and immediately filters out any rules that expired while the agent or host was down.
+// Gate rules are updated ONLY AFTER firewall application succeeds (applied or monitor_only).
 func (m *Manager) LoadAndApplyPersisted(gateUpdater func([]gate.Rule)) (*ACLSnapshot, ApplyResult) {
 	m.mu.Lock()
 	path := m.snapshotPath
@@ -117,38 +119,46 @@ func (m *Manager) LoadAndApplyPersisted(gateUpdater func([]gate.Rule)) (*ACLSnap
 	if err := json.Unmarshal(raw, &snap); err != nil {
 		return nil, ApplyResult{Status: "partial_failed", Message: "corrupted local acl snapshot"}
 	}
-	activeRules := m.filterActiveRules(snap.Rules, m.nowFn().Unix())
-	if gateUpdater != nil {
+	res := m.ApplySnapshot(snap)
+	if (res.Status == "applied" || res.Status == "monitor_only") && gateUpdater != nil {
+		activeRules := m.filterActiveRules(snap.Rules, m.nowFn().Unix())
 		gateUpdater(activeRules)
 	}
-	res := m.ApplySnapshot(snap)
+	if res.Status != "applied" && res.Status != "monitor_only" {
+		return nil, res
+	}
 	return &snap, res
 }
 
-// RefreshExpiredLocally checks if any cached rule expired since last applied snapshot (even while disconnected)
-// and re-applies OPS_GUARD + local gate immediately so expired rules cannot accept new connections.
-// If a previous expiry refresh failed, appliedDigest remains stale so the next tick retries automatically.
+// RefreshExpiredLocally checks if the full snapshot state (version, SSH/Git ports, protected ports,
+// or active non-expired rules) differs from appliedDigest, and retries/applies OPS_GUARD immediately.
+// Gate rules are updated ONLY AFTER firewall application succeeds.
 func (m *Manager) RefreshExpiredLocally(gateUpdater func([]gate.Rule)) (changed bool, res ApplyResult) {
 	m.mu.Lock()
-	if m.lastSnap == nil {
+	target := m.pendingSnap
+	if target == nil {
+		target = m.appliedSnap
+	}
+	if target == nil {
 		m.mu.Unlock()
 		return false, ApplyResult{Status: "monitor_only"}
 	}
-	snap := *m.lastSnap
+	snap := *target
 	prevDigest := m.appliedDigest
 	m.mu.Unlock()
 
 	nowUnix := m.nowFn().Unix()
 	activeRules := m.filterActiveRules(snap.Rules, nowUnix)
-	curDigest := activeRuleDigest(activeRules)
+	curDigest := fullSnapshotDigest(snap, activeRules)
 	if curDigest == prevDigest {
 		return false, ApplyResult{Status: "applied"}
 	}
-	log.Printf("[FIREWALL] local expiry/retry detected while offline/idle; refreshing OPS_GUARD (remaining active rules=%d)", len(activeRules))
-	if gateUpdater != nil {
+	log.Printf("[FIREWALL] local expiry/retry detected; refreshing OPS_GUARD (v%d, ssh=%d, active_rules=%d)", snap.Version, snap.SSHPort, len(activeRules))
+	res = m.ApplySnapshot(snap)
+	if (res.Status == "applied" || res.Status == "monitor_only") && gateUpdater != nil {
 		gateUpdater(activeRules)
 	}
-	return true, m.ApplySnapshot(snap)
+	return true, res
 }
 
 func (m *Manager) Apply(sshPort, gitSSHPort int, rules []gate.Rule) error {
@@ -170,15 +180,56 @@ func (m *Manager) ApplySnapshot(snap ACLSnapshot) ApplyResult {
 
 	nowUnix := m.nowFn().Unix()
 	activeRules := m.filterActiveRules(snap.Rules, nowUnix)
-	curDigest := activeRuleDigest(activeRules)
+	curDigest := fullSnapshotDigest(snap, activeRules)
 	snap.SavedAt = nowUnix
-	m.lastSnap = &snap
 
+	// P0-2: Independently validate ProtectedPorts against public web/control TCP 80/443 BEFORE touching iptables or saving!
+	if err := validateProtectedPortsSafe(snap.ProtectedPorts); err != nil {
+		return ApplyResult{
+			Status:     "partial_failed",
+			Message:    fmt.Sprintf("拒绝危险受保护端口配置（未修改任何防火墙链与本地快照）: %v", err),
+			DurationMs: time.Since(start).Milliseconds(),
+		}
+	}
+
+	// Keep pendingSnap in memory for retry; NEVER overwrite appliedSnap or disk snapshot before success!
+	snapCopy := snap
+	m.pendingSnap = &snapCopy
+
+	// P0-3: Pre-stage temp snapshot file BEFORE touching iptables!
+	// If disk/directory is unwritable, fail immediately with 0 iptables commands executed.
+	var stagedTmpPath string
 	if strings.TrimSpace(m.snapshotPath) != "" {
-		_ = persistSnapshot(m.snapshotPath, snap)
+		tmpPath, perr := stageSnapshotTemp(m.snapshotPath, snap)
+		if perr != nil {
+			return ApplyResult{
+				Status:     "partial_failed",
+				Message:    fmt.Sprintf("预写本地快照临时文件失败（未修改任何防火墙链与已应用状态）: %v", perr),
+				DurationMs: time.Since(start).Milliseconds(),
+			}
+		}
+		stagedTmpPath = tmpPath
+	}
+	cleanupStagedTmp := func() {
+		if stagedTmpPath != "" {
+			_ = os.Remove(stagedTmpPath)
+			stagedTmpPath = ""
+		}
 	}
 
 	if !m.enabled {
+		if stagedTmpPath != "" {
+			if err := commitSnapshotTemp(stagedTmpPath, m.snapshotPath); err != nil {
+				cleanupStagedTmp()
+				return ApplyResult{
+					Status:     "partial_failed",
+					Message:    fmt.Sprintf("本地快照落盘提交失败（未推进已应用状态）: %v", err),
+					DurationMs: time.Since(start).Milliseconds(),
+				}
+			}
+			stagedTmpPath = ""
+		}
+		m.appliedSnap = &snapCopy
 		m.appliedDigest = curDigest
 		return ApplyResult{
 			Status:     "monitor_only",
@@ -192,6 +243,7 @@ func (m *Manager) ApplySnapshot(snap ACLSnapshot) ApplyResult {
 		targetOS = m.osOverride
 	}
 	if targetOS != "linux" {
+		cleanupStagedTmp()
 		return ApplyResult{
 			Status:     "unsupported",
 			Message:    fmt.Sprintf("当前操作系统 (%s) 不支持 Linux iptables 规则应用", targetOS),
@@ -199,6 +251,7 @@ func (m *Manager) ApplySnapshot(snap ACLSnapshot) ApplyResult {
 		}
 	}
 	if _, err := m.exec.LookPath("iptables"); err != nil {
+		cleanupStagedTmp()
 		return ApplyResult{
 			Status:     "unsupported",
 			Message:    fmt.Sprintf("未检测到 iptables 命令（纯 nftables 路径暂未自动接管）: %v", err),
@@ -211,11 +264,13 @@ func (m *Manager) ApplySnapshot(snap ACLSnapshot) ApplyResult {
 		sshPort = 22
 	}
 
-	cmds, unmatchedDesc, err := m.buildStagingCommands(sshPort, snap.GitSSHPort, snap.ProtectedPorts, activeRules)
+	cmds, appliedSummary, uncoveredSummary, err := m.buildStagingCommands(sshPort, snap.GitSSHPort, snap.ProtectedPorts, activeRules)
 	if err != nil {
+		cleanupStagedTmp()
+		// Pre-check rejected (e.g. zero intersection with protected ports) BEFORE touching iptables!
 		return ApplyResult{
 			Status:     "partial_failed",
-			Message:    fmt.Sprintf("防火墙规则预检失败（已保留现有规则未改动）: %v", err),
+			Message:    fmt.Sprintf("防火墙规则预检未通过（已保留原规则未改动）: %v", err),
 			DurationMs: time.Since(start).Milliseconds(),
 		}
 	}
@@ -224,6 +279,7 @@ func (m *Manager) ApplySnapshot(snap ACLSnapshot) ApplyResult {
 	_ = m.exec.Run("-F", stagingChain)
 	_ = m.exec.Run("-X", stagingChain)
 	if err := m.exec.Run("-N", stagingChain); err != nil {
+		cleanupStagedTmp()
 		return ApplyResult{
 			Status:     "partial_failed",
 			Message:    fmt.Sprintf("创建临时预检链 %s 失败（原规则未受影响）: %v", stagingChain, err),
@@ -233,12 +289,22 @@ func (m *Manager) ApplySnapshot(snap ACLSnapshot) ApplyResult {
 
 	for _, args := range cmds {
 		if err := m.exec.Run(args...); err != nil {
+			cleanupStagedTmp()
 			// Rollback staging chain only; live OPS_GUARD is untouched!
-			_ = m.exec.Run("-F", stagingChain)
-			_ = m.exec.Run("-X", stagingChain)
+			var rbErrs []string
+			if rerr := m.exec.Run("-F", stagingChain); rerr != nil {
+				rbErrs = append(rbErrs, rerr.Error())
+			}
+			if rerr := m.exec.Run("-X", stagingChain); rerr != nil {
+				rbErrs = append(rbErrs, rerr.Error())
+			}
+			rbNote := ""
+			if len(rbErrs) > 0 {
+				rbNote = "；[回滚告警] 清理临时链异常: " + strings.Join(rbErrs, "; ")
+			}
 			return ApplyResult{
 				Status:     "partial_failed",
-				Message:    fmt.Sprintf("应用临时链规则失败，已清理临时链并保留原 OPS_GUARD 规则: %v", err),
+				Message:    fmt.Sprintf("应用临时链规则失败，已保留原 OPS_GUARD 规则: %v%s", err, rbNote),
 				DurationMs: time.Since(start).Milliseconds(),
 			}
 		}
@@ -246,6 +312,7 @@ func (m *Manager) ApplySnapshot(snap ACLSnapshot) ApplyResult {
 
 	// 2. Atomic swap: attach OPS_GUARD_NEXT at INPUT #1, detach old OPS_GUARD, rename OPS_GUARD_NEXT -> OPS_GUARD
 	if err := m.exec.Run("-I", "INPUT", "1", "-j", stagingChain); err != nil {
+		cleanupStagedTmp()
 		_ = m.exec.Run("-F", stagingChain)
 		_ = m.exec.Run("-X", stagingChain)
 		return ApplyResult{
@@ -256,6 +323,7 @@ func (m *Manager) ApplySnapshot(snap ACLSnapshot) ApplyResult {
 	}
 
 	// Remove old INPUT jump to OPS_GUARD if present, rename old chain out, rename staging -> OPS_GUARD
+	// Keep OPS_GUARD_OLD intact until snapshot commit succeeds!
 	hadOldJump := m.exec.Run("-C", "INPUT", "-j", chainName) == nil
 	if hadOldJump {
 		_ = m.exec.Run("-D", "INPUT", "-j", chainName)
@@ -264,40 +332,115 @@ func (m *Manager) ApplySnapshot(snap ACLSnapshot) ApplyResult {
 	_ = m.exec.Run("-X", oldBackupName)
 	_ = m.exec.Run("-E", chainName, oldBackupName)
 	if err := m.exec.Run("-E", stagingChain, chainName); err != nil {
+		cleanupStagedTmp()
 		// Full rollback: restore old chain name, restore INPUT jump to OPS_GUARD, detach and clean stagingChain
-		_ = m.exec.Run("-E", oldBackupName, chainName)
-		if hadOldJump {
-			_ = m.exec.Run("-I", "INPUT", "1", "-j", chainName)
+		var rbErrs []string
+		if rerr := m.exec.Run("-E", oldBackupName, chainName); rerr != nil {
+			rbErrs = append(rbErrs, "恢复旧链名失败: "+rerr.Error())
 		}
-		_ = m.exec.Run("-D", "INPUT", "-j", stagingChain)
+		if hadOldJump {
+			if rerr := m.exec.Run("-I", "INPUT", "1", "-j", chainName); rerr != nil {
+				rbErrs = append(rbErrs, "恢复 INPUT 跳转失败: "+rerr.Error())
+			}
+		}
+		if rerr := m.exec.Run("-D", "INPUT", "-j", stagingChain); rerr != nil {
+			rbErrs = append(rbErrs, "摘除临时链跳转失败: "+rerr.Error())
+		}
 		_ = m.exec.Run("-F", stagingChain)
 		_ = m.exec.Run("-X", stagingChain)
+		rbNote := "已回滚原 OPS_GUARD 与 INPUT 跳转"
+		if len(rbErrs) > 0 {
+			rbNote = "[回滚失败告警] " + strings.Join(rbErrs, "; ")
+		}
 		return ApplyResult{
 			Status:     "partial_failed",
-			Message:    fmt.Sprintf("原子切换链名失败，已回滚原 OPS_GUARD 与 INPUT 跳转: %v", err),
+			Message:    fmt.Sprintf("原子切换链名失败（%s）: %v", rbNote, err),
 			DurationMs: time.Since(start).Milliseconds(),
 		}
 	}
+
+	// 3. Commit pre-staged snapshot BEFORE deleting OPS_GUARD_OLD; if commit fails, roll back to OPS_GUARD_OLD!
+	if stagedTmpPath != "" {
+		if err := commitSnapshotTemp(stagedTmpPath, m.snapshotPath); err != nil {
+			cleanupStagedTmp()
+			var rbErrs []string
+			if rerr := m.exec.Run("-D", "INPUT", "-j", chainName); rerr != nil {
+				rbErrs = append(rbErrs, "摘除新链 INPUT 跳转失败: "+rerr.Error())
+			}
+			_ = m.exec.Run("-F", chainName)
+			_ = m.exec.Run("-X", chainName)
+			if rerr := m.exec.Run("-E", oldBackupName, chainName); rerr != nil {
+				rbErrs = append(rbErrs, "恢复 OPS_GUARD_OLD 失败: "+rerr.Error())
+			}
+			if hadOldJump {
+				if rerr := m.exec.Run("-I", "INPUT", "1", "-j", chainName); rerr != nil {
+					rbErrs = append(rbErrs, "恢复原 INPUT 跳转失败: "+rerr.Error())
+				}
+			}
+			rbNote := "已回滚恢复原 OPS_GUARD 链"
+			if len(rbErrs) > 0 {
+				rbNote = "[回滚失败告警] " + strings.Join(rbErrs, "; ")
+			}
+			return ApplyResult{
+				Status:     "partial_failed",
+				Message:    fmt.Sprintf("本地快照提交失败（%s）: %v", rbNote, err),
+				DurationMs: time.Since(start).Milliseconds(),
+			}
+		}
+		stagedTmpPath = ""
+	}
+
+	// Clean up old backup chain ONLY AFTER both iptables swap AND snapshot commit succeeded!
 	_ = m.exec.Run("-F", oldBackupName)
 	_ = m.exec.Run("-X", oldBackupName)
 
-	if unmatchedDesc != "" {
-		return ApplyResult{
-			Status:     "partial_failed",
-			Message:    fmt.Sprintf("节点未配置对应受保护端口，以下协议端口规则未在防火墙生效（请在节点详情配置受保护端口）: %s", unmatchedDesc),
-			DurationMs: time.Since(start).Milliseconds(),
-		}
-	}
-
+	m.appliedSnap = &snapCopy
 	m.appliedDigest = curDigest
+
+	msg := fmt.Sprintf("已原子切换 OPS_GUARD (v%d, active_rules=%d, protected_port_rules=%d", snap.Version, len(activeRules), len(snap.ProtectedPorts))
+	if appliedSummary != "" {
+		msg += ", 实际生效交集=" + appliedSummary
+	}
+	if uncoveredSummary != "" {
+		msg += "; 未配置受保护范围项=" + uncoveredSummary
+	}
+	msg += ")"
 	return ApplyResult{
 		Status:     "applied",
-		Message:    fmt.Sprintf("已原子切换 OPS_GUARD (v%d, active_rules=%d, protected_port_rules=%d)", snap.Version, len(activeRules), len(snap.ProtectedPorts)),
+		Message:    msg,
 		DurationMs: time.Since(start).Milliseconds(),
 	}
 }
 
-func (m *Manager) buildStagingCommands(sshPort, gitSSHPort int, protectedPorts []gate.PortRule, rules []gate.Rule) ([][]string, string, error) {
+func validateProtectedPortsSafe(protectedPorts []gate.PortRule) error {
+	reservedTCP := []int{80, 443}
+	for idx, pp := range protectedPorts {
+		protos := expandProto(pp.Protocol)
+		hasTCP := false
+		for _, p := range protos {
+			if p == "tcp" {
+				hasTCP = true
+				break
+			}
+		}
+		if !hasTCP {
+			continue
+		}
+		if pp.AllPorts {
+			return fmt.Errorf("第 %d 条受保护端口规则包含 TCP 全端口，覆盖公共端口 80/443", idx+1)
+		}
+		for _, rng := range pp.Ranges {
+			for _, port := range reservedTCP {
+				if rng.Start <= port && port <= rng.End {
+					return fmt.Errorf("第 %d 条受保护端口规则覆盖公共端口 TCP %d (区间 %d-%d)", idx+1, port, rng.Start, rng.End)
+				}
+			}
+		}
+	}
+	return nil
+}
+
+func (m *Manager) buildStagingCommands(sshPort, gitSSHPort int, protectedPorts []gate.PortRule, rules []gate.Rule) ([][]string, string, string, error) {
 	sshAllowed := map[string]bool{}
 	gitAllowed := map[string]bool{}
 
@@ -327,7 +470,11 @@ func (m *Manager) buildStagingCommands(sshPort, gitSSHPort int, protectedPorts [
 	}
 
 	matchedAllow := map[protoPortAllow]bool{}
-	for _, r := range rules {
+	ruleHasIntersection := make([]bool, len(rules))
+	ruleHasPortRules := make([]bool, len(rules))
+	var appliedParts []string
+
+	for rIdx, r := range rules {
 		norm := normalizeSingleIPv4(r.IP)
 		if norm == "" {
 			continue
@@ -336,9 +483,14 @@ func (m *Manager) buildStagingCommands(sshPort, gitSSHPort int, protectedPorts [
 			switch strings.ToLower(strings.TrimSpace(svc)) {
 			case "ssh":
 				sshAllowed[norm] = true
+				ruleHasIntersection[rIdx] = true
 			case "git":
 				gitAllowed[norm] = true
+				ruleHasIntersection[rIdx] = true
 			}
+		}
+		if len(r.PortRules) > 0 {
+			ruleHasPortRules[rIdx] = true
 		}
 		for _, pr := range r.PortRules {
 			protos := expandProto(pr.Protocol)
@@ -349,7 +501,7 @@ func (m *Manager) buildStagingCommands(sshPort, gitSSHPort int, protectedPorts [
 			for _, proto := range protos {
 				for _, rng := range ranges {
 					if rng.Start < 1 || rng.End > 65535 || rng.Start > rng.End {
-						return nil, "", fmt.Errorf("invalid port range %d-%d", rng.Start, rng.End)
+						return nil, "", "", fmt.Errorf("invalid port range %d-%d", rng.Start, rng.End)
 					}
 					k := protoPortAllow{ip: norm, proto: proto, start: rng.Start, end: rng.End}
 					// If TCP covers sshPort or gitSSHPort, also include in SSH/Git allow sets
@@ -357,10 +509,14 @@ func (m *Manager) buildStagingCommands(sshPort, gitSSHPort int, protectedPorts [
 						if rng.Start <= sshPort && sshPort <= rng.End {
 							sshAllowed[norm] = true
 							matchedAllow[k] = true
+							ruleHasIntersection[rIdx] = true
+							appliedParts = append(appliedParts, fmt.Sprintf("%s tcp/%d", norm, sshPort))
 						}
 						if gitSSHPort > 0 && rng.Start <= gitSSHPort && gitSSHPort <= rng.End {
 							gitAllowed[norm] = true
 							matchedAllow[k] = true
+							ruleHasIntersection[rIdx] = true
+							appliedParts = append(appliedParts, fmt.Sprintf("%s tcp/%d", norm, gitSSHPort))
 						}
 					}
 					// Add explicit rule scoped to protected ports (never unconditional INPUT ACCEPT!)
@@ -407,6 +563,13 @@ func (m *Manager) buildStagingCommands(sshPort, gitSSHPort int, protectedPorts [
 					hi := minInt(al.end, prng.End)
 					if lo <= hi {
 						matchedAllow[al] = true
+						appliedParts = append(appliedParts, fmt.Sprintf("%s %s/%s", al.ip, proto, formatIptablesPort(lo, hi)))
+						// Mark originating rule(s) as having a real protected-port intersection
+						for rIdx, r := range rules {
+							if normalizeSingleIPv4(r.IP) == al.ip {
+								ruleHasIntersection[rIdx] = true
+							}
+						}
 						cmds = append(cmds, []string{"-A", stagingChain, "-p", proto, "--dport", formatIptablesPort(lo, hi), "-s", al.ip, "-j", "ACCEPT"})
 					}
 				}
@@ -415,15 +578,45 @@ func (m *Manager) buildStagingCommands(sshPort, gitSSHPort int, protectedPorts [
 		}
 	}
 
-	var unmatched []string
+	// P0-2: If any rule with explicit PortRules had ZERO intersection with protected ports (e.g. UDP 51820 without UDP protected port),
+	// REJECT before applying anything to iptables (never half-apply and then return partial_failed!).
+	var zeroIntersect []string
+	for rIdx, r := range rules {
+		if ruleHasPortRules[rIdx] && !ruleHasIntersection[rIdx] {
+			zeroIntersect = append(zeroIntersect, r.IP)
+		}
+	}
+	if len(zeroIntersect) > 0 {
+		return nil, "", "", fmt.Errorf("来源 %s 的协议端口规则与节点受保护端口无任何交集（请在节点详情配置对应受保护端口）", strings.Join(zeroIntersect, ", "))
+	}
+
+	var uncovered []string
 	for _, al := range allowList {
 		if !matchedAllow[al] {
-			unmatched = append(unmatched, fmt.Sprintf("%s %s/%s", al.ip, al.proto, formatIptablesPort(al.start, al.end)))
+			uncovered = append(uncovered, fmt.Sprintf("%s %s/%s", al.ip, al.proto, formatIptablesPort(al.start, al.end)))
 		}
 	}
 
 	cmds = append(cmds, []string{"-A", stagingChain, "-j", "RETURN"})
-	return cmds, strings.Join(unmatched, ", "), nil
+	return cmds, strings.Join(appliedParts, ", "), strings.Join(uncovered, ", "), nil
+}
+
+func fullSnapshotDigest(snap ACLSnapshot, activeRules []gate.Rule) string {
+	payload := struct {
+		Version        int64           `json:"version"`
+		SSHPort        int             `json:"ssh_port"`
+		GitSSHPort     int             `json:"git_ssh_port"`
+		ProtectedPorts []gate.PortRule `json:"protected_ports,omitempty"`
+		Rules          []gate.Rule     `json:"rules"`
+	}{
+		Version:        snap.Version,
+		SSHPort:        snap.SSHPort,
+		GitSSHPort:     snap.GitSSHPort,
+		ProtectedPorts: snap.ProtectedPorts,
+		Rules:          activeRules,
+	}
+	b, _ := json.Marshal(payload)
+	return string(b)
 }
 
 func (m *Manager) filterActiveRules(rules []gate.Rule, nowUnix int64) []gate.Rule {
@@ -442,19 +635,35 @@ func activeRuleDigest(rules []gate.Rule) string {
 	return string(b)
 }
 
-func persistSnapshot(path string, snap ACLSnapshot) error {
+func stageSnapshotTemp(path string, snap ACLSnapshot) (string, error) {
 	if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
-		return err
+		return "", err
 	}
 	b, err := json.Marshal(snap)
 	if err != nil {
-		return err
+		return "", err
 	}
 	tmp := fmt.Sprintf("%s.tmp.%d", path, time.Now().UnixNano())
 	if err := os.WriteFile(tmp, b, 0o600); err != nil {
+		return "", err
+	}
+	return tmp, nil
+}
+
+func commitSnapshotTemp(tmpPath, finalPath string) error {
+	return os.Rename(tmpPath, finalPath)
+}
+
+func persistSnapshot(path string, snap ACLSnapshot) error {
+	tmp, err := stageSnapshotTemp(path, snap)
+	if err != nil {
 		return err
 	}
-	return os.Rename(tmp, path)
+	if err := commitSnapshotTemp(tmp, path); err != nil {
+		_ = os.Remove(tmp)
+		return err
+	}
+	return nil
 }
 
 func expandProto(p string) []string {

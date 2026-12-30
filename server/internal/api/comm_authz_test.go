@@ -111,9 +111,27 @@ func TestP0P1P2_NodeOnline_RealTOTPPassword_PolicyACK_HTTPSPoll_AndStreamingBenc
 		t.Fatalf("expected 412 when enabling 2FA without any OTP delivery channel, got %d", enResp1.StatusCode)
 	}
 
-	// Configure SMTP channel (with host + user) -> now TOTP enable succeeds and returns recovery code
+	// Configure SMTP channel + verify real OTP delivery -> now TOTP enable succeeds and returns recovery code
 	srv.db.Create(&model.EmailReportConfig{SMTPHost: "smtp.test.local", SMTPPort: 465, SMTPUser: "ops@test.local"})
-	enReq2, _ := http.NewRequest(http.MethodPost, ts.URL+"/api/auth/totp/enable", bytes.NewReader(enBody))
+	srv.db.Model(&model.User{}).Where("username = ?", "admin").Updates(map[string]any{
+		"login_otp_channel": "email",
+		"bound_email":       "admin@test.local",
+	})
+	var deliveredCode string
+	srv.otpDeliveryHook = func(channel, target, code string) error {
+		deliveredCode = code
+		return nil
+	}
+	vReq, _ := http.NewRequest(http.MethodPost, ts.URL+"/api/auth/totp/send-verify-code", nil)
+	vReq.Header.Set("Authorization", "Bearer "+adminJWT)
+	vResp, err := http.DefaultClient.Do(vReq)
+	if err != nil || vResp.StatusCode != http.StatusOK || deliveredCode == "" {
+		t.Fatalf("expected totp delivery verify send 200, err=%v code=%q", err, deliveredCode)
+	}
+	_ = vResp.Body.Close()
+
+	enBody2, _ := json.Marshal(map[string]string{"code": validCode, "delivery_code": deliveredCode})
+	enReq2, _ := http.NewRequest(http.MethodPost, ts.URL+"/api/auth/totp/enable", bytes.NewReader(enBody2))
 	enReq2.Header.Set("Authorization", "Bearer "+adminJWT)
 	enReq2.Header.Set("Content-Type", "application/json")
 	enResp2, _ := http.DefaultClient.Do(enReq2)
