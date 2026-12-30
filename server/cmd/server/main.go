@@ -2,7 +2,9 @@ package main
 
 import (
 	"context"
+	"crypto/sha256"
 	"crypto/tls"
+	"encoding/hex"
 	"flag"
 	"fmt"
 	"log"
@@ -17,6 +19,7 @@ import (
 	"ops-monitor/server/internal/alert"
 	"ops-monitor/server/internal/api"
 	"ops-monitor/server/internal/config"
+	"ops-monitor/server/internal/crypto"
 	"ops-monitor/server/internal/model"
 	"ops-monitor/server/internal/scheduler"
 	"ops-monitor/server/internal/ws"
@@ -89,6 +92,10 @@ func startHTTPRedirectServer(listenAddr, publicBaseURL string) {
 func main() {
 	recoverLogin := flag.Bool("recover-login", false, "Clear misconfigured SMS/SMTP channels to restore local bootstrap OTP login")
 	reset2FA := flag.Bool("reset-2fa", false, "Also disable TOTP 2FA for admin accounts when running --recover-login")
+	bootstrapLocalNode := flag.Bool("bootstrap-local-node", false, "Create/reuse center host node record and print a 15-min one-time Agent registration token")
+	localHostname := flag.String("local-hostname", "", "Hostname for --bootstrap-local-node")
+	localPublicIP := flag.String("local-public-ip", "", "Public IP for --bootstrap-local-node")
+	localPrivateIP := flag.String("local-private-ip", "", "Private IP for --bootstrap-local-node")
 	flag.Parse()
 
 	cfg := config.Load()
@@ -96,6 +103,60 @@ func main() {
 	db, err := model.InitDB(cfg.DBDriver, cfg.DBDSN, cfg.DefaultAdminUser, cfg.DefaultAdminPass, cfg.DefaultAdminPhone, cfg.DefaultAdminEmail)
 	if err != nil {
 		log.Fatalf("[FATAL] failed to connect database (%s): %v", cfg.DBDriver, err)
+	}
+
+	if *bootstrapLocalNode {
+		hn := strings.TrimSpace(*localHostname)
+		if hn == "" {
+			hn, _ = os.Hostname()
+			hn = strings.TrimSpace(hn)
+		}
+		if hn == "" {
+			hn = "center-host"
+		}
+		pubIP := strings.TrimSpace(*localPublicIP)
+		privIP := strings.TrimSpace(*localPrivateIP)
+		if pubIP == "" {
+			pubIP = privIP
+		}
+		if pubIP == "" {
+			pubIP = "127.0.0.1"
+		}
+
+		var node model.Node
+		q := db.Where("hostname = ?", hn)
+		if pubIP != "" && pubIP != "127.0.0.1" {
+			q = q.Or("public_ip = ?", pubIP)
+		}
+		if err := q.First(&node).Error; err != nil {
+			node = model.Node{
+				Name:      "中心端本机",
+				Hostname:  hn,
+				Provider:  "其他云",
+				Region:    "本机",
+				RoleTag:   "中心端本机",
+				PublicIP:  pubIP,
+				PrivateIP: privIP,
+				SSHPort:   22,
+				Status:    "pending",
+			}
+			if err := db.Create(&node).Error; err != nil {
+				log.Fatalf("create local node failed: %v", err)
+			}
+		}
+
+		rawTok := "reg_" + crypto.GenerateRandomToken(24)
+		sum := sha256.Sum256([]byte(rawTok))
+		regTok := model.NodeRegistrationToken{
+			NodeID:    node.ID,
+			TokenHash: hex.EncodeToString(sum[:]),
+			ExpiresAt: time.Now().Add(15 * time.Minute),
+		}
+		if err := db.Create(&regTok).Error; err != nil {
+			log.Fatalf("create registration token failed: %v", err)
+		}
+		fmt.Printf("AEGIS_LOCAL_REG_TOKEN=%s\n", rawTok)
+		os.Exit(0)
 	}
 
 	if *recoverLogin {

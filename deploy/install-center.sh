@@ -180,7 +180,7 @@ elif [[ "$MODE_EXPLICIT" -eq 0 ]]; then
     echo "========================================================================" > /dev/tty
     printf "\033[1;36m  AegisOps 海滩云卫 · 中心端安装向导\033[0m\n" > /dev/tty
     echo "========================================================================" > /dev/tty
-    echo "  [步骤 1/2] 请选择部署方式：" > /dev/tty
+    echo "  [步骤 1/3] 请选择部署方式：" > /dev/tty
     echo "    1) 裸机极速安装 (推荐) — 零依赖单二进制 + systemd + 原生 HTTPS（不强制 Docker，内存 ~40MB）" > /dev/tty
     echo "    2) Docker Compose 部署 — 容器隔离编排（适合已有 Docker 或需要内置 MySQL/PostgreSQL）" > /dev/tty
     echo "========================================================================" > /dev/tty
@@ -202,7 +202,7 @@ fi
 if [[ "$PREPARE_ONLY" -ne 1 && -z "$DB_PROFILE" && -r /dev/tty && -w /dev/tty ]]; then
   echo "" > /dev/tty
   echo "------------------------------------------------------------------------" > /dev/tty
-  echo "  [步骤 2/2] 请选择数据库引擎：" > /dev/tty
+  echo "  [步骤 2/3] 请选择数据库引擎：" > /dev/tty
   echo "    1) SQLite WAL (默认推荐，支持登录时手动切换) — 零配置单文件，免运维" > /dev/tty
   echo "    2) MySQL (5.7 / 8.0)    — 支持连接已有外部 MySQL 5.7+/8.0/MariaDB 或 Docker 内置新建" > /dev/tty
   echo "    3) PostgreSQL (12–16)   — 支持连接已有外部 PostgreSQL 或 Docker 内置新建" > /dev/tty
@@ -265,6 +265,34 @@ if [[ "$PREPARE_ONLY" -ne 1 && -z "$DB_PROFILE" && -r /dev/tty && -w /dev/tty ]]
   else
     DB_MODE_INPUT="create"
     ok "已选择数据库引擎：SQLite WAL"
+  fi
+fi
+
+# 步骤 3/3：交互式询问是否将本机同时纳入监控（自动安装轻量 Agent，仅监控模式不动防火墙）
+INSTALL_LOCAL_AGENT="${AEGIS_INSTALL_LOCAL_AGENT:-}"
+if [[ "$PREPARE_ONLY" -ne 1 && -z "$INSTALL_LOCAL_AGENT" ]]; then
+  if [[ -r /dev/tty && -w /dev/tty ]]; then
+    echo "" > /dev/tty
+    echo "------------------------------------------------------------------------" > /dev/tty
+    echo "  [步骤 3/3] 是否同时将本机纳入监控？" > /dev/tty
+    echo "    1) 是，安装完成后自动纳管本机 (推荐 — 轻量 Agent ~13MB，默认仅监控模式不动防火墙)" > /dev/tty
+    echo "    2) 否，稍后在控制台手动添加其他服务器" > /dev/tty
+    echo "------------------------------------------------------------------------" > /dev/tty
+    printf "  请输入编号 [1-2，直接回车默认 1]: " > /dev/tty
+    LOCAL_AGENT_CHOICE=""
+    read -r LOCAL_AGENT_CHOICE < /dev/tty || true
+    case "${LOCAL_AGENT_CHOICE:-1}" in
+      2|n|N|no|NO) INSTALL_LOCAL_AGENT="no" ;;
+      1|y|Y|yes|YES|"") INSTALL_LOCAL_AGENT="yes" ;;
+      *) INSTALL_LOCAL_AGENT="yes" ;;
+    esac
+    if [[ "$INSTALL_LOCAL_AGENT" == "yes" ]]; then
+      ok "已选择：中心端就绪后自动将本机纳入监控（仅监控模式）"
+    else
+      ok "已选择：暂不安装本机 Agent，稍后可在控制台手动添加"
+    fi
+  else
+    INSTALL_LOCAL_AGENT="no"
   fi
 fi
 
@@ -694,6 +722,37 @@ if [[ -f "${WORK_DIR}/deploy/scripts/aegisops-cli.sh" && -w "/usr/local/bin" ]];
   ln -sf /usr/local/bin/aops /usr/local/bin/aegisops
 fi
 
+LOCAL_AGENT_STATUS="未安装（可随时在控制台「服务器节点 -> 纳管新服务器」添加）"
+if [[ "${INSTALL_LOCAL_AGENT:-no}" == "yes" ]]; then
+  info "正在将中心端本机自动纳入监控（仅监控模式，不修改本机防火墙）..."
+  LOCAL_HN="$(hostname 2>/dev/null || echo 'center-host')"
+  LOCAL_PRIV_IP="$(hostname -I 2>/dev/null | awk '{print $1}' || true)"
+  LOCAL_PUB_IP="$(curl -fsS --max-time 3 https://ifconfig.me 2>/dev/null || curl -fsS --max-time 3 https://api.ipify.org 2>/dev/null || echo "${LOCAL_PRIV_IP:-127.0.0.1}")"
+  REG_OUT=""
+  if [[ "$INSTALL_MODE" == "native" ]]; then
+    REG_OUT="$(set -a; source "$ENV_FILE"; set +a; "${WORK_DIR}/bin/aegisops-server" --bootstrap-local-node --local-hostname "$LOCAL_HN" --local-public-ip "$LOCAL_PUB_IP" --local-private-ip "$LOCAL_PRIV_IP" 2>/dev/null || true)"
+  else
+    REG_OUT="$(docker compose --env-file "$ENV_FILE" -f "${WORK_DIR}/deploy/docker-compose.yml" exec -T server /app/ops-server --bootstrap-local-node --local-hostname "$LOCAL_HN" --local-public-ip "$LOCAL_PUB_IP" --local-private-ip "$LOCAL_PRIV_IP" 2>/dev/null || true)"
+  fi
+  LOCAL_REG_TOKEN="$(printf "%s\n" "$REG_OUT" | awk -F= '/^AEGIS_LOCAL_REG_TOKEN=/{print $2; exit}')"
+  if [[ -n "$LOCAL_REG_TOKEN" && -f "${WORK_DIR}/deploy/scripts/install-agent.sh" ]]; then
+    AGENT_ARGS=(--server "$EFFECTIVE_PUBLIC_URL" --register-token "$LOCAL_REG_TOKEN")
+    if [[ "$EFFECTIVE_PUBLIC_URL" == https://* && "$CERT_IS_SELF_SIGNED" -eq 1 && -f "$CERT_PATH" ]]; then
+      AGENT_ARGS+=(--ca-cert "$CERT_PATH")
+    fi
+    if bash "${WORK_DIR}/deploy/scripts/install-agent.sh" "${AGENT_ARGS[@]}"; then
+      ok "本机 Agent 已安装并接入监控（主机名: ${LOCAL_HN}，仅监控模式）"
+      LOCAL_AGENT_STATUS="已自动纳管本机 (${LOCAL_HN}，仅监控模式)"
+    else
+      warn "本机 Agent 自动安装未成功，不影响中心端使用；您可登录后在「服务器节点」手动添加。"
+      LOCAL_AGENT_STATUS="自动安装失败（可在控制台手动添加）"
+    fi
+  else
+    warn "未能签发本机一次性注册凭据，跳过本机 Agent 自动安装。"
+    LOCAL_AGENT_STATUS="已跳过（可在控制台手动添加）"
+  fi
+fi
+
 EFFECTIVE_ADMIN_PASS="$(read_env_val "OPS_ADMIN_PASS" "$ENV_FILE")"
 
 echo ""
@@ -718,6 +777,7 @@ if [[ "$CERT_IS_SELF_SIGNED" -eq 1 ]]; then
 else
   echo "  TLS 证书状态     : 已加载 CA 签发证书 (deploy/ssl/server.crt)"
 fi
+echo "  本机监控 Agent   : ${LOCAL_AGENT_STATUS}"
 echo "------------------------------------------------------------------------"
 echo "  快捷管理菜单     : aops               （查看入口/状态/日志/重启/应急恢复）"
 echo "  首登 6 位引导码  : aops otp           （登录页触发发送后执行）"
