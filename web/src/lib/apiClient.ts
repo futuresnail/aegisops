@@ -4,6 +4,7 @@ import {
   AlertEvent,
   AuditLog,
   BackupJob,
+  CloudProvider,
   ServerNode,
   ServiceProbe,
 } from '../types';
@@ -463,6 +464,16 @@ export async function updateNodeProtectedPorts(
 
 // --- Resource Mappers (Go snake_case -> UI camelCase) ---
 
+export function normalizeCloudProvider(raw: unknown): CloudProvider {
+  const s = String(raw ?? '').trim().toLowerCase();
+  if (s.includes('腾讯') || s === 'tencent') return '腾讯云';
+  if (s.includes('阿里') || s === 'aliyun' || s === 'alibaba') return '阿里云';
+  if (s.includes('华为') || s === 'huawei') return '华为云';
+  if (s.includes('火山') || s === 'volcengine' || s === 'bytedance') return '火山引擎';
+  if (s.includes('百度') || s === 'baidu') return '百度智能云';
+  return '其他云';
+}
+
 export function mapNode(raw: Record<string, unknown>): ServerNode {
   let services: ServiceProbe[] = [];
   if (typeof raw.services_json === 'string' && raw.services_json) {
@@ -482,7 +493,8 @@ export function mapNode(raw: Record<string, unknown>): ServerNode {
   return {
     id: Number(raw.id),
     name: String(raw.name ?? ''),
-    provider: String(raw.provider ?? '').includes('腾讯') || raw.provider === 'tencent' ? '腾讯云' : '小厂商',
+    hostname: String(raw.hostname ?? ''),
+    provider: normalizeCloudProvider(raw.provider),
     region: String(raw.region ?? ''),
     roleTag: String(raw.role_tag ?? ''),
     publicIp: String(raw.public_ip ?? ''),

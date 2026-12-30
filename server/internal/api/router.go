@@ -2047,6 +2047,7 @@ type agentMetricsPayload struct {
 	BootID        string  `json:"boot_id"`
 	Seq           uint64  `json:"seq"`
 	RecordedAt    int64   `json:"recorded_at"` // optional Unix timestamp for offline buffered replay
+	Hostname      string  `json:"hostname"`
 	OSInfo        string  `json:"os_info"`
 	AgentVersion  string  `json:"agent_version"`
 	CPUUsage      float64 `json:"cpu_usage"`
@@ -2105,6 +2106,7 @@ func (s *Server) ingestNodeMetrics(node *model.Node, req agentMetricsPayload) er
 		// Older buffered samples must NOT overwrite latest node online status or metrics!
 		if !isOlderSample {
 			// Use struct + Select so GORM always writes to exact model column names (net_in_k_bps / net_out_k_bps)
+			updateCols := []string{"OSInfo", "AgentVersion", "Status", "CPUUsage", "MemUsage", "DiskUsage", "Load1", "NetInKBps", "NetOutKBps", "UptimeSeconds", "ServicesJSON", "LastSeenAt", "LastMetricAt"}
 			updateObj := &model.Node{
 				OSInfo:        req.OSInfo,
 				AgentVersion:  req.AgentVersion,
@@ -2120,8 +2122,12 @@ func (s *Server) ingestNodeMetrics(node *model.Node, req agentMetricsPayload) er
 				LastSeenAt:    &now,
 				LastMetricAt:  &sampleTime,
 			}
+			if hn := strings.TrimSpace(req.Hostname); hn != "" {
+				updateObj.Hostname = hn
+				updateCols = append(updateCols, "Hostname")
+			}
 			if err := tx.Model(&model.Node{}).Where("id = ?", node.ID).
-				Select("OSInfo", "AgentVersion", "Status", "CPUUsage", "MemUsage", "DiskUsage", "Load1", "NetInKBps", "NetOutKBps", "UptimeSeconds", "ServicesJSON", "LastSeenAt", "LastMetricAt").
+				Select(updateCols).
 				Updates(updateObj).Error; err != nil {
 				return err
 			}

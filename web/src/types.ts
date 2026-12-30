@@ -8,10 +8,13 @@ export interface ServiceProbe {
   exposure: 'public' | 'restricted' | 'internal';
 }
 
+export type CloudProvider = '腾讯云' | '阿里云' | '华为云' | '火山引擎' | '百度智能云' | '其他云';
+
 export interface ServerNode {
   id: number;
   name: string;
-  provider: '腾讯云' | '小厂商';
+  hostname?: string;
+  provider: CloudProvider;
   region: string;
   roleTag: string;
   publicIp: string;
@@ -84,7 +87,7 @@ export interface AccessInvite {
 export interface BackupJob {
   id: number;
   nodeName: string;
-  provider: '腾讯云' | '小厂商';
+  provider: CloudProvider;
   name: string;
   shortName: string;
   backupType: 'MySQL' | '目录打包';

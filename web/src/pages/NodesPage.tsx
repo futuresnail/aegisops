@@ -14,7 +14,26 @@ import {
 } from 'lucide-react';
 import type { EChartsCoreOption } from 'echarts/core';
 import { EChartBox } from '../components/EChartBox';
-import { ServerNode, ThemeMode } from '../types';
+import { CloudProvider, ServerNode, ThemeMode } from '../types';
+
+const CLOUD_PROVIDERS: CloudProvider[] = ['腾讯云', '阿里云', '华为云', '火山引擎', '百度智能云', '其他云'];
+
+const providerBadgeClass = (provider: CloudProvider): string => {
+  switch (provider) {
+    case '腾讯云':
+      return 'bg-sky-500/15 text-sky-700 dark:text-sky-300';
+    case '阿里云':
+      return 'bg-orange-500/15 text-orange-700 dark:text-orange-300';
+    case '华为云':
+      return 'bg-rose-500/15 text-rose-700 dark:text-rose-300';
+    case '火山引擎':
+      return 'bg-indigo-500/15 text-indigo-700 dark:text-indigo-300';
+    case '百度智能云':
+      return 'bg-blue-500/15 text-blue-700 dark:text-blue-300';
+    default:
+      return 'bg-violet-500/15 text-violet-700 dark:text-violet-300';
+  }
+};
 
 interface NodeActionResult {
   ok: boolean;
@@ -48,7 +67,7 @@ export const NodesPage: React.FC<NodesPageProps> = ({
   onRevokeNodeToken,
   onUpdateProtectedPorts,
 }) => {
-  const [providerFilter, setProviderFilter] = useState<'全部' | '腾讯云' | '小厂商'>('全部');
+  const [providerFilter, setProviderFilter] = useState<'全部' | CloudProvider>('全部');
   const [selectedId, setSelectedId] = useState<number>(initialSelectedId ?? nodes[0]?.id ?? 0);
 
   useEffect(() => {
@@ -64,7 +83,7 @@ export const NodesPage: React.FC<NodesPageProps> = ({
   const [issuedExpiresAt, setIssuedExpiresAt] = useState<string | null>(null);
   const [createError, setCreateError] = useState<string | null>(null);
   const [newName, setNewName] = useState('');
-  const [newProvider, setNewProvider] = useState<'腾讯云' | '小厂商'>('腾讯云');
+  const [newProvider, setNewProvider] = useState<CloudProvider>('腾讯云');
   const [newRegion, setNewRegion] = useState('广州四区');
   const [newIp, setNewIp] = useState('');
   const [newRole, setNewRole] = useState('业务应用节点');
@@ -237,12 +256,12 @@ export const NodesPage: React.FC<NodesPageProps> = ({
     <div className="space-y-4">
       {/* Toolbar */}
       <div className="flex flex-wrap items-center justify-between gap-3">
-        <div className="flex items-center gap-1 rounded-lg border border-slate-200 bg-white p-1 dark:border-slate-800 dark:bg-slate-900/70">
-          {(['全部', '腾讯云', '小厂商'] as const).map((tab) => (
+        <div className="flex flex-wrap items-center gap-1 rounded-lg border border-slate-200 bg-white p-1 dark:border-slate-800 dark:bg-slate-900/70">
+          {(['全部', ...CLOUD_PROVIDERS] as const).map((tab) => (
             <button
               key={tab}
               onClick={() => setProviderFilter(tab)}
-              className={`rounded-[10px] px-3 py-1.5 text-xs font-medium transition ${
+              className={`rounded-[10px] px-2.5 py-1.5 text-xs font-medium transition ${
                 providerFilter === tab
                   ? 'bg-sky-500/15 text-sky-700 dark:bg-cyan-500/20 dark:text-cyan-300'
                   : 'text-slate-500 hover:text-slate-800 dark:text-slate-400 dark:hover:text-slate-200'
@@ -315,13 +334,7 @@ export const NodesPage: React.FC<NodesPageProps> = ({
                         <span className="break-all font-mono text-sm font-semibold text-slate-900 dark:text-white">
                           {node.name}
                         </span>
-                        <span
-                          className={`rounded-lg px-1.5 py-0.5 text-[11px] font-medium ${
-                            node.provider === '腾讯云'
-                              ? 'bg-sky-500/15 text-sky-700 dark:text-sky-300'
-                              : 'bg-violet-500/15 text-violet-700 dark:text-violet-300'
-                          }`}
-                        >
+                        <span className={`rounded-lg px-1.5 py-0.5 text-[11px] font-medium ${providerBadgeClass(node.provider)}`}>
                           {node.provider} · {node.region}
                         </span>
                         <span className={`inline-flex items-center gap-1 rounded-full px-2 py-0.5 text-[11px] font-medium ${badge.cls}`}>
@@ -330,6 +343,13 @@ export const NodesPage: React.FC<NodesPageProps> = ({
                         </span>
                       </div>
                       <p className="mt-1 break-words text-xs text-slate-500 dark:text-slate-400">
+                        {node.hostname ? (
+                          <>
+                            主机名 <span className="font-mono text-slate-700 dark:text-slate-200">{node.hostname}</span> ·{' '}
+                          </>
+                        ) : (
+                          <>主机名待 Agent 上报 · </>
+                        )}
                         {node.roleTag} · <span className="font-mono text-slate-700 dark:text-slate-300">{node.publicIp}</span>
                       </p>
                     </div>
@@ -507,11 +527,11 @@ export const NodesPage: React.FC<NodesPageProps> = ({
             <form onSubmit={handleCreate} className="mt-4 space-y-3">
               <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
                 <div>
-                  <label className="mb-1 block text-xs text-slate-500 dark:text-slate-400">主机名称</label>
+                  <label className="mb-1 block text-xs text-slate-500 dark:text-slate-400">主机别名</label>
                   <input
                     value={newName}
                     onChange={(e) => setNewName(e.target.value)}
-                    placeholder="如 vendor-bj-app-03"
+                    placeholder="如 深圳官网主节点（真实主机名自动上报）"
                     required
                     className="w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-xs text-slate-900 outline-none focus:border-sky-500 dark:border-slate-700 dark:bg-slate-900 dark:text-white"
                   />
@@ -520,11 +540,14 @@ export const NodesPage: React.FC<NodesPageProps> = ({
                   <label className="mb-1 block text-xs text-slate-500 dark:text-slate-400">所属云厂商</label>
                   <select
                     value={newProvider}
-                    onChange={(e) => setNewProvider(e.target.value as '腾讯云' | '小厂商')}
+                    onChange={(e) => setNewProvider(e.target.value as CloudProvider)}
                     className="w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-xs text-slate-900 outline-none focus:border-sky-500 dark:border-slate-700 dark:bg-slate-900 dark:text-white"
                   >
-                    <option value="腾讯云">腾讯云</option>
-                    <option value="小厂商">小厂商</option>
+                    {CLOUD_PROVIDERS.map((p) => (
+                      <option key={p} value={p}>
+                        {p}
+                      </option>
+                    ))}
                   </select>
                 </div>
               </div>
@@ -627,6 +650,10 @@ const NodeDetailContent: React.FC<{ node: ServerNode; option: EChartsCoreOption 
     </div>
 
     <div className="mt-3 space-y-2 text-xs">
+      <div className="flex justify-between gap-2">
+        <span className="text-slate-500 dark:text-slate-400">真实主机名 (Agent 上报)</span>
+        <span className="font-mono text-slate-800 dark:text-slate-200">{node.hostname || '待 Agent 上报'}</span>
+      </div>
       <div className="flex justify-between gap-2">
         <span className="text-slate-500 dark:text-slate-400">公网 / 内网 IP</span>
         <span className="font-mono text-slate-800 dark:text-slate-200">{node.publicIp} / {node.privateIp}</span>

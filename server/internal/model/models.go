@@ -41,8 +41,9 @@ type User struct {
 
 type Node struct {
 	ID            uint       `gorm:"primaryKey" json:"id"`
-	Name          string     `gorm:"size:100;not null" json:"name"`
-	Provider      string     `gorm:"size:64;index" json:"provider"` // tencent, small_cloud, etc.
+	Name          string     `gorm:"size:100;not null" json:"name"`     // User-defined host alias
+	Hostname      string     `gorm:"size:128" json:"hostname"`          // Real OS hostname auto-reported by Agent
+	Provider      string     `gorm:"size:64;index" json:"provider"`     // tencent, aliyun, huawei, volcengine, baidu, other
 	Region        string     `gorm:"size:64" json:"region"`
 	RoleTag       string     `gorm:"size:64" json:"role_tag"` // mixed-web-git-jenkins, app, db, jenkins
 	PublicIP      string     `gorm:"size:64" json:"public_ip"`

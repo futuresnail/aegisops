@@ -19,6 +19,7 @@ type ServiceStatus struct {
 }
 
 type MetricsPayload struct {
+	Hostname      string  `json:"hostname"`
 	OSInfo        string  `json:"os_info"`
 	AgentVersion  string  `json:"agent_version"`
 	CPUUsage      float64 `json:"cpu_usage"`
@@ -75,8 +76,10 @@ func (c *Collector) Collect() MetricsPayload {
 
 	services := probeCommonServices()
 	svcJSON, _ := json.Marshal(services)
+	hostname, _ := os.Hostname()
 
 	return MetricsPayload{
+		Hostname:      strings.TrimSpace(hostname),
 		OSInfo:        runtime.GOOS + "/" + runtime.GOARCH,
 		AgentVersion:  "v0.1.1",
 		CPUUsage:      round1(cpuPct),

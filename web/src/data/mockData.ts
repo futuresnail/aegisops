@@ -92,7 +92,7 @@ export const INITIAL_NODES: ServerNode[] = [
   {
     id: 4,
     name: 'vendor-hk-app-01',
-    provider: '小厂商',
+    provider: '其他云',
     region: '香港 BGP',
     roleTag: '业务应用节点 · 门户镜像 + API',
     publicIp: '154.82.119.46',
@@ -120,7 +120,7 @@ export const INITIAL_NODES: ServerNode[] = [
   {
     id: 5,
     name: 'vendor-sz-db-02',
-    provider: '小厂商',
+    provider: '其他云',
     region: '深圳高防',
     roleTag: '业务数据库 · MySQL 主库',
     publicIp: '103.45.188.91',
@@ -224,7 +224,7 @@ export const INITIAL_BACKUP_JOBS: BackupJob[] = [
   {
     id: 4,
     nodeName: 'vendor-hk-app-01',
-    provider: '小厂商',
+    provider: '其他云',
     name: '门户网站上传附件目录备份',
     shortName: '门户附件',
     backupType: '目录打包',
@@ -246,7 +246,7 @@ export const INITIAL_BACKUP_JOBS: BackupJob[] = [
   {
     id: 1,
     nodeName: 'vendor-sz-db-02',
-    provider: '小厂商',
+    provider: '其他云',
     name: '核心业务 MySQL 全量备份',
     shortName: '核心MySQL',
     backupType: 'MySQL',

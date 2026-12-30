@@ -59,6 +59,7 @@ type MetricsEnvelope struct {
 	BootID        string  `json:"boot_id"`
 	Seq           uint64  `json:"seq"`
 	RecordedAt    int64   `json:"recorded_at"`
+	Hostname      string  `json:"hostname"`
 	OSInfo        string  `json:"os_info"`
 	AgentVersion  string  `json:"agent_version"`
 	CPUUsage      float64 `json:"cpu_usage"`
@@ -971,6 +972,7 @@ func reportMetricsLoop(cfg *config.Config, t *AgentTransport, buf *OfflineMetric
 			BootID:        bootID,
 			Seq:           atomic.AddUint64(&seq, 1),
 			RecordedAt:    time.Now().Unix(),
+			Hostname:      m.Hostname,
 			OSInfo:        m.OSInfo,
 			AgentVersion:  m.AgentVersion,
 			CPUUsage:      m.CPUUsage,

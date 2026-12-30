@@ -106,7 +106,7 @@ const NAV_ITEMS: NavItem[] = [
     key: 'nodes',
     group: 'monitor',
     label: '服务器节点',
-    subtitle: '腾讯云与小厂商主机水位、端口暴露面与 Agent 纳管',
+    subtitle: '多云主机水位、端口暴露面与 Agent 纳管',
     icon: <Server className="h-4 w-4" />,
   },
   {
