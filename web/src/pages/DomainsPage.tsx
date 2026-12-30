@@ -1373,7 +1373,7 @@ export const DomainsPage: React.FC<DomainsPageProps> = ({
 
               <div className="rounded-lg border border-sky-500/25 bg-sky-500/10 p-3 font-mono text-[11px] text-sky-800 dark:text-cyan-200">
                 将添加 A 记录：{quickRR || '@'}.{selectedDomain.domainName} →{' '}
-                {(nodes.find((n) => n.id === quickNodeId) ?? nodes[0])?.publicIp}（TTL 600s）
+                {quickTargetIp.trim() || detectedCenterIp || '请填写目标 IP'}（TTL 600s）
               </div>
 
               <div className="flex justify-end gap-2 pt-1">

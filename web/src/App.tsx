@@ -230,7 +230,7 @@ export default function App() {
             try {
               const rawRecsRes = await apiFetch<
                 Record<string, unknown>[] | { items?: Record<string, unknown>[] }
-              >(`/api/dns/domains/${id}/records`);
+              >(`/api/dns/domains/${id}/records?page_size=500`);
               const rawRecs = Array.isArray(rawRecsRes) ? rawRecsRes : (rawRecsRes?.items ?? []);
               recs = rawRecs.map((r) => ({
                 id: String(r.provider_record_id ?? r.id ?? ''),
