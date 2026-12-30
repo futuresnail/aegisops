@@ -50,8 +50,10 @@ import {
   DomainSSLOnboardingStatus,
   apiFetch,
   checkBackendHealth,
+  DEFAULT_SITE_BRANDING,
   fetchDomainSSLOnboardingStatus,
   fetchMe,
+  fetchPublicBranding,
   getAuthToken,
   mapAlertChannel,
   mapAlertEvent,
@@ -66,7 +68,9 @@ import {
   mapNode,
   setAuthToken,
   setUnauthorizedHandler,
+  SiteBrandingDTO,
   updateOTPChannel,
+  updateSiteBranding,
 } from './lib/apiClient';
 
 const OverviewPage = lazy(() => import('./pages/OverviewPage').then((m) => ({ default: m.OverviewPage })));
@@ -149,6 +153,15 @@ export default function App() {
   const [theme, setTheme] = useState<ThemeMode>(() => {
     const saved = localStorage.getItem('aegis_theme');
     return saved === 'light' ? 'light' : 'dark';
+  });
+  const [branding, setBranding] = useState<SiteBrandingDTO>(() => {
+    try {
+      const raw = localStorage.getItem('aegis_branding');
+      if (raw) return { ...DEFAULT_SITE_BRANDING, ...JSON.parse(raw) };
+    } catch {
+      // ignore invalid cache
+    }
+    return DEFAULT_SITE_BRANDING;
   });
   // Live backend connectivity & authenticated session restoration
   const [backendOnline, setBackendOnline] = useState(false);
@@ -272,6 +285,18 @@ export default function App() {
       try {
         const alive = await checkBackendHealth();
         setBackendOnline(alive);
+        if (alive) {
+          fetchPublicBranding()
+            .then((b) => {
+              setBranding(b);
+              try {
+                localStorage.setItem('aegis_branding', JSON.stringify(b));
+              } catch {
+                // ignore storage quota errors
+              }
+            })
+            .catch(() => {});
+        }
         if (alive && getAuthToken()) {
           try {
             const me = await fetchMe();
@@ -288,6 +313,19 @@ export default function App() {
       }
     })();
   }, []);
+
+  useEffect(() => {
+    const titleBase = branding.site_name?.trim() || 'AegisOps';
+    const sub = branding.site_subtitle?.trim();
+    document.title = sub ? `${titleBase} · ${sub}` : titleBase;
+    let link = document.querySelector<HTMLLinkElement>('link[rel="icon"]');
+    if (!link) {
+      link = document.createElement('link');
+      link.rel = 'icon';
+      document.head.appendChild(link);
+    }
+    link.href = branding.logo_url?.trim() || '/favicon.svg';
+  }, [branding]);
 
   useEffect(() => {
     if (!loggedInUser || !isLiveMode) return;
@@ -891,6 +929,7 @@ export default function App() {
           backendOnline={backendOnline}
           totpEnabled={totpEnabled}
           defaultOtpChannel={loginOtpChannel}
+          branding={branding}
           onToggleTheme={setTheme}
           onOpenSetupWizard={() => setShowSetupWizard(true)}
           onLoginSuccess={(user, used2FA, channel, detectedIp) => {
@@ -1000,15 +1039,25 @@ export default function App() {
       {/* Locked Executive Sidebar (never scrolls with main content) */}
       <aside className="hidden h-full w-60 shrink-0 flex-col overflow-y-auto border-r border-slate-200/80 bg-white/95 px-3.5 py-5 backdrop-blur-xl dark:border-slate-800/80 dark:bg-[#080D1A]/95 lg:flex">
         <div className="flex items-center gap-3 px-1">
-          <BrandLogo className="h-10 w-10 shadow-lg shadow-sky-500/20 rounded-[10px]" />
-          <div>
+          <BrandLogo
+            logoUrl={branding.logo_url}
+            alt={branding.site_name}
+            className="h-10 w-10 rounded-[10px] shadow-lg shadow-sky-500/20"
+          />
+          <div className="min-w-0">
             <div className="flex items-center gap-1.5">
-              <span className="text-[15px] font-bold tracking-tight text-slate-900 dark:text-white">AegisOps</span>
-              <span className="rounded bg-sky-500/10 px-1.5 py-0.5 font-mono text-[9px] font-semibold text-sky-700 dark:text-cyan-300">
-                PRO
+              <span className="truncate text-[15px] font-bold tracking-tight text-slate-900 dark:text-white">
+                {branding.site_name || 'AegisOps'}
               </span>
+              {branding.site_badge && (
+                <span className="shrink-0 rounded bg-sky-500/10 px-1.5 py-0.5 font-mono text-[9px] font-semibold text-sky-700 dark:text-cyan-300">
+                  {branding.site_badge}
+                </span>
+              )}
             </div>
-            <div className="text-[11px] text-slate-500 dark:text-slate-400">多云运维 · 零信任门禁</div>
+            <div className="truncate text-[11px] text-slate-500 dark:text-slate-400">
+              {branding.site_subtitle || '多云运维 · 零信任门禁'}
+            </div>
           </div>
         </div>
 
@@ -1618,6 +1667,27 @@ export default function App() {
                 theme={theme}
                 isLiveMode={isLiveMode}
                 initialTab={settingsInitialTab}
+                branding={branding}
+                onSaveBranding={async (next) => {
+                  if (isLiveMode) {
+                    const saved = await updateSiteBranding(next);
+                    setBranding(saved);
+                    try {
+                      localStorage.setItem('aegis_branding', JSON.stringify(saved));
+                    } catch {
+                      // ignore
+                    }
+                    showToast('已保存站点名称与自定义 Logo，全站已实时生效');
+                    return;
+                  }
+                  setBranding(next);
+                  try {
+                    localStorage.setItem('aegis_branding', JSON.stringify(next));
+                  } catch {
+                    // ignore
+                  }
+                  showToast('已更新站点品牌配置');
+                }}
                 totpEnabled={totpEnabled}
                 requireTotpForGrant={requireTotpForGrant}
                 loginOtpChannel={loginOtpChannel}

@@ -99,6 +99,7 @@ func (s *Server) Router() *gin.Engine {
 	r.GET("/api/health", func(c *gin.Context) {
 		c.JSON(http.StatusOK, gin.H{"status": "ok", "time": time.Now()})
 	})
+	r.GET("/api/public/branding", s.handleGetPublicBranding)
 
 	// Auth (3-layer: Server-verified Slide/Image Captcha + 2FA -> Fixed Bound Phone SMS OR Bound Email OTP)
 	r.GET("/api/auth/captcha", s.handleGetCaptcha)
@@ -176,6 +177,8 @@ func (s *Server) Router() *gin.Engine {
 		s.registerUpgradeRoutes(authGroup)
 		// Real database connectivity test (admin-only to prevent unauthenticated SSRF)
 		authGroup.POST("/system/db/test-connection", s.requireAdmin(), s.handleTestDatabaseConnection)
+		// White-label site name & custom logo customization (admin-only write)
+		authGroup.PUT("/system/branding", s.requireAdmin(), s.handleUpdateBranding)
 	}
 
 	// Native zero-Docker distribution routes (safe to register unconditionally:

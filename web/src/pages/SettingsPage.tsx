@@ -26,6 +26,8 @@ import {
 import { buildDailyReportPDFBlob, DailyReportSnapshot } from '../lib/pdfReport';
 import { CenterTLSManager } from '../components/CenterTLSManager';
 import { SystemUpgradePanel } from '../components/SystemUpgradePanel';
+import { BrandLogo } from '../components/BrandLogo';
+import { DEFAULT_SITE_BRANDING, SiteBrandingDTO } from '../lib/apiClient';
 import { AlertChannel, NavKey, ThemeMode } from '../types';
 
 type SettingsTab = 'security' | 'tls' | 'upgrade' | 'messaging' | 'database' | 'preferences';
@@ -34,6 +36,8 @@ interface SettingsPageProps {
   theme: ThemeMode;
   isLiveMode: boolean;
   initialTab?: SettingsTab;
+  branding?: SiteBrandingDTO;
+  onSaveBranding?: (next: SiteBrandingDTO) => Promise<void> | void;
   totpEnabled: boolean;
   requireTotpForGrant: boolean;
   loginOtpChannel: 'sms' | 'email';
@@ -98,6 +102,8 @@ export const SettingsPage: React.FC<SettingsPageProps> = ({
   theme,
   isLiveMode,
   initialTab,
+  branding = DEFAULT_SITE_BRANDING,
+  onSaveBranding,
   totpEnabled,
   requireTotpForGrant,
   loginOtpChannel,
@@ -122,6 +128,60 @@ export const SettingsPage: React.FC<SettingsPageProps> = ({
   onNavigate,
 }) => {
   const [activeTab, setActiveTab] = useState<SettingsTab>(initialTab || 'security');
+  const [brandName, setBrandName] = useState(branding.site_name || 'AegisOps');
+  const [brandSubtitle, setBrandSubtitle] = useState(branding.site_subtitle || '多云运维 · 零信任门禁');
+  const [brandBadge, setBrandBadge] = useState(branding.site_badge ?? 'PRO');
+  const [brandLogoUrl, setBrandLogoUrl] = useState(branding.logo_url || '');
+  const [brandSaving, setBrandSaving] = useState(false);
+  const [brandMsg, setBrandMsg] = useState<{ type: 'ok' | 'err'; text: string } | null>(null);
+
+  useEffect(() => {
+    setBrandName(branding.site_name || 'AegisOps');
+    setBrandSubtitle(branding.site_subtitle || '多云运维 · 零信任门禁');
+    setBrandBadge(branding.site_badge ?? 'PRO');
+    setBrandLogoUrl(branding.logo_url || '');
+  }, [branding]);
+
+  const handleLogoFileUpload = (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    if (!file) return;
+    if (!/^image\/(png|jpeg|jpg|webp|x-icon|vnd\.microsoft\.icon)$/i.test(file.type)) {
+      setBrandMsg({ type: 'err', text: '仅支持 PNG / JPG / WebP / ICO 格式图片（为防 XSS 不支持上传原始 SVG）' });
+      return;
+    }
+    if (file.size > 256 * 1024) {
+      setBrandMsg({ type: 'err', text: 'Logo 图片大小请控制在 256 KB 以内' });
+      return;
+    }
+    const reader = new FileReader();
+    reader.onload = () => {
+      if (typeof reader.result === 'string') {
+        setBrandLogoUrl(reader.result);
+        setBrandMsg({ type: 'ok', text: `已载入图片 ${file.name}，点击下方「保存品牌配置」即可全站生效` });
+      }
+    };
+    reader.readAsDataURL(file);
+  };
+
+  const handleSubmitBranding = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!onSaveBranding) return;
+    setBrandSaving(true);
+    setBrandMsg(null);
+    try {
+      await onSaveBranding({
+        site_name: brandName.trim() || 'AegisOps',
+        site_subtitle: brandSubtitle.trim(),
+        site_badge: brandBadge.trim(),
+        logo_url: brandLogoUrl.trim(),
+      });
+      setBrandMsg({ type: 'ok', text: '站点名称与 Logo 已保存，侧边栏、登录页与浏览器标签页已同步更新' });
+    } catch (err) {
+      setBrandMsg({ type: 'err', text: err instanceof Error ? err.message : '保存品牌配置失败' });
+    } finally {
+      setBrandSaving(false);
+    }
+  };
   useEffect(() => {
     if (initialTab) setActiveTab(initialTab);
   }, [initialTab]);
@@ -1060,6 +1120,132 @@ export const SettingsPage: React.FC<SettingsPageProps> = ({
       {/* TAB 4: Preferences */}
       {activeTab === 'preferences' && (
         <div className="grid grid-cols-1 gap-4 lg:grid-cols-2">
+          <section className="ops-card rounded-[10px] p-5 space-y-4 lg:col-span-2">
+            <div className="flex flex-wrap items-center justify-between gap-2 border-b border-slate-200 pb-3 dark:border-slate-800">
+              <div>
+                <h2 className="text-sm font-semibold text-slate-900 dark:text-white">
+                  站点名称与自定义 Logo（开源白标配置）
+                </h2>
+                <p className="mt-0.5 text-xs text-slate-500 dark:text-slate-400">
+                  无需修改源码，在线自定义站点标题、副标题、角标与品牌 Logo，实时同步至登录页、侧边栏与浏览器标签图标
+                </p>
+              </div>
+              <div className="flex items-center gap-2.5 rounded-lg border border-slate-200 bg-slate-50 px-3 py-1.5 dark:border-slate-800 dark:bg-slate-900/70">
+                <BrandLogo logoUrl={brandLogoUrl} alt={brandName} className="h-8 w-8 rounded-lg" />
+                <div className="leading-tight">
+                  <div className="flex items-center gap-1.5 text-xs font-bold text-slate-900 dark:text-white">
+                    <span>{brandName || 'AegisOps'}</span>
+                    {brandBadge && (
+                      <span className="rounded bg-sky-500/15 px-1 py-0.5 font-mono text-[9px] text-sky-700 dark:text-cyan-300">
+                        {brandBadge}
+                      </span>
+                    )}
+                  </div>
+                  <div className="text-[10px] text-slate-500 dark:text-slate-400">
+                    {brandSubtitle || '多云运维 · 零信任门禁'}
+                  </div>
+                </div>
+              </div>
+            </div>
+
+            <form onSubmit={handleSubmitBranding} className="space-y-4 text-xs">
+              <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
+                <label className="space-y-1">
+                  <span className="text-slate-500 dark:text-slate-400">站点名称</span>
+                  <input
+                    value={brandName}
+                    onChange={(e) => setBrandName(e.target.value)}
+                    maxLength={40}
+                    placeholder="如 AegisOps / 企业运维平台"
+                    className="w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-slate-900 outline-none focus:border-sky-500 dark:border-slate-700 dark:bg-slate-900 dark:text-white"
+                  />
+                </label>
+                <label className="space-y-1">
+                  <span className="text-slate-500 dark:text-slate-400">副标题</span>
+                  <input
+                    value={brandSubtitle}
+                    onChange={(e) => setBrandSubtitle(e.target.value)}
+                    maxLength={80}
+                    placeholder="如 多云运维 · 零信任门禁"
+                    className="w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-slate-900 outline-none focus:border-sky-500 dark:border-slate-700 dark:bg-slate-900 dark:text-white"
+                  />
+                </label>
+                <label className="space-y-1">
+                  <span className="text-slate-500 dark:text-slate-400">角标文字（留空隐藏）</span>
+                  <input
+                    value={brandBadge}
+                    onChange={(e) => setBrandBadge(e.target.value)}
+                    maxLength={16}
+                    placeholder="如 PRO / OPS"
+                    className="w-full rounded-lg border border-slate-300 bg-white px-3 py-2 font-mono text-slate-900 outline-none focus:border-sky-500 dark:border-slate-700 dark:bg-slate-900 dark:text-white"
+                  />
+                </label>
+              </div>
+
+              <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+                <div className="space-y-1">
+                  <span className="block text-slate-500 dark:text-slate-400">
+                    上传本地 Logo 图片（PNG / JPG / WebP / ICO，≤ 256 KB）
+                  </span>
+                  <div className="flex items-center gap-2">
+                    <label className="inline-flex cursor-pointer items-center gap-1.5 rounded-lg border border-sky-500/40 bg-sky-500/10 px-3 py-2 font-semibold text-sky-700 transition hover:bg-sky-500/20 dark:text-cyan-300">
+                      选择图片文件
+                      <input
+                        type="file"
+                        accept="image/png,image/jpeg,image/webp,image/x-icon"
+                        onChange={handleLogoFileUpload}
+                        className="hidden"
+                      />
+                    </label>
+                    {brandLogoUrl && (
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setBrandLogoUrl('');
+                          setBrandMsg({ type: 'ok', text: '已恢复内置默认 Logo，点击「保存品牌配置」即可生效' });
+                        }}
+                        className="rounded-lg border border-slate-300 px-3 py-2 text-slate-600 hover:bg-slate-100 dark:border-slate-700 dark:text-slate-300 dark:hover:bg-slate-800"
+                      >
+                        恢复默认 Logo
+                      </button>
+                    )}
+                  </div>
+                </div>
+                <label className="space-y-1">
+                  <span className="text-slate-500 dark:text-slate-400">或填写外部 HTTPS Logo 链接</span>
+                  <input
+                    value={brandLogoUrl.startsWith('data:') ? '' : brandLogoUrl}
+                    onChange={(e) => setBrandLogoUrl(e.target.value)}
+                    placeholder={brandLogoUrl.startsWith('data:') ? '已使用本地上传的自定义 Logo 图片' : 'https://example.com/logo.png'}
+                    className="w-full rounded-lg border border-slate-300 bg-white px-3 py-2 font-mono text-slate-900 outline-none focus:border-sky-500 dark:border-slate-700 dark:bg-slate-900 dark:text-white"
+                  />
+                </label>
+              </div>
+
+              {brandMsg && (
+                <div
+                  className={`rounded-lg px-3 py-2 text-xs ${
+                    brandMsg.type === 'ok'
+                      ? 'bg-emerald-500/10 text-emerald-700 dark:text-emerald-300'
+                      : 'bg-rose-500/10 text-rose-700 dark:text-rose-300'
+                  }`}
+                >
+                  {brandMsg.text}
+                </div>
+              )}
+
+              <div className="flex justify-end">
+                <button
+                  type="submit"
+                  disabled={brandSaving}
+                  className="btn-primary rounded-lg px-4 py-2 font-semibold disabled:opacity-50"
+                >
+                  {brandSaving ? '保存中...' : '保存品牌配置'}
+                </button>
+              </div>
+            </form>
+          </section>
+
           <section className="ops-card rounded-[10px] p-5 space-y-4">
             <div className="border-b border-slate-200 pb-3 dark:border-slate-800">
               <h2 className="text-sm font-semibold text-slate-900 dark:text-white">界面外观与轮询刷新</h2>

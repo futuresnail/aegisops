@@ -280,6 +280,16 @@ type AuditLog struct {
 	CreatedAt  time.Time `gorm:"index" json:"created_at"`
 }
 
+// SiteBranding stores white-label site name, subtitle, badge, and custom logo (singleton ID=1).
+type SiteBranding struct {
+	ID           uint      `gorm:"primaryKey" json:"id"`
+	SiteName     string    `gorm:"size:64;not null" json:"site_name"`
+	SiteSubtitle string    `gorm:"size:128" json:"site_subtitle"`
+	SiteBadge    string    `gorm:"size:24" json:"site_badge"`
+	LogoDataURL  string    `gorm:"type:longtext" json:"logo_url"`
+	UpdatedAt    time.Time `json:"updated_at"`
+}
+
 type AccessInvite struct {
 	ID            uint       `gorm:"primaryKey" json:"id"`
 	Code          string     `gorm:"uniqueIndex;size:64;not null" json:"code"`
@@ -470,6 +480,7 @@ func InitDB(driver, dsn, adminUser, adminPass, adminPhone, adminEmail string) (*
 		&CenterTLSConfig{},
 		&CenterTLSRevision{},
 		&SystemUpgradeTask{},
+		&SiteBranding{},
 	); err != nil {
 		return nil, err
 	}

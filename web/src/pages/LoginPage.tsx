@@ -27,6 +27,7 @@ import {
   requestSlideChallenge,
   sendLoginOTP,
   setAuthToken,
+  SiteBrandingDTO,
   submitFinalLogin,
 } from '../lib/apiClient';
 
@@ -35,6 +36,7 @@ interface LoginPageProps {
   backendOnline: boolean;
   totpEnabled: boolean;
   defaultOtpChannel: 'sms' | 'email';
+  branding?: SiteBrandingDTO;
   onToggleTheme: (t: ThemeMode) => void;
   onOpenSetupWizard: () => void;
   onLoginSuccess: (username: string, used2FA: boolean, channel: 'sms' | 'email', clientIp?: string) => void;
@@ -47,6 +49,7 @@ export const LoginPage: React.FC<LoginPageProps> = ({
   theme,
   backendOnline,
   defaultOtpChannel,
+  branding,
   onToggleTheme,
   onOpenSetupWizard,
   onLoginSuccess,
@@ -261,15 +264,23 @@ export const LoginPage: React.FC<LoginPageProps> = ({
         <div className="pointer-events-none absolute -bottom-24 -right-24 h-96 w-96 rounded-full bg-indigo-500/15 blur-3xl" />
 
         <div className="relative z-10 flex items-center gap-3">
-          <BrandLogo className="h-11 w-11 shadow-lg shadow-cyan-500/25 rounded-[11px]" />
+          <BrandLogo
+            logoUrl={branding?.logo_url}
+            alt={branding?.site_name || 'AegisOps'}
+            className="h-11 w-11 rounded-[11px] shadow-lg shadow-cyan-500/25"
+          />
           <div>
             <div className="flex items-center gap-2">
-              <span className="text-lg font-bold tracking-tight">AegisOps</span>
-              <span className="rounded bg-cyan-500/20 px-1.5 py-0.5 font-mono text-[10px] font-semibold text-cyan-300">
-                PRO
-              </span>
+              <span className="text-lg font-bold tracking-tight">{branding?.site_name || 'AegisOps'}</span>
+              {(branding ? branding.site_badge : 'PRO') && (
+                <span className="rounded bg-cyan-500/20 px-1.5 py-0.5 font-mono text-[10px] font-semibold text-cyan-300">
+                  {branding ? branding.site_badge : 'PRO'}
+                </span>
+              )}
             </div>
-            <div className="text-xs text-slate-400">多云基础设施运维监控与安全管理平台</div>
+            <div className="text-xs text-slate-400">
+              {branding?.site_subtitle || '多云基础设施运维监控与安全管理平台'}
+            </div>
           </div>
         </div>
 
@@ -321,10 +332,18 @@ export const LoginPage: React.FC<LoginPageProps> = ({
         <div className="ops-card w-full max-w-[400px] rounded-[10px] p-7 md:p-9">
           {/* Mobile Brand Header */}
           <div className="mb-7 flex items-center gap-2.5 lg:hidden">
-            <BrandLogo className="h-9 w-9 rounded-lg shadow-md shadow-sky-500/20" />
+            <BrandLogo
+              logoUrl={branding?.logo_url}
+              alt={branding?.site_name || 'AegisOps'}
+              className="h-9 w-9 rounded-lg shadow-md shadow-sky-500/20"
+            />
             <div>
-              <div className="text-sm font-bold text-slate-900 dark:text-white">AegisOps 运维大盘</div>
-              <div className="text-[11px] text-slate-500 dark:text-slate-400">多云监控与安全管理平台</div>
+              <div className="text-sm font-bold text-slate-900 dark:text-white">
+                {branding?.site_name || 'AegisOps 运维大盘'}
+              </div>
+              <div className="text-[11px] text-slate-500 dark:text-slate-400">
+                {branding?.site_subtitle || '多云监控与安全管理平台'}
+              </div>
             </div>
           </div>
 

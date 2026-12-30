@@ -705,3 +705,34 @@ function formatTs(v: unknown): string {
 function daysUntil(dateStr: string): number {
   return Math.floor((new Date(dateStr).getTime() - Date.now()) / 86400000);
 }
+
+export interface SiteBrandingDTO {
+  site_name: string;
+  site_subtitle: string;
+  site_badge: string;
+  logo_url: string;
+  updated_at?: string;
+}
+
+export const DEFAULT_SITE_BRANDING: SiteBrandingDTO = {
+  site_name: 'AegisOps',
+  site_subtitle: '多云运维 · 零信任门禁',
+  site_badge: 'PRO',
+  logo_url: '',
+};
+
+export async function fetchPublicBranding(): Promise<SiteBrandingDTO> {
+  return apiFetch<SiteBrandingDTO>('/api/public/branding');
+}
+
+export async function updateSiteBranding(payload: {
+  site_name: string;
+  site_subtitle: string;
+  site_badge: string;
+  logo_url: string;
+}): Promise<SiteBrandingDTO> {
+  return apiFetch<SiteBrandingDTO>('/api/system/branding', {
+    method: 'PUT',
+    body: JSON.stringify(payload),
+  });
+}
