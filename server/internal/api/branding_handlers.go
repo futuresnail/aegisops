@@ -65,6 +65,7 @@ func (s *Server) handleGetPublicBranding(c *gin.Context) {
 		"site_name":     b.SiteName,
 		"site_subtitle": b.SiteSubtitle,
 		"site_badge":    b.SiteBadge,
+		"icp_number":    b.ICPNumber,
 		"logo_url":      b.LogoDataURL,
 		"updated_at":    b.UpdatedAt,
 	})
@@ -76,6 +77,7 @@ func (s *Server) handleUpdateBranding(c *gin.Context) {
 		SiteName     string `json:"site_name"`
 		SiteSubtitle string `json:"site_subtitle"`
 		SiteBadge    string `json:"site_badge"`
+		ICPNumber    string `json:"icp_number"`
 		LogoURL      string `json:"logo_url"`
 	}
 	if err := c.ShouldBindJSON(&req); err != nil {
@@ -104,6 +106,12 @@ func (s *Server) handleUpdateBranding(c *gin.Context) {
 		return
 	}
 
+	icpNumber := strings.TrimSpace(req.ICPNumber)
+	if len([]rune(icpNumber)) > 64 {
+		c.JSON(http.StatusBadRequest, gin.H{"error": "域名备案号不能超过 64 个字符"})
+		return
+	}
+
 	logoURL := strings.TrimSpace(req.LogoURL)
 	if !isValidLogoSource(logoURL) {
 		c.JSON(http.StatusBadRequest, gin.H{"error": "Logo 仅支持 <= 256KB 的 PNG/JPG/WebP/ICO 图片上传或合法的 HTTPS 图片链接"})
@@ -119,6 +127,7 @@ func (s *Server) handleUpdateBranding(c *gin.Context) {
 			SiteName:     siteName,
 			SiteSubtitle: siteSubtitle,
 			SiteBadge:    siteBadge,
+			ICPNumber:    icpNumber,
 			LogoDataURL:  logoURL,
 			UpdatedAt:    now,
 		}
@@ -133,6 +142,7 @@ func (s *Server) handleUpdateBranding(c *gin.Context) {
 		existing.SiteName = siteName
 		existing.SiteSubtitle = siteSubtitle
 		existing.SiteBadge = siteBadge
+		existing.ICPNumber = icpNumber
 		existing.LogoDataURL = logoURL
 		existing.UpdatedAt = now
 		if saveErr := s.db.Save(&existing).Error; saveErr != nil {
@@ -153,6 +163,7 @@ func (s *Server) handleUpdateBranding(c *gin.Context) {
 		"site_name":     existing.SiteName,
 		"site_subtitle": existing.SiteSubtitle,
 		"site_badge":    existing.SiteBadge,
+		"icp_number":    existing.ICPNumber,
 		"logo_url":      existing.LogoDataURL,
 		"updated_at":    existing.UpdatedAt,
 	})

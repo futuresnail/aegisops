@@ -324,7 +324,7 @@ export default function App() {
       link.rel = 'icon';
       document.head.appendChild(link);
     }
-    link.href = branding.logo_url?.trim() || '/favicon.svg';
+    link.href = branding.logo_url?.trim() || '/favicon.svg?v=prism03';
   }, [branding]);
 
   useEffect(() => {
@@ -1042,7 +1042,8 @@ export default function App() {
           <BrandLogo
             logoUrl={branding.logo_url}
             alt={branding.site_name}
-            className="h-10 w-10 rounded-[10px] shadow-lg shadow-sky-500/20"
+            className="h-10 w-10 rounded-[10px]"
+            background={theme}
           />
           <div className="min-w-0">
             <div className="flex items-center gap-1.5">
@@ -1824,6 +1825,18 @@ export default function App() {
               />
             )}
           </Suspense>
+          {branding.icp_number && (
+            <footer className="mt-8 border-t border-slate-200/70 pt-3 text-center text-[11px] text-slate-400 dark:border-slate-800/70 dark:text-slate-500">
+              <a
+                href="https://beian.miit.gov.cn/"
+                target="_blank"
+                rel="noopener noreferrer"
+                className="font-mono transition hover:text-sky-600 dark:hover:text-cyan-300"
+              >
+                {branding.icp_number}
+              </a>
+            </footer>
+          )}
           </div>
         </main>
       </div>

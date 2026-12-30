@@ -280,12 +280,13 @@ type AuditLog struct {
 	CreatedAt  time.Time `gorm:"index" json:"created_at"`
 }
 
-// SiteBranding stores white-label site name, subtitle, badge, and custom logo (singleton ID=1).
+// SiteBranding stores white-label site name, subtitle, badge, ICP filing number, and custom logo (singleton ID=1).
 type SiteBranding struct {
 	ID           uint      `gorm:"primaryKey" json:"id"`
 	SiteName     string    `gorm:"size:64;not null" json:"site_name"`
 	SiteSubtitle string    `gorm:"size:128" json:"site_subtitle"`
 	SiteBadge    string    `gorm:"size:24" json:"site_badge"`
+	ICPNumber    string    `gorm:"size:64" json:"icp_number"`
 	LogoDataURL  string    `gorm:"type:longtext" json:"logo_url"`
 	UpdatedAt    time.Time `json:"updated_at"`
 }

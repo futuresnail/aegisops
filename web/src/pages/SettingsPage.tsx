@@ -131,6 +131,7 @@ export const SettingsPage: React.FC<SettingsPageProps> = ({
   const [brandName, setBrandName] = useState(branding.site_name || 'AegisOps');
   const [brandSubtitle, setBrandSubtitle] = useState(branding.site_subtitle || '多云运维 · 零信任门禁');
   const [brandBadge, setBrandBadge] = useState(branding.site_badge ?? 'PRO');
+  const [brandICP, setBrandICP] = useState(branding.icp_number || '');
   const [brandLogoUrl, setBrandLogoUrl] = useState(branding.logo_url || '');
   const [brandSaving, setBrandSaving] = useState(false);
   const [brandMsg, setBrandMsg] = useState<{ type: 'ok' | 'err'; text: string } | null>(null);
@@ -139,6 +140,7 @@ export const SettingsPage: React.FC<SettingsPageProps> = ({
     setBrandName(branding.site_name || 'AegisOps');
     setBrandSubtitle(branding.site_subtitle || '多云运维 · 零信任门禁');
     setBrandBadge(branding.site_badge ?? 'PRO');
+    setBrandICP(branding.icp_number || '');
     setBrandLogoUrl(branding.logo_url || '');
   }, [branding]);
 
@@ -173,6 +175,7 @@ export const SettingsPage: React.FC<SettingsPageProps> = ({
         site_name: brandName.trim() || 'AegisOps',
         site_subtitle: brandSubtitle.trim(),
         site_badge: brandBadge.trim(),
+        icp_number: brandICP.trim(),
         logo_url: brandLogoUrl.trim(),
       });
       setBrandMsg({ type: 'ok', text: '站点名称与 Logo 已保存，侧边栏、登录页与浏览器标签页已同步更新' });
@@ -383,8 +386,8 @@ export const SettingsPage: React.FC<SettingsPageProps> = ({
         </div>
       </div>
 
-      {/* Category Tabs */}
-      <div className="grid grid-cols-2 gap-2.5 lg:grid-cols-4">
+      {/* Category Tabs — single-row 6 buttons without wrapping */}
+      <div className="flex flex-nowrap items-stretch gap-2 overflow-x-auto pb-1 lg:grid lg:grid-cols-6 lg:overflow-visible lg:pb-0">
         {TABS.map((t) => {
           const active = activeTab === t.key;
           return (
@@ -392,14 +395,15 @@ export const SettingsPage: React.FC<SettingsPageProps> = ({
               key={t.key}
               type="button"
               onClick={() => setActiveTab(t.key)}
-              className={`ops-card flex items-start gap-3 rounded-[10px] p-3.5 text-left transition ${
+              title={t.desc}
+              className={`ops-card flex shrink-0 items-center gap-2 rounded-[10px] px-3 py-2.5 text-left transition lg:min-w-0 ${
                 active
                   ? 'border-sky-500 bg-sky-500/10 ring-1 ring-sky-500/30 dark:border-cyan-400 dark:bg-cyan-500/10'
                   : 'hover:border-slate-300 dark:hover:border-slate-700'
               }`}
             >
               <span
-                className={`mt-0.5 flex h-8 w-8 shrink-0 items-center justify-center rounded-lg ${
+                className={`flex h-7 w-7 shrink-0 items-center justify-center rounded-lg ${
                   active
                     ? 'bg-sky-500 text-white dark:bg-cyan-500 dark:text-slate-950'
                     : 'bg-slate-100 text-slate-500 dark:bg-slate-800 dark:text-slate-400'
@@ -407,10 +411,9 @@ export const SettingsPage: React.FC<SettingsPageProps> = ({
               >
                 {t.icon}
               </span>
-              <div className="min-w-0">
-                <div className="text-xs font-semibold text-slate-900 dark:text-white">{t.label}</div>
-                <div className="mt-0.5 truncate text-[11px] text-slate-500 dark:text-slate-400">{t.desc}</div>
-              </div>
+              <span className="truncate whitespace-nowrap text-xs font-semibold text-slate-900 dark:text-white">
+                {t.label}
+              </span>
             </button>
           );
         })}
@@ -1131,7 +1134,7 @@ export const SettingsPage: React.FC<SettingsPageProps> = ({
                 </p>
               </div>
               <div className="flex items-center gap-2.5 rounded-lg border border-slate-200 bg-slate-50 px-3 py-1.5 dark:border-slate-800 dark:bg-slate-900/70">
-                <BrandLogo logoUrl={brandLogoUrl} alt={brandName} className="h-8 w-8 rounded-lg" />
+                <BrandLogo background={theme} logoUrl={brandLogoUrl} alt={brandName} className="h-8 w-8 rounded-lg" />
                 <div className="leading-tight">
                   <div className="flex items-center gap-1.5 text-xs font-bold text-slate-900 dark:text-white">
                     <span>{brandName || 'AegisOps'}</span>
@@ -1149,7 +1152,7 @@ export const SettingsPage: React.FC<SettingsPageProps> = ({
             </div>
 
             <form onSubmit={handleSubmitBranding} className="space-y-4 text-xs">
-              <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
+              <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-4">
                 <label className="space-y-1">
                   <span className="text-slate-500 dark:text-slate-400">站点名称</span>
                   <input
@@ -1177,6 +1180,16 @@ export const SettingsPage: React.FC<SettingsPageProps> = ({
                     onChange={(e) => setBrandBadge(e.target.value)}
                     maxLength={16}
                     placeholder="如 PRO / OPS"
+                    className="w-full rounded-lg border border-slate-300 bg-white px-3 py-2 font-mono text-slate-900 outline-none focus:border-sky-500 dark:border-slate-700 dark:bg-slate-900 dark:text-white"
+                  />
+                </label>
+                <label className="space-y-1">
+                  <span className="text-slate-500 dark:text-slate-400">域名 ICP 备案号（选填）</span>
+                  <input
+                    value={brandICP}
+                    onChange={(e) => setBrandICP(e.target.value)}
+                    maxLength={64}
+                    placeholder="如 冀ICP备2026000001号-1"
                     className="w-full rounded-lg border border-slate-300 bg-white px-3 py-2 font-mono text-slate-900 outline-none focus:border-sky-500 dark:border-slate-700 dark:bg-slate-900 dark:text-white"
                   />
                 </label>

@@ -710,6 +710,7 @@ export interface SiteBrandingDTO {
   site_name: string;
   site_subtitle: string;
   site_badge: string;
+  icp_number?: string;
   logo_url: string;
   updated_at?: string;
 }
@@ -718,6 +719,7 @@ export const DEFAULT_SITE_BRANDING: SiteBrandingDTO = {
   site_name: 'AegisOps',
   site_subtitle: '多云运维 · 零信任门禁',
   site_badge: 'PRO',
+  icp_number: '',
   logo_url: '',
 };
 
@@ -729,6 +731,7 @@ export async function updateSiteBranding(payload: {
   site_name: string;
   site_subtitle: string;
   site_badge: string;
+  icp_number?: string;
   logo_url: string;
 }): Promise<SiteBrandingDTO> {
   return apiFetch<SiteBrandingDTO>('/api/system/branding', {

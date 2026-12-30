@@ -267,7 +267,8 @@ export const LoginPage: React.FC<LoginPageProps> = ({
           <BrandLogo
             logoUrl={branding?.logo_url}
             alt={branding?.site_name || 'AegisOps'}
-            className="h-11 w-11 rounded-[11px] shadow-lg shadow-cyan-500/25"
+            className="h-11 w-11 rounded-[11px]"
+            background="dark"
           />
           <div>
             <div className="flex items-center gap-2">
@@ -321,9 +322,21 @@ export const LoginPage: React.FC<LoginPageProps> = ({
           </div>
         </div>
 
-        <div className="relative z-10 flex items-center justify-between text-xs text-slate-500">
-          <span>© 2026 AegisOps Cloud Operations</span>
-          <span className="font-mono">v1.0.0</span>
+        <div className="relative z-10 flex flex-wrap items-center justify-between gap-2 text-xs text-slate-500">
+          <span>© 2026 {branding?.site_name || 'AegisOps'}</span>
+          <div className="flex items-center gap-3">
+            {branding?.icp_number && (
+              <a
+                href="https://beian.miit.gov.cn/"
+                target="_blank"
+                rel="noopener noreferrer"
+                className="font-mono text-[11px] text-slate-400 transition hover:text-cyan-300"
+              >
+                {branding.icp_number}
+              </a>
+            )}
+            <span className="font-mono">v0.1.1</span>
+          </div>
         </div>
       </div>
 
@@ -335,7 +348,8 @@ export const LoginPage: React.FC<LoginPageProps> = ({
             <BrandLogo
               logoUrl={branding?.logo_url}
               alt={branding?.site_name || 'AegisOps'}
-              className="h-9 w-9 rounded-lg shadow-md shadow-sky-500/20"
+              className="h-9 w-9 rounded-lg"
+              background={theme}
             />
             <div>
               <div className="text-sm font-bold text-slate-900 dark:text-white">
@@ -436,6 +450,18 @@ export const LoginPage: React.FC<LoginPageProps> = ({
               </button>
             </div>
           </form>
+          {branding?.icp_number && (
+            <div className="mt-4 text-center lg:hidden">
+              <a
+                href="https://beian.miit.gov.cn/"
+                target="_blank"
+                rel="noopener noreferrer"
+                className="font-mono text-[11px] text-slate-400 transition hover:text-sky-600 dark:text-slate-500 dark:hover:text-cyan-300"
+              >
+                {branding.icp_number}
+              </a>
+            </div>
+          )}
         </div>
       </div>
 
