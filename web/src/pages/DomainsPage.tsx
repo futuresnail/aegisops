@@ -92,7 +92,7 @@ export const DomainsPage: React.FC<DomainsPageProps> = ({
   const [acctAlias, setAcctAlias] = useState('');
   const [acctProvider, setAcctProvider] = useState<DNSProviderType>('aliyun');
   const [acctDiscovery, setAcctDiscovery] = useState<'auto' | 'manual'>('auto');
-  const [acctReadOnly, setAcctReadOnly] = useState(true);
+  const [acctReadOnly, setAcctReadOnly] = useState(false);
   const [acctManualDomains, setAcctManualDomains] = useState('');
   const [acctKeyId, setAcctKeyId] = useState('');
   const [acctSecret, setAcctSecret] = useState('');
@@ -1101,7 +1101,7 @@ export const DomainsPage: React.FC<DomainsPageProps> = ({
               <div className="flex items-center gap-2">
                 <Globe className="h-4 w-4 text-sky-500 dark:text-cyan-400" />
                 <h3 className="text-sm font-semibold text-slate-900 dark:text-white">
-                  添加只读 DNS 账号（阿里云 / DNSPod / Cloudflare）
+                  添加 DNS 云账号（阿里云 / DNSPod / Cloudflare）
                 </h3>
               </div>
               <button onClick={() => setShowAcctModal(false)} className="text-slate-400 hover:text-slate-700 dark:hover:text-white">
@@ -1116,7 +1116,7 @@ export const DomainsPage: React.FC<DomainsPageProps> = ({
                   <input
                     value={acctAlias}
                     onChange={(e) => setAcctAlias(e.target.value)}
-                    placeholder="如 阿里云主站只读"
+                    placeholder="如 阿里云生产主站"
                     required
                     className="w-full rounded-lg border border-slate-300 bg-white px-3 py-2 dark:border-slate-700 dark:bg-slate-900 dark:text-white"
                   />
@@ -1128,9 +1128,9 @@ export const DomainsPage: React.FC<DomainsPageProps> = ({
                     onChange={(e) => setAcctProvider(e.target.value as DNSProviderType)}
                     className="w-full rounded-lg border border-slate-300 bg-white px-3 py-2 dark:border-slate-700 dark:bg-slate-900 dark:text-white"
                   >
-                    <option value="aliyun">阿里云 DNS（RAM 只读）</option>
-                    <option value="dnspod">腾讯云 DNSPod（只读）</option>
-                    <option value="cloudflare">Cloudflare（区域只读 Token）</option>
+                    <option value="aliyun">阿里云 DNS（AccessKey）</option>
+                    <option value="dnspod">腾讯云 DNSPod（SecretId / Key）</option>
+                    <option value="cloudflare">Cloudflare（API Token）</option>
                   </select>
                 </div>
               </div>
@@ -1175,7 +1175,7 @@ export const DomainsPage: React.FC<DomainsPageProps> = ({
 
               <div>
                 <label className="mb-1 block text-slate-500">
-                  {acctProvider === 'cloudflare' ? 'Scoped Read-Only API Token' : 'AccessKey Secret / SecretKey'}
+                  {acctProvider === 'cloudflare' ? 'Cloudflare API Token（DNS 读写/只读权限）' : 'AccessKey Secret / SecretKey'}
                 </label>
                 <input
                   type="password"
@@ -1192,18 +1192,6 @@ export const DomainsPage: React.FC<DomainsPageProps> = ({
                 <div className="grid grid-cols-2 gap-2">
                   <button
                     type="button"
-                    onClick={() => setAcctReadOnly(true)}
-                    className={`rounded-lg border px-3 py-2 text-left text-xs transition ${
-                      acctReadOnly
-                        ? 'border-emerald-500/50 bg-emerald-500/10 text-emerald-700 dark:text-emerald-300'
-                        : 'border-slate-300 text-slate-500 dark:border-slate-700'
-                    }`}
-                  >
-                    <div className="font-semibold">只读模式（推荐默认）</div>
-                    <div className="text-[10px] opacity-80">仅查询、变更预警与巡检</div>
-                  </button>
-                  <button
-                    type="button"
                     onClick={() => setAcctReadOnly(false)}
                     className={`rounded-lg border px-3 py-2 text-left text-xs transition ${
                       !acctReadOnly
@@ -1211,24 +1199,29 @@ export const DomainsPage: React.FC<DomainsPageProps> = ({
                         : 'border-slate-300 text-slate-500 dark:border-slate-700'
                     }`}
                   >
-                    <div className="font-semibold">受控读写模式</div>
-                    <div className="text-[10px] opacity-80">可增删改解析并关联主机/高防</div>
+                    <div className="font-semibold">受控读写模式（推荐）</div>
+                    <div className="text-[10px] opacity-80">支持增删改解析、一键解析与自动签发 SSL</div>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setAcctReadOnly(true)}
+                    className={`rounded-lg border px-3 py-2 text-left text-xs transition ${
+                      acctReadOnly
+                        ? 'border-emerald-500/50 bg-emerald-500/10 text-emerald-700 dark:text-emerald-300'
+                        : 'border-slate-300 text-slate-500 dark:border-slate-700'
+                    }`}
+                  >
+                    <div className="font-semibold">只读巡检模式</div>
+                    <div className="text-[10px] opacity-80">仅查询记录、变更预警与巡检</div>
                   </button>
                 </div>
               </div>
 
-              <div className="flex items-center justify-between rounded-lg border border-amber-500/30 bg-amber-500/10 px-3 py-2 text-[11px] text-amber-800 dark:text-amber-200">
+              <div className="flex items-center justify-between gap-2 rounded-lg border border-sky-500/25 bg-sky-500/10 px-3 py-2 text-[11px] text-sky-800 dark:text-sky-200">
                 <span className="flex items-center gap-1.5">
                   <AlertTriangle className="h-3.5 w-3.5 shrink-0" />
-                  演示环境请勿填写生产真实密钥
+                  密钥由中心端 AES-256-GCM 加密存储，响应自动脱敏，绝不落浏览器缓存
                 </span>
-                <button
-                  type="button"
-                  onClick={() => setAcctTestMsg('只读凭据格式预检通过（隔离测试）')}
-                  className="shrink-0 font-semibold text-sky-700 hover:underline dark:text-cyan-300"
-                >
-                  测试连接
-                </button>
               </div>
               {acctTestMsg && <p className="text-emerald-600 dark:text-emerald-400">{acctTestMsg}</p>}
 
@@ -1241,7 +1234,7 @@ export const DomainsPage: React.FC<DomainsPageProps> = ({
                   取消
                 </button>
                 <button type="submit" className="btn-primary rounded-lg px-4 py-2 font-semibold">
-                  保存只读账号
+                  {acctReadOnly ? '保存只读账号' : '保存 DNS 账号'}
                 </button>
               </div>
             </form>
