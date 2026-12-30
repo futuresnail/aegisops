@@ -73,6 +73,7 @@ export const LoginPage: React.FC<LoginPageProps> = ({
   const [otpExpected, setOtpExpected] = useState<string | null>(null);
   const [otpInput, setOtpInput] = useState('');
   const [otpCooldown, setOtpCooldown] = useState(0);
+  const [isBootstrapMode, setIsBootstrapMode] = useState(false);
   const [otpHint, setOtpHint] = useState('');
   const [otpError, setOtpError] = useState('');
   const [loading, setLoading] = useState(false);
@@ -113,12 +114,15 @@ export const LoginPage: React.FC<LoginPageProps> = ({
       });
       setPreAuthToken(res.pre_auth_token);
       setMaskedTarget(res.masked_target || (ch === 'sms' ? FIXED_BOUND_PHONE_MASKED : BOUND_EMAIL_MASKED));
-      if (res.bootstrap_mode && res.bootstrap_otp_hint) {
-        setOtpHint(res.bootstrap_otp_hint);
+      if (res.bootstrap_mode) {
+        setIsBootstrapMode(true);
+        setOtpCooldown(0);
+        setOtpHint(res.bootstrap_otp_hint || '尚未配置短信/邮箱网关，请在服务器终端执行 aops otp 获取 6 位首登验证码。');
       } else {
+        setIsBootstrapMode(false);
         setOtpHint(`${ch === 'sms' ? '短信' : '邮箱'}验证码已发送至 ${res.masked_target}`);
+        startCooldown();
       }
-      startCooldown();
       return true;
     } catch (err) {
       const msg = err instanceof ApiError ? err.message : '发送验证码失败';
@@ -599,20 +603,28 @@ export const LoginPage: React.FC<LoginPageProps> = ({
                   <input
                     value={otpInput}
                     onChange={(e) => setOtpInput(e.target.value.replace(/\D/g, '').slice(0, 6))}
-                    placeholder={otpChannel === 'sms' ? '6 位短信验证码' : '6 位邮箱验证码'}
+                    placeholder={
+                      isBootstrapMode
+                        ? '请输入终端 aops otp 获取的 6 位引导码'
+                        : otpChannel === 'sms'
+                          ? '6 位短信验证码'
+                          : '6 位邮箱验证码'
+                    }
                     autoFocus
                     className="min-w-0 flex-1 rounded-lg border border-slate-300 bg-white px-3.5 py-2.5 font-mono text-sm tracking-[0.18em] text-slate-900 outline-none placeholder:font-sans placeholder:text-xs placeholder:tracking-normal focus:border-sky-500 dark:border-slate-700 dark:bg-slate-900 dark:text-white"
                   />
-                  <button
-                    type="button"
-                    onClick={() => {
-                      if (otpCooldown === 0) sendOtpCode(otpChannel);
-                    }}
-                    disabled={otpCooldown > 0}
-                    className="shrink-0 whitespace-nowrap rounded-lg border border-sky-500/40 bg-sky-500/10 px-3.5 py-2.5 text-xs font-semibold text-sky-700 transition hover:bg-sky-500/20 disabled:opacity-50 dark:text-cyan-300"
-                  >
-                    {otpCooldown > 0 ? `${otpCooldown}s 重发` : '重新发送'}
-                  </button>
+                  {!isBootstrapMode && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        if (otpCooldown === 0) sendOtpCode(otpChannel);
+                      }}
+                      disabled={otpCooldown > 0}
+                      className="shrink-0 whitespace-nowrap rounded-lg border border-sky-500/40 bg-sky-500/10 px-3.5 py-2.5 text-xs font-semibold text-sky-700 transition hover:bg-sky-500/20 disabled:opacity-50 dark:text-cyan-300"
+                    >
+                      {otpCooldown > 0 ? `${otpCooldown}s 重发` : '重新发送'}
+                    </button>
+                  )}
                 </div>
 
                 {otpHint && (
