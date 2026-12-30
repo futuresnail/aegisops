@@ -144,7 +144,23 @@ func SendPDFEmail(cfg SMTPSettings, subject, textBody, filename string, pdfData 
 	msg.WriteString(fmt.Sprintf("--%s--\r\n", boundary))
 
 	addr := fmt.Sprintf("%s:%d", cfg.Host, port)
-	auth := smtp.PlainAuth("", cfg.User, cfg.Pass, cfg.Host)
+	user := strings.TrimSpace(cfg.User)
+	pass := strings.TrimSpace(cfg.Pass)
+	plainAuth := smtp.PlainAuth("", user, pass, cfg.Host)
+	lAuth := &loginAuth{username: user, password: pass}
+
+	authWithFallback := func(client *smtp.Client) error {
+		if err := client.Auth(plainAuth); err != nil {
+			if err2 := client.Auth(lAuth); err2 != nil {
+				msg := err.Error()
+				if strings.Contains(msg, "526") {
+					return fmt.Errorf("SMTP 认证失败: %s（提示：阿里云企业邮箱 526 通常表示需使用「三方客户端安全密码/授权码」而非网页登录密码，或在邮箱安全设置中开启第三方客户端收发）", msg)
+				}
+				return fmt.Errorf("SMTP 认证失败: %w", err)
+			}
+		}
+		return nil
+	}
 
 	if cfg.UseTLS && port == 465 {
 		conn, err := tls.DialWithDialer(&net.Dialer{Timeout: 12 * time.Second}, "tcp", addr, &tls.Config{
@@ -159,10 +175,10 @@ func SendPDFEmail(cfg SMTPSettings, subject, textBody, filename string, pdfData 
 			return err
 		}
 		defer client.Close()
-		if err := client.Auth(auth); err != nil {
-			return fmt.Errorf("SMTP 认证失败: %w", err)
+		if err := authWithFallback(client); err != nil {
+			return err
 		}
-		if err := client.Mail(cfg.User); err != nil {
+		if err := client.Mail(user); err != nil {
 			return err
 		}
 		for _, rcpt := range cfg.Recipients {
@@ -183,7 +199,65 @@ func SendPDFEmail(cfg SMTPSettings, subject, textBody, filename string, pdfData 
 		return client.Quit()
 	}
 
-	return smtp.SendMail(addr, auth, cfg.User, cfg.Recipients, msg.Bytes())
+	// STARTTLS / Plaintext (e.g. port 587 or 25) with AUTH PLAIN -> AUTH LOGIN fallback
+	conn, err := net.DialTimeout("tcp", addr, 12*time.Second)
+	if err != nil {
+		return fmt.Errorf("SMTP 连接失败: %w", err)
+	}
+	client, err := smtp.NewClient(conn, cfg.Host)
+	if err != nil {
+		return err
+	}
+	defer client.Close()
+	if ok, _ := client.Extension("STARTTLS"); ok {
+		if err := client.StartTLS(&tls.Config{ServerName: cfg.Host, MinVersion: tls.VersionTLS12}); err != nil {
+			return fmt.Errorf("SMTP STARTTLS 升级失败: %w", err)
+		}
+	}
+	if err := authWithFallback(client); err != nil {
+		return err
+	}
+	if err := client.Mail(user); err != nil {
+		return err
+	}
+	for _, rcpt := range cfg.Recipients {
+		if err := client.Rcpt(strings.TrimSpace(rcpt)); err != nil {
+			return err
+		}
+	}
+	w, err := client.Data()
+	if err != nil {
+		return err
+	}
+	if _, err := w.Write(msg.Bytes()); err != nil {
+		return err
+	}
+	if err := w.Close(); err != nil {
+		return err
+	}
+	return client.Quit()
+}
+
+type loginAuth struct {
+	username, password string
+}
+
+func (a *loginAuth) Start(_ *smtp.ServerInfo) (string, []byte, error) {
+	return "LOGIN", nil, nil
+}
+
+func (a *loginAuth) Next(fromServer []byte, more bool) ([]byte, error) {
+	if !more {
+		return nil, nil
+	}
+	prompt := strings.ToLower(strings.TrimSpace(string(fromServer)))
+	if strings.Contains(prompt, "username") || strings.Contains(prompt, "user") {
+		return []byte(a.username), nil
+	}
+	if strings.Contains(prompt, "password") || strings.Contains(prompt, "pass") {
+		return []byte(a.password), nil
+	}
+	return nil, fmt.Errorf("unexpected SMTP LOGIN challenge: %s", string(fromServer))
 }
 
 func escapePDFString(s string) string {

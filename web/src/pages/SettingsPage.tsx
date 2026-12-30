@@ -28,6 +28,7 @@ import { CenterTLSManager } from '../components/CenterTLSManager';
 import { SystemUpgradePanel } from '../components/SystemUpgradePanel';
 import { BrandLogo } from '../components/BrandLogo';
 import {
+  apiFetch,
   DEFAULT_SITE_BRANDING,
   fetchSMSConfig,
   saveSMSConfig,
@@ -372,11 +373,49 @@ export const SettingsPage: React.FC<SettingsPageProps> = ({
   const [smtpTls, setSmtpTls] = useState(true);
   const [smtpUser, setSmtpUser] = useState('');
   const [smtpPass, setSmtpPass] = useState('');
+  const [smtpHasPass, setSmtpHasPass] = useState(false);
   const [showSmtpPass, setShowSmtpPass] = useState(false);
   const [reportRecipients, setReportRecipients] = useState(boundEmail || '');
   const [dailyPdfEnabled, setDailyPdfEnabled] = useState(false);
   const [dailyPdfTime, setDailyPdfTime] = useState('08:00');
-  const [emailStatusMsg, setEmailStatusMsg] = useState('');
+  const [emailSaving, setEmailSaving] = useState(false);
+  const [emailTesting, setEmailTesting] = useState(false);
+  const [emailFeedback, setEmailFeedback] = useState<{ type: 'ok' | 'err'; text: string } | null>(null);
+
+  useEffect(() => {
+    if (!isLiveMode) return;
+    let cancelled = false;
+    apiFetch<{
+      smtp_host?: string;
+      smtp_port?: number;
+      smtp_user?: string;
+      has_password?: boolean;
+      use_tls?: boolean;
+      recipients?: string;
+      daily_enabled?: boolean;
+      send_hour?: number;
+      send_minute?: number;
+    }>('/api/reports/email-config')
+      .then((cfg) => {
+        if (cancelled) return;
+        if (cfg.smtp_host) setSmtpHost(cfg.smtp_host);
+        if (cfg.smtp_port) setSmtpPort(String(cfg.smtp_port));
+        if (cfg.smtp_user) setSmtpUser(cfg.smtp_user);
+        setSmtpHasPass(Boolean(cfg.has_password));
+        if (typeof cfg.use_tls === 'boolean') setSmtpTls(cfg.use_tls);
+        if (cfg.recipients) setReportRecipients(cfg.recipients);
+        setDailyPdfEnabled(Boolean(cfg.daily_enabled));
+        if (typeof cfg.send_hour === 'number') {
+          const hh = String(cfg.send_hour).padStart(2, '0');
+          const mm = String(cfg.send_minute ?? 0).padStart(2, '0');
+          setDailyPdfTime(`${hh}:${mm}`);
+        }
+      })
+      .catch(() => {});
+    return () => {
+      cancelled = true;
+    };
+  }, [isLiveMode]);
 
   // Database Engine state
   const [dbMode, setDbMode] = useState<'existing' | 'create'>('existing');
@@ -1049,6 +1088,7 @@ export const SettingsPage: React.FC<SettingsPageProps> = ({
                 <input
                   value={smtpHost}
                   onChange={(e) => setSmtpHost(e.target.value)}
+                  placeholder="如 smtp.mxhichina.com / smtp.qq.com"
                   className="w-full rounded-lg border border-slate-300 bg-white px-3 py-2 font-mono text-slate-900 outline-none focus:border-sky-500 dark:border-slate-700 dark:bg-slate-900 dark:text-white"
                 />
               </label>
@@ -1058,6 +1098,7 @@ export const SettingsPage: React.FC<SettingsPageProps> = ({
                   <input
                     value={smtpPort}
                     onChange={(e) => setSmtpPort(e.target.value)}
+                    placeholder="465 / 587"
                     className="w-full rounded-lg border border-slate-300 bg-white px-3 py-2 font-mono text-slate-900 outline-none focus:border-sky-500 dark:border-slate-700 dark:bg-slate-900 dark:text-white"
                   />
                 </label>
@@ -1076,16 +1117,20 @@ export const SettingsPage: React.FC<SettingsPageProps> = ({
                 <input
                   value={smtpUser}
                   onChange={(e) => setSmtpUser(e.target.value)}
+                  placeholder="如 service@yourdomain.com"
                   className="w-full rounded-lg border border-slate-300 bg-white px-3 py-2 font-mono text-slate-900 outline-none focus:border-sky-500 dark:border-slate-700 dark:bg-slate-900 dark:text-white"
                 />
               </label>
               <label className="space-y-1">
-                <span className="text-slate-500 dark:text-slate-400">SMTP 授权码</span>
+                <span className="text-slate-500 dark:text-slate-400">
+                  SMTP 授权码 / 三方安全密码{smtpHasPass ? '（已保存，留空不改）' : ''}
+                </span>
                 <div className="relative">
                   <input
                     type={showSmtpPass ? 'text' : 'password'}
                     value={smtpPass}
                     onChange={(e) => setSmtpPass(e.target.value)}
+                    placeholder={smtpHasPass ? '已加密存储，如需替换请重新输入' : '请填邮箱三方客户端授权码'}
                     className="w-full rounded-lg border border-slate-300 bg-white px-3 py-2 pr-9 font-mono text-slate-900 outline-none focus:border-sky-500 dark:border-slate-700 dark:bg-slate-900 dark:text-white"
                   />
                   <button
@@ -1102,6 +1147,7 @@ export const SettingsPage: React.FC<SettingsPageProps> = ({
                 <input
                   value={reportRecipients}
                   onChange={(e) => setReportRecipients(e.target.value)}
+                  placeholder="如 ops@yourdomain.com, admin@qq.com"
                   className="w-full rounded-lg border border-slate-300 bg-white px-3 py-2 font-mono text-slate-900 outline-none focus:border-sky-500 dark:border-slate-700 dark:bg-slate-900 dark:text-white"
                 />
               </label>
@@ -1112,43 +1158,111 @@ export const SettingsPage: React.FC<SettingsPageProps> = ({
               <ToggleSwitch checked={smtpTls} onChange={setSmtpTls} ariaLabel="SMTP TLS 开关" />
             </div>
 
-            {emailStatusMsg && (
-              <div className="rounded-lg bg-emerald-500/10 px-3 py-2 text-xs text-emerald-700 dark:text-emerald-300">
-                {emailStatusMsg}
+            {emailFeedback && (
+              <div
+                className={`rounded-lg px-3 py-2 text-xs ${
+                  emailFeedback.type === 'ok'
+                    ? 'bg-emerald-500/10 text-emerald-700 dark:text-emerald-300'
+                    : 'bg-rose-500/10 text-rose-700 dark:text-rose-300'
+                }`}
+              >
+                {emailFeedback.text}
               </div>
             )}
 
             <div className="flex flex-wrap gap-2 pt-1">
               <button
                 type="button"
-                onClick={() => {
+                disabled={emailSaving}
+                onClick={async () => {
                   const [hh, mm] = dailyPdfTime.split(':').map((n) => Number(n) || 0);
-                  onSaveEmailConfig(`更新 SMTP(${smtpHost}:${smtpPort}) 与每日 ${dailyPdfTime} PDF 日报配置`, {
-                    smtp_host: smtpHost,
+                  const payload = {
+                    smtp_host: smtpHost.trim(),
                     smtp_port: Number(smtpPort) || 465,
-                    smtp_user: smtpUser,
-                    smtp_pass: smtpPass.includes('•') ? '' : smtpPass,
+                    smtp_user: smtpUser.trim(),
+                    smtp_pass: smtpPass.includes('•') ? '' : smtpPass.trim(),
                     use_tls: smtpTls,
-                    recipients: reportRecipients,
+                    recipients: reportRecipients.trim(),
                     daily_enabled: dailyPdfEnabled,
                     send_hour: hh,
                     send_minute: mm,
-                  });
-                  setEmailStatusMsg('SMTP 邮箱与 PDF 日报定时任务配置已保存');
+                  };
+                  setEmailSaving(true);
+                  setEmailFeedback(null);
+                  try {
+                    if (isLiveMode) {
+                      await apiFetch('/api/reports/email-config', {
+                        method: 'PUT',
+                        body: JSON.stringify(payload),
+                      });
+                      if (payload.smtp_pass) {
+                        setSmtpHasPass(true);
+                        setSmtpPass('');
+                      }
+                    } else {
+                      onSaveEmailConfig(`更新 SMTP(${smtpHost}:${smtpPort}) 与每日 ${dailyPdfTime} PDF 日报配置`, payload);
+                    }
+                    setEmailFeedback({ type: 'ok', text: 'SMTP 邮箱与 PDF 日报配置已加密保存' });
+                  } catch (err) {
+                    setEmailFeedback({ type: 'err', text: err instanceof Error ? err.message : '保存邮箱配置失败' });
+                  } finally {
+                    setEmailSaving(false);
+                  }
                 }}
-                className="btn-primary inline-flex items-center gap-1.5 rounded-lg px-4 py-2 text-xs font-semibold"
+                className="btn-primary inline-flex items-center gap-1.5 rounded-lg px-4 py-2 text-xs font-semibold disabled:opacity-50"
               >
                 <Save className="h-3.5 w-3.5" />
-                保存邮箱配置
+                {emailSaving ? '保存中...' : '保存邮箱配置'}
               </button>
               <button
                 type="button"
-                onClick={() => {
-                  const filename = `AegisOps-Daily-Report-${reportSnapshot.reportDate}.pdf`;
-                  onSendDailyPdfNow(reportRecipients, filename);
-                  setEmailStatusMsg(`已生成 ${filename} 并发送至 ${reportRecipients}`);
+                disabled={emailTesting}
+                onClick={async () => {
+                  setEmailTesting(true);
+                  setEmailFeedback(null);
+                  try {
+                    if (isLiveMode) {
+                      const res = await apiFetch<{ ok?: boolean; message?: string }>('/api/reports/email-config/test', {
+                        method: 'POST',
+                        body: JSON.stringify({ recipient: reportRecipients.trim() }),
+                      });
+                      setEmailFeedback({ type: 'ok', text: res.message || '测试邮件发送成功，请查收收件箱' });
+                    } else {
+                      setEmailFeedback({ type: 'ok', text: '本地演示模式：请连接真实后端测试 SMTP' });
+                    }
+                  } catch (err) {
+                    setEmailFeedback({ type: 'err', text: err instanceof Error ? err.message : '测试邮件发送失败' });
+                  } finally {
+                    setEmailTesting(false);
+                  }
                 }}
-                className="inline-flex items-center gap-1.5 rounded-lg border border-slate-300 px-3.5 py-2 text-xs font-medium text-slate-700 hover:bg-slate-50 dark:border-slate-700 dark:text-slate-300 dark:hover:bg-slate-800"
+                className="inline-flex items-center gap-1.5 rounded-lg border border-sky-500/40 bg-sky-500/10 px-3.5 py-2 text-xs font-semibold text-sky-700 hover:bg-sky-500/20 disabled:opacity-50 dark:border-cyan-500/40 dark:bg-cyan-500/10 dark:text-cyan-300"
+              >
+                <Mail className="h-3.5 w-3.5" />
+                {emailTesting ? '测试中...' : '发送测试邮件'}
+              </button>
+              <button
+                type="button"
+                disabled={emailTesting}
+                onClick={async () => {
+                  const filename = `AegisOps-Daily-Report-${reportSnapshot.reportDate}.pdf`;
+                  setEmailTesting(true);
+                  setEmailFeedback(null);
+                  try {
+                    if (isLiveMode) {
+                      await apiFetch('/api/reports/daily/send-now', { method: 'POST' });
+                      setEmailFeedback({ type: 'ok', text: `已生成 ${filename} 并真实发送至 ${reportRecipients || '收件人邮箱'}` });
+                    } else {
+                      onSendDailyPdfNow(reportRecipients, filename);
+                      setEmailFeedback({ type: 'ok', text: `已生成 ${filename} 并发送至 ${reportRecipients}` });
+                    }
+                  } catch (err) {
+                    setEmailFeedback({ type: 'err', text: err instanceof Error ? err.message : '发送 PDF 日报失败' });
+                  } finally {
+                    setEmailTesting(false);
+                  }
+                }}
+                className="inline-flex items-center gap-1.5 rounded-lg border border-slate-300 px-3.5 py-2 text-xs font-medium text-slate-700 hover:bg-slate-50 disabled:opacity-50 dark:border-slate-700 dark:text-slate-300 dark:hover:bg-slate-800"
               >
                 <Send className="h-3.5 w-3.5" />
                 立即发送 PDF 日报

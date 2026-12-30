@@ -25,16 +25,35 @@ func (s *Server) registerReportRoutes(authGroup *gin.RouterGroup) {
 func (s *Server) handleGetEmailConfig(c *gin.Context) {
 	var cfg model.EmailReportConfig
 	if err := s.db.First(&cfg).Error; err != nil {
-		c.JSON(http.StatusOK, model.EmailReportConfig{
-			SMTPPort:        465,
-			UseTLS:          true,
-			SendHour:        8,
-			SendMinute:      0,
-			IncludeSections: "nodes,access,backups,domains,alerts",
+		c.JSON(http.StatusOK, gin.H{
+			"smtp_host":        "",
+			"smtp_port":        465,
+			"smtp_user":        "",
+			"has_password":     false,
+			"use_tls":          true,
+			"recipients":       "",
+			"daily_enabled":    false,
+			"send_hour":        8,
+			"send_minute":      0,
+			"include_sections": "nodes,access,backups,domains,alerts",
 		})
 		return
 	}
-	c.JSON(http.StatusOK, cfg)
+	c.JSON(http.StatusOK, gin.H{
+		"id":               cfg.ID,
+		"smtp_host":        cfg.SMTPHost,
+		"smtp_port":        cfg.SMTPPort,
+		"smtp_user":        cfg.SMTPUser,
+		"has_password":     strings.TrimSpace(cfg.SMTPPassEnc) != "",
+		"use_tls":          cfg.UseTLS,
+		"recipients":       cfg.Recipients,
+		"daily_enabled":    cfg.DailyEnabled,
+		"send_hour":        cfg.SendHour,
+		"send_minute":      cfg.SendMinute,
+		"include_sections": cfg.IncludeSections,
+		"last_status":      cfg.LastStatus,
+		"last_error":       cfg.LastError,
+	})
 }
 
 func (s *Server) handleSaveEmailConfig(c *gin.Context) {
@@ -68,8 +87,8 @@ func (s *Server) handleSaveEmailConfig(c *gin.Context) {
 	cfg.SendMinute = req.SendMinute
 	cfg.IncludeSections = defaultStr(req.IncludeSections, "nodes,access,backups,domains,alerts")
 
-	if strings.TrimSpace(req.SMTPPass) != "" {
-		enc, err := crypto.EncryptAESGCM(s.cfg.EncryptKey, req.SMTPPass)
+	if cleanPass := strings.TrimSpace(req.SMTPPass); cleanPass != "" {
+		enc, err := crypto.EncryptAESGCM(s.cfg.EncryptKey, cleanPass)
 		if err != nil {
 			c.JSON(http.StatusInternalServerError, gin.H{"error": "授权码加密失败"})
 			return
@@ -148,6 +167,11 @@ func (s *Server) buildDailySummary() report.DailySummaryData {
 }
 
 func (s *Server) handleTestEmailConfig(c *gin.Context) {
+	var req struct {
+		Recipient string `json:"recipient"`
+	}
+	_ = c.ShouldBindJSON(&req)
+
 	var cfg model.EmailReportConfig
 	if err := s.db.First(&cfg).Error; err != nil {
 		c.JSON(http.StatusBadRequest, gin.H{"error": "请先保存 SMTP 邮箱配置"})
@@ -159,6 +183,9 @@ func (s *Server) handleTestEmailConfig(c *gin.Context) {
 		return
 	}
 	rcpts := splitEmails(cfg.Recipients)
+	if r := strings.TrimSpace(req.Recipient); r != "" {
+		rcpts = splitEmails(r)
+	}
 	if err := report.SendPDFEmail(report.SMTPSettings{
 		Host:       cfg.SMTPHost,
 		Port:       cfg.SMTPPort,
@@ -170,7 +197,7 @@ func (s *Server) handleTestEmailConfig(c *gin.Context) {
 		c.JSON(http.StatusBadGateway, gin.H{"error": err.Error()})
 		return
 	}
-	c.JSON(http.StatusOK, gin.H{"ok": true})
+	c.JSON(http.StatusOK, gin.H{"ok": true, "message": "测试邮件发送成功，请查收收件箱"})
 }
 
 func (s *Server) handleSendDailyReportNow(c *gin.Context) {
