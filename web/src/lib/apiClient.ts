@@ -52,7 +52,9 @@ export function setUnauthorizedHandler(fn: () => void) {
 export async function apiFetch<T>(path: string, init: RequestInit = {}): Promise<T> {
   const controller = new AbortController();
   const timeoutMs =
-    path.startsWith('/api/tls/acme/') || path.startsWith('/api/system/upgrade/')
+    path.startsWith('/api/tls/acme/') ||
+    path.startsWith('/api/system/upgrade/') ||
+    path.endsWith('/ssh-install')
       ? 180000
       : 15000;
   const timer = setTimeout(() => controller.abort(), timeoutMs);
@@ -446,6 +448,46 @@ export async function stageCenterUpgradeBundle(formOrJson: FormData | {
   return apiFetch('/api/system/upgrade/center/stage', {
     method: 'POST',
     body: JSON.stringify(formOrJson),
+  });
+}
+
+export async function updateNodeInfo(
+  nodeId: number,
+  payload: {
+    name?: string;
+    provider?: string;
+    region?: string;
+    role_tag?: string;
+    public_ip?: string;
+    private_ip?: string;
+    ssh_port?: number;
+  },
+) {
+  return apiFetch<Record<string, unknown>>(`/api/nodes/${nodeId}`, {
+    method: 'PUT',
+    body: JSON.stringify(payload),
+  });
+}
+
+export async function deleteNodeById(nodeId: number) {
+  return apiFetch<{ deleted: boolean }>(`/api/nodes/${nodeId}`, {
+    method: 'DELETE',
+  });
+}
+
+export async function sshInstallNodeAgent(
+  nodeId: number,
+  payload: {
+    ssh_host?: string;
+    ssh_port?: number;
+    ssh_user?: string;
+    ssh_password?: string;
+    ssh_private_key?: string;
+  },
+): Promise<{ ok: boolean; message?: string; output?: string; error?: string }> {
+  return apiFetch(`/api/nodes/${nodeId}/ssh-install`, {
+    method: 'POST',
+    body: JSON.stringify(payload),
   });
 }
 

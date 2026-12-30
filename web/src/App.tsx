@@ -54,6 +54,7 @@ import {
   checkBackendHealth,
   checkLatestVersion,
   DEFAULT_SITE_BRANDING,
+  deleteNodeById,
   fetchDomainSSLOnboardingStatus,
   fetchMe,
   fetchPublicBranding,
@@ -72,6 +73,8 @@ import {
   setAuthToken,
   setUnauthorizedHandler,
   SiteBrandingDTO,
+  sshInstallNodeAgent,
+  updateNodeInfo,
   updateOTPChannel,
   updateSiteBranding,
   VersionCheckDTO,
@@ -812,7 +815,7 @@ export default function App() {
     showToast('已标记该告警为已处理');
   };
 
-  const handleAddNode = async (node: ServerNode): Promise<{ ok: boolean; installCmd?: string; expiresAt?: string; error?: string }> => {
+  const handleAddNode = async (node: ServerNode): Promise<{ ok: boolean; nodeId?: number; installCmd?: string; expiresAt?: string; error?: string }> => {
     if (isLiveMode) {
       try {
         const res = await apiFetch<{
@@ -832,9 +835,11 @@ export default function App() {
           }),
         });
         await refreshLiveClusterData();
+        const createdId = res.node?.id ? Number(res.node.id) : undefined;
         showToast(`已在后端创建待接入节点 ${node.name}，并签发 15 分钟一次性注册命令`);
         return {
           ok: true,
+          nodeId: createdId,
           installCmd: res.install_cmd,
           expiresAt: res.registration_expires_at,
         };
@@ -1352,6 +1357,71 @@ export default function App() {
                 nodes={nodes}
                 initialSelectedId={selectedNodeId}
                 onAddNode={handleAddNode}
+                onUpdateNode={async (nodeId, patch) => {
+                  if (isLiveMode) {
+                    try {
+                      await updateNodeInfo(nodeId, patch);
+                      await refreshLiveClusterData();
+                      showToast('已更新服务器节点信息');
+                      return { ok: true };
+                    } catch (err) {
+                      const msg = err instanceof Error ? err.message : '更新节点信息失败';
+                      showToast(msg);
+                      return { ok: false, error: msg };
+                    }
+                  }
+                  setNodes((prev) =>
+                    prev.map((n) =>
+                      n.id === nodeId
+                        ? {
+                            ...n,
+                            name: patch.name ?? n.name,
+                            provider: (patch.provider as ServerNode['provider']) ?? n.provider,
+                            region: patch.region ?? n.region,
+                            roleTag: patch.role_tag ?? n.roleTag,
+                            publicIp: patch.public_ip ?? n.publicIp,
+                            privateIp: patch.private_ip ?? n.privateIp,
+                            sshPort: patch.ssh_port ?? n.sshPort,
+                          }
+                        : n,
+                    ),
+                  );
+                  showToast('已更新服务器节点信息');
+                  return { ok: true };
+                }}
+                onDeleteNode={async (nodeId) => {
+                  if (isLiveMode) {
+                    try {
+                      await deleteNodeById(nodeId);
+                      await refreshLiveClusterData();
+                      showToast('已删除该服务器节点');
+                      return { ok: true };
+                    } catch (err) {
+                      const msg = err instanceof Error ? err.message : '删除节点失败';
+                      showToast(msg);
+                      return { ok: false, error: msg };
+                    }
+                  }
+                  setNodes((prev) => prev.filter((n) => n.id !== nodeId));
+                  showToast('已删除该服务器节点');
+                  return { ok: true };
+                }}
+                onSSHInstallNode={async (nodeId, payload) => {
+                  if (!isLiveMode) {
+                    return { ok: false, error: '当前处于演示模式，请连接真实后端执行 SSH 自动安装' };
+                  }
+                  try {
+                    const res = await sshInstallNodeAgent(nodeId, payload);
+                    await refreshLiveClusterData();
+                    if (res.ok) {
+                      showToast(res.message || 'SSH 自动安装 Agent 成功');
+                    }
+                    return res;
+                  } catch (err) {
+                    const msg = err instanceof Error ? err.message : 'SSH 自动安装失败';
+                    return { ok: false, error: msg };
+                  }
+                }}
                 onRotateNodeToken={handleRotateNodeToken}
                 onRevokeNodeToken={handleRevokeNodeToken}
                 onUpdateProtectedPorts={async (nodeId, rules) => {

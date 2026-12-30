@@ -5,11 +5,13 @@ import {
   ChevronUp,
   Copy,
   Cpu,
+  Edit3,
   HardDrive,
   MemoryStick,
   Plus,
   Server,
   Terminal,
+  Trash2,
   X,
 } from 'lucide-react';
 import type { EChartsCoreOption } from 'echarts/core';
@@ -37,9 +39,18 @@ const providerBadgeClass = (provider: CloudProvider): string => {
 
 interface NodeActionResult {
   ok: boolean;
+  nodeId?: number;
   installCmd?: string;
   expiresAt?: string;
   error?: string;
+}
+
+interface SSHInstallPayload {
+  ssh_host?: string;
+  ssh_port?: number;
+  ssh_user?: string;
+  ssh_password?: string;
+  ssh_private_key?: string;
 }
 
 interface ProtectedPortRule {
@@ -53,6 +64,23 @@ interface NodesPageProps {
   nodes: ServerNode[];
   initialSelectedId?: number;
   onAddNode: (node: ServerNode) => Promise<NodeActionResult> | NodeActionResult | void;
+  onUpdateNode?: (
+    nodeId: number,
+    patch: {
+      name?: string;
+      provider?: string;
+      region?: string;
+      role_tag?: string;
+      public_ip?: string;
+      private_ip?: string;
+      ssh_port?: number;
+    },
+  ) => Promise<{ ok: boolean; error?: string }>;
+  onDeleteNode?: (nodeId: number) => Promise<{ ok: boolean; error?: string }>;
+  onSSHInstallNode?: (
+    nodeId: number,
+    payload: SSHInstallPayload,
+  ) => Promise<{ ok: boolean; message?: string; output?: string; error?: string }>;
   onRotateNodeToken?: (nodeId: number) => Promise<NodeActionResult>;
   onRevokeNodeToken?: (nodeId: number) => Promise<{ ok: boolean; error?: string }>;
   onUpdateProtectedPorts?: (nodeId: number, rules: ProtectedPortRule[]) => Promise<{ ok: boolean; error?: string }>;
@@ -63,6 +91,9 @@ export const NodesPage: React.FC<NodesPageProps> = ({
   nodes,
   initialSelectedId,
   onAddNode,
+  onUpdateNode,
+  onDeleteNode,
+  onSSHInstallNode,
   onRotateNodeToken,
   onRevokeNodeToken,
   onUpdateProtectedPorts,
@@ -87,6 +118,132 @@ export const NodesPage: React.FC<NodesPageProps> = ({
   const [newRegion, setNewRegion] = useState('广州四区');
   const [newIp, setNewIp] = useState('');
   const [newRole, setNewRole] = useState('业务应用节点');
+  const [addInstallMode, setAddInstallMode] = useState<'manual' | 'ssh'>('manual');
+  const [newSshPort, setNewSshPort] = useState('22');
+  const [newSshUser, setNewSshUser] = useState('root');
+  const [newSshPass, setNewSshPass] = useState('');
+  const [sshInstallOutput, setSshInstallOutput] = useState<string | null>(null);
+  const [sshInstallSuccessMsg, setSshInstallSuccessMsg] = useState<string | null>(null);
+
+  // Edit Node Modal state
+  const [editingNode, setEditingNode] = useState<ServerNode | null>(null);
+  const [editName, setEditName] = useState('');
+  const [editProvider, setEditProvider] = useState<CloudProvider>('腾讯云');
+  const [editRegion, setEditRegion] = useState('');
+  const [editRole, setEditRole] = useState('');
+  const [editPublicIp, setEditPublicIp] = useState('');
+  const [editPrivateIp, setEditPrivateIp] = useState('');
+  const [editSshPort, setEditSshPort] = useState('22');
+  const [editSaving, setEditSaving] = useState(false);
+  const [editError, setEditError] = useState('');
+
+  // SSH Auto-Install Modal for existing node
+  const [sshTargetNode, setSshTargetNode] = useState<ServerNode | null>(null);
+  const [sshHostInput, setSshHostInput] = useState('');
+  const [sshPortInput, setSshPortInput] = useState('22');
+  const [sshUserInput, setSshUserInput] = useState('root');
+  const [sshPassInput, setSshPassInput] = useState('');
+  const [sshKeyInput, setSshKeyInput] = useState('');
+  const [sshRunning, setSshRunning] = useState(false);
+  const [sshResult, setSshResult] = useState<{ ok: boolean; text: string; output?: string } | null>(null);
+
+  // Delete confirmation state
+  const [deletingNode, setDeletingNode] = useState<ServerNode | null>(null);
+  const [deleteLoading, setDeleteLoading] = useState(false);
+
+  const openEditModal = (node: ServerNode) => {
+    setEditingNode(node);
+    setEditName(node.name);
+    setEditProvider(node.provider);
+    setEditRegion(node.region || '');
+    setEditRole(node.roleTag || '');
+    setEditPublicIp(node.publicIp || '');
+    setEditPrivateIp(node.privateIp || '');
+    setEditSshPort(String(node.sshPort || 22));
+    setEditError('');
+  };
+
+  const handleSaveEdit = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!editingNode || !onUpdateNode || editSaving) return;
+    if (!editName.trim()) {
+      setEditError('主机别名不能为空');
+      return;
+    }
+    setEditSaving(true);
+    setEditError('');
+    try {
+      const res = await onUpdateNode(editingNode.id, {
+        name: editName.trim(),
+        provider: editProvider,
+        region: editRegion.trim(),
+        role_tag: editRole.trim(),
+        public_ip: editPublicIp.trim(),
+        private_ip: editPrivateIp.trim(),
+        ssh_port: Number(editSshPort) || 22,
+      });
+      if (res.ok) {
+        setEditingNode(null);
+      } else {
+        setEditError(res.error || '更新节点信息失败');
+      }
+    } finally {
+      setEditSaving(false);
+    }
+  };
+
+  const openSSHInstallModal = (node: ServerNode) => {
+    setSshTargetNode(node);
+    setSshHostInput(node.publicIp || '');
+    setSshPortInput(String(node.sshPort || 22));
+    setSshUserInput('root');
+    setSshPassInput('');
+    setSshKeyInput('');
+    setSshResult(null);
+  };
+
+  const handleRunSSHInstall = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!sshTargetNode || !onSSHInstallNode || sshRunning) return;
+    if (!sshPassInput && !sshKeyInput.trim()) {
+      setSshResult({ ok: false, text: '请填写 SSH 登录密码或私钥' });
+      return;
+    }
+    setSshRunning(true);
+    setSshResult(null);
+    try {
+      const res = await onSSHInstallNode(sshTargetNode.id, {
+        ssh_host: sshHostInput.trim(),
+        ssh_port: Number(sshPortInput) || 22,
+        ssh_user: sshUserInput.trim() || 'root',
+        ssh_password: sshPassInput,
+        ssh_private_key: sshKeyInput.trim() || undefined,
+      });
+      setSshPassInput('');
+      setSshKeyInput('');
+      setSshResult({
+        ok: Boolean(res.ok),
+        text: res.ok ? res.message || 'SSH 自动安装成功，节点即将上线' : res.error || 'SSH 自动安装失败',
+        output: res.output,
+      });
+    } finally {
+      setSshRunning(false);
+    }
+  };
+
+  const handleConfirmDelete = async () => {
+    if (!deletingNode || !onDeleteNode || deleteLoading) return;
+    setDeleteLoading(true);
+    try {
+      const res = await onDeleteNode(deletingNode.id);
+      if (res.ok) {
+        if (selectedId === deletingNode.id) setSelectedId(0);
+        setDeletingNode(null);
+      }
+    } finally {
+      setDeleteLoading(false);
+    }
+  };
   const [ppProto, setPpProto] = useState<'tcp' | 'udp' | 'both'>('udp');
   const [ppPortText, setPpPortText] = useState('51820');
   const [ppSaving, setPpSaving] = useState(false);
@@ -162,10 +319,16 @@ export const NodesPage: React.FC<NodesPageProps> = ({
   const handleCreate = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!newName.trim() || !newIp.trim() || creating) return;
+    if (addInstallMode === 'ssh' && !newSshPass) {
+      setCreateError('SSH 一键自动安装模式请填写目标服务器登录密码');
+      return;
+    }
     setCreating(true);
     setCreateError(null);
     setIssuedCmd(null);
     setIssuedExpiresAt(null);
+    setSshInstallOutput(null);
+    setSshInstallSuccessMsg(null);
     const created: ServerNode = {
       id: Date.now(),
       name: newName.trim(),
@@ -174,7 +337,7 @@ export const NodesPage: React.FC<NodesPageProps> = ({
       roleTag: newRole.trim() || '通用服务器',
       publicIp: newIp.trim(),
       privateIp: '待上报',
-      sshPort: 22,
+      sshPort: Number(newSshPort) || 22,
       gitSshPort: 0,
       osInfo: '等待 Agent 首次心跳上报',
       agentVersion: '待接入',
@@ -193,10 +356,31 @@ export const NodesPage: React.FC<NodesPageProps> = ({
     try {
       const result = await onAddNode(created);
       if (result && result.ok && result.installCmd) {
-        setIssuedCmd(result.installCmd);
-        setIssuedExpiresAt(result.expiresAt ?? null);
-        setNewName('');
-        setNewIp('');
+        if (addInstallMode === 'ssh' && result.nodeId && onSSHInstallNode) {
+          const sshRes = await onSSHInstallNode(result.nodeId, {
+            ssh_host: newIp.trim(),
+            ssh_port: Number(newSshPort) || 22,
+            ssh_user: newSshUser.trim() || 'root',
+            ssh_password: newSshPass,
+          });
+          setNewSshPass('');
+          if (sshRes.ok) {
+            setSshInstallSuccessMsg(sshRes.message || '已通过 SSH 自动完成 Agent 安装并接入监控');
+            setSshInstallOutput(sshRes.output || null);
+            setNewName('');
+            setNewIp('');
+          } else {
+            setCreateError(`节点已创建，但 SSH 自动安装失败：${sshRes.error || '未知错误'}（仍可复制下方命令手动安装）`);
+            setIssuedCmd(result.installCmd);
+            setIssuedExpiresAt(result.expiresAt ?? null);
+            setSshInstallOutput(sshRes.output || null);
+          }
+        } else {
+          setIssuedCmd(result.installCmd);
+          setIssuedExpiresAt(result.expiresAt ?? null);
+          setNewName('');
+          setNewIp('');
+        }
       } else {
         setCreateError(result?.error || '后端未返回真实安装命令，请检查权限与服务连接后重试。');
       }
@@ -412,8 +596,28 @@ export const NodesPage: React.FC<NodesPageProps> = ({
           {selectedNode ? (
             <>
               <NodeDetailContent node={selectedNode} option={buildDetailOption(selectedNode)} />
-              {(onRotateNodeToken || onRevokeNodeToken) && (
+              {(onUpdateNode || onSSHInstallNode || onRotateNodeToken || onRevokeNodeToken || onDeleteNode) && (
                 <div className="mt-4 flex flex-wrap gap-2 border-t border-slate-200 pt-3 dark:border-slate-800">
+                  {onUpdateNode && (
+                    <button
+                      type="button"
+                      onClick={() => openEditModal(selectedNode)}
+                      className="inline-flex items-center gap-1 rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 text-[11px] font-medium text-slate-700 hover:bg-slate-50 dark:border-slate-700 dark:bg-slate-900 dark:text-slate-200 dark:hover:bg-slate-800"
+                    >
+                      <Edit3 className="h-3 w-3" />
+                      编辑信息
+                    </button>
+                  )}
+                  {onSSHInstallNode && (
+                    <button
+                      type="button"
+                      onClick={() => openSSHInstallModal(selectedNode)}
+                      className="inline-flex items-center gap-1 rounded-lg border border-emerald-500/40 bg-emerald-500/10 px-2.5 py-1.5 text-[11px] font-semibold text-emerald-700 hover:bg-emerald-500/20 dark:text-emerald-300"
+                    >
+                      <Terminal className="h-3 w-3" />
+                      SSH 一键装 Agent
+                    </button>
+                  )}
                   {onRotateNodeToken && (
                     <button
                       type="button"
@@ -426,16 +630,26 @@ export const NodesPage: React.FC<NodesPageProps> = ({
                       }}
                       className="rounded-lg border border-sky-500/35 bg-sky-500/10 px-2.5 py-1.5 text-[11px] font-medium text-sky-700 hover:bg-sky-500/20 dark:text-cyan-300"
                     >
-                      轮换节点凭据
+                      轮换凭据
                     </button>
                   )}
                   {onRevokeNodeToken && (
                     <button
                       type="button"
                       onClick={() => void onRevokeNodeToken(selectedNode.id)}
-                      className="rounded-lg border border-rose-500/35 bg-rose-500/10 px-2.5 py-1.5 text-[11px] font-medium text-rose-700 hover:bg-rose-500/20 dark:text-rose-300"
+                      className="rounded-lg border border-amber-500/35 bg-amber-500/10 px-2.5 py-1.5 text-[11px] font-medium text-amber-700 hover:bg-amber-500/20 dark:text-amber-300"
                     >
-                      吊销节点凭据
+                      吊销凭据
+                    </button>
+                  )}
+                  {onDeleteNode && (
+                    <button
+                      type="button"
+                      onClick={() => setDeletingNode(selectedNode)}
+                      className="inline-flex items-center gap-1 rounded-lg border border-rose-500/35 bg-rose-500/10 px-2.5 py-1.5 text-[11px] font-medium text-rose-700 hover:bg-rose-500/20 dark:text-rose-300"
+                    >
+                      <Trash2 className="h-3 w-3" />
+                      删除节点
                     </button>
                   )}
                 </div>
@@ -586,10 +800,84 @@ export const NodesPage: React.FC<NodesPageProps> = ({
                 />
               </div>
 
+              {/* Install Mode Switcher: Manual Command vs SSH Auto-Install */}
+              <div className="grid grid-cols-2 gap-1.5 rounded-lg border border-slate-200 bg-slate-100 p-1 text-xs dark:border-slate-800 dark:bg-slate-900">
+                <button
+                  type="button"
+                  onClick={() => setAddInstallMode('manual')}
+                  className={`rounded-md py-1.5 font-medium transition ${
+                    addInstallMode === 'manual'
+                      ? 'bg-white text-sky-700 shadow-sm dark:bg-slate-800 dark:text-cyan-300'
+                      : 'text-slate-500 hover:text-slate-800 dark:text-slate-400'
+                  }`}
+                >
+                  方式一：复制命令手动安装
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setAddInstallMode('ssh')}
+                  className={`rounded-md py-1.5 font-medium transition ${
+                    addInstallMode === 'ssh'
+                      ? 'bg-white text-emerald-700 shadow-sm dark:bg-slate-800 dark:text-emerald-300'
+                      : 'text-slate-500 hover:text-slate-800 dark:text-slate-400'
+                  }`}
+                >
+                  方式二：输入 SSH 密码一键安装
+                </button>
+              </div>
+
+              {addInstallMode === 'ssh' && (
+                <div className="grid grid-cols-1 gap-2.5 rounded-lg border border-emerald-500/30 bg-emerald-500/5 p-3 sm:grid-cols-3">
+                  <div>
+                    <label className="mb-1 block text-[11px] text-slate-500 dark:text-slate-400">SSH 端口</label>
+                    <input
+                      value={newSshPort}
+                      onChange={(e) => setNewSshPort(e.target.value)}
+                      placeholder="22"
+                      className="w-full rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 font-mono text-xs text-slate-900 outline-none focus:border-emerald-500 dark:border-slate-700 dark:bg-slate-900 dark:text-white"
+                    />
+                  </div>
+                  <div>
+                    <label className="mb-1 block text-[11px] text-slate-500 dark:text-slate-400">SSH 账号</label>
+                    <input
+                      value={newSshUser}
+                      onChange={(e) => setNewSshUser(e.target.value)}
+                      placeholder="root"
+                      className="w-full rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 font-mono text-xs text-slate-900 outline-none focus:border-emerald-500 dark:border-slate-700 dark:bg-slate-900 dark:text-white"
+                    />
+                  </div>
+                  <div>
+                    <label className="mb-1 block text-[11px] text-slate-500 dark:text-slate-400">SSH 登录密码 *</label>
+                    <input
+                      type="password"
+                      value={newSshPass}
+                      onChange={(e) => setNewSshPass(e.target.value)}
+                      placeholder="仅本次安装使用，不保存"
+                      className="w-full rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 font-mono text-xs text-slate-900 outline-none focus:border-emerald-500 dark:border-slate-700 dark:bg-slate-900 dark:text-white"
+                    />
+                  </div>
+                  <p className="text-[11px] text-slate-500 dark:text-slate-400 sm:col-span-3">
+                    安全说明：SSH 密码仅在服务端内存中用于本次一次性远程安装 Agent（默认仅监控模式），绝不写入数据库或日志。
+                  </p>
+                </div>
+              )}
+
               {createError && (
                 <div className="rounded-lg border border-rose-500/35 bg-rose-500/10 p-3 text-xs text-rose-700 dark:text-rose-300">
                   {createError}
                 </div>
+              )}
+
+              {sshInstallSuccessMsg && (
+                <div className="rounded-lg border border-emerald-500/35 bg-emerald-500/10 p-3 text-xs text-emerald-700 dark:text-emerald-300">
+                  {sshInstallSuccessMsg}
+                </div>
+              )}
+
+              {sshInstallOutput && (
+                <pre className="max-h-36 overflow-auto rounded-lg bg-slate-950 p-2.5 font-mono text-[11px] text-slate-200">
+                  {sshInstallOutput}
+                </pre>
               )}
 
               {issuedCmd ? (
@@ -609,11 +897,11 @@ export const NodesPage: React.FC<NodesPageProps> = ({
                   </div>
                   <pre className="overflow-x-auto font-mono text-[11px] text-emerald-900 dark:text-emerald-200">{issuedCmd}</pre>
                 </div>
-              ) : (
+              ) : !sshInstallSuccessMsg ? (
                 <div className="rounded-lg border border-slate-200 bg-slate-50 p-3 text-[11px] leading-relaxed text-slate-600 dark:border-slate-800 dark:bg-slate-950 dark:text-slate-400">
                   提交后由中心端实时签发 <strong>15 分钟一次性注册命令</strong>（核销后自动换发权限为 <code className="font-mono">0600</code> 的长期节点凭据，绝不写入 systemd 单元正文或进程参数）。创建失败不会生成占位命令。
                 </div>
-              )}
+              ) : null}
 
               <div className="flex justify-end gap-2 pt-2">
                 <button
@@ -622,20 +910,265 @@ export const NodesPage: React.FC<NodesPageProps> = ({
                     setShowAddModal(false);
                     setIssuedCmd(null);
                     setCreateError(null);
+                    setSshInstallOutput(null);
+                    setSshInstallSuccessMsg(null);
                   }}
                   className="rounded-lg border border-slate-300 px-4 py-2 text-xs text-slate-700 hover:bg-slate-100 dark:border-slate-700 dark:text-slate-300 dark:hover:bg-slate-800"
                 >
-                  {issuedCmd ? '关闭' : '取消'}
+                  {issuedCmd || sshInstallSuccessMsg ? '关闭' : '取消'}
                 </button>
                 <button
                   type="submit"
                   disabled={creating}
                   className="rounded-lg bg-sky-600 px-4 py-2 text-xs font-semibold text-white hover:bg-sky-500 disabled:opacity-50 dark:bg-cyan-500 dark:text-slate-950 dark:hover:bg-cyan-400"
                 >
-                  {creating ? '签发中...' : issuedCmd ? '继续添加节点' : '创建并签发一次性命令'}
+                  {creating
+                    ? addInstallMode === 'ssh'
+                      ? 'SSH 远程安装中...'
+                      : '签发中...'
+                    : addInstallMode === 'ssh'
+                      ? '创建并 SSH 一键安装'
+                      : issuedCmd
+                        ? '继续添加节点'
+                        : '创建并签发一次性命令'}
                 </button>
               </div>
             </form>
+          </div>
+        </div>
+      )}
+
+      {/* Edit Node Modal */}
+      {editingNode && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/65 p-4 backdrop-blur-sm">
+          <div className="ops-card w-full max-w-lg rounded-[10px] p-5 md:p-6">
+            <div className="flex items-center justify-between border-b border-slate-200 pb-3 dark:border-slate-800">
+              <div className="flex items-center gap-2">
+                <Edit3 className="h-4 w-4 text-sky-500 dark:text-cyan-400" />
+                <h3 className="text-sm font-semibold text-slate-900 dark:text-white">编辑服务器信息</h3>
+              </div>
+              <button onClick={() => setEditingNode(null)} className="text-slate-400 hover:text-slate-700 dark:hover:text-white">
+                <X className="h-4 w-4" />
+              </button>
+            </div>
+            <form onSubmit={handleSaveEdit} className="mt-4 space-y-3 text-xs">
+              <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+                <div>
+                  <label className="mb-1 block text-slate-500 dark:text-slate-400">主机别名 *</label>
+                  <input
+                    value={editName}
+                    onChange={(e) => setEditName(e.target.value)}
+                    required
+                    className="w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-slate-900 outline-none focus:border-sky-500 dark:border-slate-700 dark:bg-slate-900 dark:text-white"
+                  />
+                </div>
+                <div>
+                  <label className="mb-1 block text-slate-500 dark:text-slate-400">所属云厂商</label>
+                  <select
+                    value={editProvider}
+                    onChange={(e) => setEditProvider(e.target.value as CloudProvider)}
+                    className="w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-slate-900 outline-none focus:border-sky-500 dark:border-slate-700 dark:bg-slate-900 dark:text-white"
+                  >
+                    {CLOUD_PROVIDERS.map((p) => (
+                      <option key={p} value={p}>
+                        {p}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+                <div>
+                  <label className="mb-1 block text-slate-500 dark:text-slate-400">公网 IP</label>
+                  <input
+                    value={editPublicIp}
+                    onChange={(e) => setEditPublicIp(e.target.value)}
+                    className="w-full rounded-lg border border-slate-300 bg-white px-3 py-2 font-mono text-slate-900 outline-none focus:border-sky-500 dark:border-slate-700 dark:bg-slate-900 dark:text-white"
+                  />
+                </div>
+                <div>
+                  <label className="mb-1 block text-slate-500 dark:text-slate-400">内网 IP</label>
+                  <input
+                    value={editPrivateIp}
+                    onChange={(e) => setEditPrivateIp(e.target.value)}
+                    className="w-full rounded-lg border border-slate-300 bg-white px-3 py-2 font-mono text-slate-900 outline-none focus:border-sky-500 dark:border-slate-700 dark:bg-slate-900 dark:text-white"
+                  />
+                </div>
+                <div>
+                  <label className="mb-1 block text-slate-500 dark:text-slate-400">地域 / 机房</label>
+                  <input
+                    value={editRegion}
+                    onChange={(e) => setEditRegion(e.target.value)}
+                    className="w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-slate-900 outline-none focus:border-sky-500 dark:border-slate-700 dark:bg-slate-900 dark:text-white"
+                  />
+                </div>
+                <div>
+                  <label className="mb-1 block text-slate-500 dark:text-slate-400">SSH 端口</label>
+                  <input
+                    value={editSshPort}
+                    onChange={(e) => setEditSshPort(e.target.value)}
+                    className="w-full rounded-lg border border-slate-300 bg-white px-3 py-2 font-mono text-slate-900 outline-none focus:border-sky-500 dark:border-slate-700 dark:bg-slate-900 dark:text-white"
+                  />
+                </div>
+              </div>
+              <div>
+                <label className="mb-1 block text-slate-500 dark:text-slate-400">角色标签</label>
+                <input
+                  value={editRole}
+                  onChange={(e) => setEditRole(e.target.value)}
+                  className="w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-slate-900 outline-none focus:border-sky-500 dark:border-slate-700 dark:bg-slate-900 dark:text-white"
+                />
+              </div>
+              {editError && <div className="rounded-lg bg-rose-500/10 p-2.5 text-rose-600 dark:text-rose-300">{editError}</div>}
+              <div className="flex justify-end gap-2 pt-2">
+                <button
+                  type="button"
+                  onClick={() => setEditingNode(null)}
+                  className="rounded-lg border border-slate-300 px-4 py-2 text-slate-700 hover:bg-slate-100 dark:border-slate-700 dark:text-slate-300 dark:hover:bg-slate-800"
+                >
+                  取消
+                </button>
+                <button
+                  type="submit"
+                  disabled={editSaving}
+                  className="btn-primary rounded-lg px-4 py-2 font-semibold disabled:opacity-50"
+                >
+                  {editSaving ? '保存中...' : '保存修改'}
+                </button>
+              </div>
+            </form>
+          </div>
+        </div>
+      )}
+
+      {/* SSH One-Click Auto-Install Modal for Existing Node */}
+      {sshTargetNode && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/65 p-4 backdrop-blur-sm">
+          <div className="ops-card w-full max-w-lg rounded-[10px] p-5 md:p-6">
+            <div className="flex items-center justify-between border-b border-slate-200 pb-3 dark:border-slate-800">
+              <div className="flex items-center gap-2">
+                <Terminal className="h-4 w-4 text-emerald-500" />
+                <h3 className="text-sm font-semibold text-slate-900 dark:text-white">
+                  SSH 一键自动安装 Agent · {sshTargetNode.name}
+                </h3>
+              </div>
+              <button onClick={() => setSshTargetNode(null)} className="text-slate-400 hover:text-slate-700 dark:hover:text-white">
+                <X className="h-4 w-4" />
+              </button>
+            </div>
+            <form onSubmit={handleRunSSHInstall} className="mt-4 space-y-3 text-xs">
+              <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
+                <div className="sm:col-span-2">
+                  <label className="mb-1 block text-slate-500 dark:text-slate-400">SSH 主机地址</label>
+                  <input
+                    value={sshHostInput}
+                    onChange={(e) => setSshHostInput(e.target.value)}
+                    required
+                    className="w-full rounded-lg border border-slate-300 bg-white px-3 py-2 font-mono text-slate-900 outline-none focus:border-emerald-500 dark:border-slate-700 dark:bg-slate-900 dark:text-white"
+                  />
+                </div>
+                <div>
+                  <label className="mb-1 block text-slate-500 dark:text-slate-400">SSH 端口</label>
+                  <input
+                    value={sshPortInput}
+                    onChange={(e) => setSshPortInput(e.target.value)}
+                    className="w-full rounded-lg border border-slate-300 bg-white px-3 py-2 font-mono text-slate-900 outline-none focus:border-emerald-500 dark:border-slate-700 dark:bg-slate-900 dark:text-white"
+                  />
+                </div>
+              </div>
+              <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+                <div>
+                  <label className="mb-1 block text-slate-500 dark:text-slate-400">SSH 登录账号</label>
+                  <input
+                    value={sshUserInput}
+                    onChange={(e) => setSshUserInput(e.target.value)}
+                    placeholder="root"
+                    className="w-full rounded-lg border border-slate-300 bg-white px-3 py-2 font-mono text-slate-900 outline-none focus:border-emerald-500 dark:border-slate-700 dark:bg-slate-900 dark:text-white"
+                  />
+                </div>
+                <div>
+                  <label className="mb-1 block text-slate-500 dark:text-slate-400">SSH 登录密码（仅本次使用不保存）</label>
+                  <input
+                    type="password"
+                    value={sshPassInput}
+                    onChange={(e) => setSshPassInput(e.target.value)}
+                    placeholder="输入 root 或 sudo 用户密码"
+                    className="w-full rounded-lg border border-slate-300 bg-white px-3 py-2 font-mono text-slate-900 outline-none focus:border-emerald-500 dark:border-slate-700 dark:bg-slate-900 dark:text-white"
+                  />
+                </div>
+              </div>
+              <div>
+                <label className="mb-1 block text-slate-500 dark:text-slate-400">或粘贴 SSH 私钥（可选，优先于密码）</label>
+                <textarea
+                  rows={2}
+                  value={sshKeyInput}
+                  onChange={(e) => setSshKeyInput(e.target.value)}
+                  placeholder="-----BEGIN OPENSSH PRIVATE KEY-----（留空则使用上方密码）"
+                  className="w-full rounded-lg border border-slate-300 bg-white px-3 py-2 font-mono text-[11px] text-slate-900 outline-none focus:border-emerald-500 dark:border-slate-700 dark:bg-slate-900 dark:text-white"
+                />
+              </div>
+
+              {sshResult && (
+                <div
+                  className={`rounded-lg p-3 ${
+                    sshResult.ok
+                      ? 'border border-emerald-500/35 bg-emerald-500/10 text-emerald-700 dark:text-emerald-300'
+                      : 'border border-rose-500/35 bg-rose-500/10 text-rose-700 dark:text-rose-300'
+                  }`}
+                >
+                  {sshResult.text}
+                </div>
+              )}
+              {sshResult?.output && (
+                <pre className="max-h-40 overflow-auto rounded-lg bg-slate-950 p-2.5 font-mono text-[11px] text-slate-200">
+                  {sshResult.output}
+                </pre>
+              )}
+
+              <div className="flex justify-end gap-2 pt-2">
+                <button
+                  type="button"
+                  onClick={() => setSshTargetNode(null)}
+                  className="rounded-lg border border-slate-300 px-4 py-2 text-slate-700 hover:bg-slate-100 dark:border-slate-700 dark:text-slate-300 dark:hover:bg-slate-800"
+                >
+                  关闭
+                </button>
+                <button
+                  type="submit"
+                  disabled={sshRunning}
+                  className="rounded-lg bg-emerald-600 px-4 py-2 font-semibold text-white hover:bg-emerald-500 disabled:opacity-50"
+                >
+                  {sshRunning ? '正在 SSH 远程安装...' : '立即 SSH 自动安装'}
+                </button>
+              </div>
+            </form>
+          </div>
+        </div>
+      )}
+
+      {/* Delete Node Confirmation Modal */}
+      {deletingNode && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/65 p-4 backdrop-blur-sm">
+          <div className="ops-card w-full max-w-md rounded-[10px] p-5">
+            <h3 className="text-sm font-semibold text-slate-900 dark:text-white">确认删除服务器节点？</h3>
+            <p className="mt-2 text-xs leading-relaxed text-slate-600 dark:text-slate-400">
+              即将从监控中心移除节点 <strong className="font-mono text-slate-900 dark:text-white">{deletingNode.name}</strong>（{deletingNode.publicIp}）。该操作仅删除中心端纳管记录与历史指标，不会影响目标服务器自身运行。
+            </p>
+            <div className="mt-5 flex justify-end gap-2 text-xs">
+              <button
+                type="button"
+                onClick={() => setDeletingNode(null)}
+                className="rounded-lg border border-slate-300 px-4 py-2 text-slate-700 hover:bg-slate-100 dark:border-slate-700 dark:text-slate-300 dark:hover:bg-slate-800"
+              >
+                取消
+              </button>
+              <button
+                type="button"
+                disabled={deleteLoading}
+                onClick={() => void handleConfirmDelete()}
+                className="rounded-lg bg-rose-600 px-4 py-2 font-semibold text-white hover:bg-rose-500 disabled:opacity-50"
+              >
+                {deleteLoading ? '删除中...' : '确认删除'}
+              </button>
+            </div>
           </div>
         </div>
       )}

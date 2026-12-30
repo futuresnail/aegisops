@@ -138,6 +138,8 @@ func (s *Server) Router() *gin.Engine {
 
 		authGroup.GET("/nodes", s.handleListNodes)
 		authGroup.POST("/nodes", s.requireAdmin(), s.handleCreateNode)
+		authGroup.PUT("/nodes/:id", s.requireAdmin(), s.handleUpdateNode)
+		authGroup.POST("/nodes/:id/ssh-install", s.requireAdmin(), s.handleSSHInstallNodeAgent)
 		authGroup.POST("/nodes/:id/rotate-token", s.requireAdmin(), s.handleRotateNodeToken)
 		authGroup.POST("/nodes/:id/revoke-token", s.requireAdmin(), s.handleRevokeNodeToken)
 		authGroup.PUT("/nodes/:id/protected-ports", s.requireAdmin(), s.handleUpdateNodeProtectedPorts)
