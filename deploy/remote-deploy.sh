@@ -8,7 +8,7 @@ set -euo pipefail
 
 TARGET="${1:-}"
 PUBLIC_URL="${2:-}"
-BUNDLE="${3:-dist/aegisops-src-v0.1.0.tar.gz}"
+BUNDLE="${3:-dist/aegisops-src-v0.1.1.tar.gz}"
 
 if [[ -z "$TARGET" ]]; then
   echo "用法: bash deploy/remote-deploy.sh <user@server-ip> [https://domain-or-ip] [bundle.tar.gz]"

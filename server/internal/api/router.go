@@ -176,7 +176,90 @@ func (s *Server) Router() *gin.Engine {
 		s.registerUpgradeRoutes(authGroup)
 	}
 
+	// Native zero-Docker distribution routes (safe to register unconditionally:
+	// /deploy/install-agent.sh only exposes that single script, /downloads/:filename
+	// only serves regular files inside DownloadsDir, and SPA fallback never matches
+	// /api/, /downloads/, or /deploy/).
+	s.registerNativeStaticRoutes(r)
+
 	return r
+}
+
+func (s *Server) registerNativeStaticRoutes(r *gin.Engine) {
+	if s.cfg == nil {
+		return
+	}
+
+	if scriptPath := strings.TrimSpace(s.cfg.AgentScriptPath); scriptPath != "" {
+		r.GET("/deploy/install-agent.sh", func(c *gin.Context) {
+			info, err := os.Stat(scriptPath)
+			if err != nil || info.IsDir() {
+				c.JSON(http.StatusNotFound, gin.H{"error": "install-agent.sh not found"})
+				return
+			}
+			c.Header("Content-Type", "text/x-shellscript; charset=utf-8")
+			c.Header("Cache-Control", "no-store")
+			c.File(scriptPath)
+		})
+	}
+
+	if downloadsDir := strings.TrimSpace(s.cfg.DownloadsDir); downloadsDir != "" {
+		absDownloads, err := filepath.Abs(downloadsDir)
+		if err == nil {
+			r.GET("/downloads/:filename", func(c *gin.Context) {
+				name := filepath.Base(strings.TrimSpace(c.Param("filename")))
+				if name == "" || name == "." || name == ".." || strings.ContainsAny(name, `/\`) {
+					c.JSON(http.StatusBadRequest, gin.H{"error": "invalid download filename"})
+					return
+				}
+				target := filepath.Join(absDownloads, name)
+				if !strings.HasPrefix(target, absDownloads+string(filepath.Separator)) {
+					c.JSON(http.StatusForbidden, gin.H{"error": "forbidden path"})
+					return
+				}
+				info, statErr := os.Stat(target)
+				if statErr != nil || info.IsDir() {
+					c.JSON(http.StatusNotFound, gin.H{"error": "artifact not found"})
+					return
+				}
+				c.Header("X-Content-Type-Options", "nosniff")
+				c.File(target)
+			})
+		}
+	}
+
+	if webDir := strings.TrimSpace(s.cfg.WebDistDir); webDir != "" {
+		absWeb, err := filepath.Abs(webDir)
+		if err == nil {
+			if info, statErr := os.Stat(filepath.Join(absWeb, "index.html")); statErr == nil && !info.IsDir() {
+				r.NoRoute(func(c *gin.Context) {
+					reqPath := c.Request.URL.Path
+					if strings.HasPrefix(reqPath, "/api/") || reqPath == "/api" ||
+						strings.HasPrefix(reqPath, "/downloads/") || reqPath == "/downloads" ||
+						strings.HasPrefix(reqPath, "/deploy/") || reqPath == "/deploy" {
+						c.JSON(http.StatusNotFound, gin.H{"error": "not found"})
+						return
+					}
+					if c.Request.Method != http.MethodGet && c.Request.Method != http.MethodHead {
+						c.JSON(http.StatusNotFound, gin.H{"error": "not found"})
+						return
+					}
+					cleanRel := strings.TrimPrefix(filepath.Clean("/"+reqPath), "/")
+					if cleanRel != "" && cleanRel != "." {
+						candidate := filepath.Join(absWeb, cleanRel)
+						if strings.HasPrefix(candidate, absWeb+string(filepath.Separator)) {
+							if st, err := os.Stat(candidate); err == nil && !st.IsDir() {
+								c.File(candidate)
+								return
+							}
+						}
+					}
+					c.Header("Cache-Control", "no-cache")
+					c.File(filepath.Join(absWeb, "index.html"))
+				})
+			}
+		}
+	}
 }
 
 func corsMiddleware() gin.HandlerFunc {

@@ -25,9 +25,13 @@ type Config struct {
 	NginxReloadToken  string // Shared secret for Nginx reload hook
 	NginxVerifyAddr   string // Live Nginx TLS address for post-reload certificate verification (e.g. web:443)
 	TrustedProxies    string // Comma-separated trusted proxy IPs/CIDRs (default loopback only)
-	CenterVersion     string // Current center version (e.g. v1.4.0)
+	CenterVersion     string // Current center version (e.g. v0.1.1)
 	DownloadsDir      string // Directory containing ops-agent-linux-{amd64,arm64} and .sha256
 	UpgradeDir        string // Directory for staged center upgrade bundles
+	WebDistDir        string // Optional built frontend dist dir for native zero-Docker serving
+	AgentScriptPath   string // Optional path to install-agent.sh for native /deploy/install-agent.sh serving
+	TLSEnable         bool   // Native HTTPS mode (serves TLS directly from SSLDir without Docker/Nginx)
+	HTTPRedirectAddr  string // Optional HTTP->HTTPS redirect listener (e.g. :80) in native TLS mode
 	MetricsKeepDays   int
 	OfflineThreshold  int // seconds before marking node offline
 	DefaultAdminUser  string
@@ -124,9 +128,13 @@ func Load() *Config {
 		NginxReloadToken:  strings.TrimSpace(getEnv("OPS_NGINX_RELOAD_TOKEN", "")),
 		NginxVerifyAddr:   strings.TrimSpace(getEnv("OPS_NGINX_VERIFY_ADDR", "")),
 		TrustedProxies:    strings.TrimSpace(getEnv("OPS_TRUSTED_PROXIES", "127.0.0.1,::1")),
-		CenterVersion:     strings.TrimSpace(getEnv("OPS_CENTER_VERSION", "v0.1.0")),
+		CenterVersion:     strings.TrimSpace(getEnv("OPS_CENTER_VERSION", "v0.1.1")),
 		DownloadsDir:      getEnv("OPS_DOWNLOADS_DIR", filepath.Join(dataDir, "downloads")),
 		UpgradeDir:        getEnv("OPS_UPGRADE_DIR", filepath.Join(dataDir, "upgrades")),
+		WebDistDir:        strings.TrimSpace(getEnv("OPS_WEB_DIR", "")),
+		AgentScriptPath:   strings.TrimSpace(getEnv("OPS_AGENT_SCRIPT_PATH", "")),
+		TLSEnable:         getEnvBool("OPS_TLS_ENABLE", false),
+		HTTPRedirectAddr:  strings.TrimSpace(getEnv("OPS_HTTP_REDIRECT_ADDR", "")),
 		MetricsKeepDays:   getEnvInt("OPS_METRICS_KEEP_DAYS", 7),
 		OfflineThreshold:  getEnvInt("OPS_OFFLINE_THRESHOLD", 45),
 		DefaultAdminUser:  getEnv("OPS_ADMIN_USER", "admin"),
@@ -150,4 +158,16 @@ func getEnvInt(key string, fallback int) int {
 		}
 	}
 	return fallback
+}
+
+func getEnvBool(key string, fallback bool) bool {
+	v := strings.ToLower(strings.TrimSpace(os.Getenv(key)))
+	switch v {
+	case "1", "true", "yes", "on":
+		return true
+	case "0", "false", "no", "off":
+		return false
+	default:
+		return fallback
+	}
 }

@@ -40,7 +40,7 @@ export const SystemUpgradePanel: React.FC<SystemUpgradePanelProps> = ({ isLiveMo
 
   // Target nodes rolling upgrade state
   const [selectedNodeIds, setSelectedNodeIds] = useState<number[]>([]);
-  const [targetVersion, setTargetVersion] = useState('v0.1.0');
+  const [targetVersion, setTargetVersion] = useState('v0.1.1');
   const [shaAmd64, setShaAmd64] = useState('');
   const [shaArm64, setShaArm64] = useState('');
   const [nodeTotp, setNodeTotp] = useState('');

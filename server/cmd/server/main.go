@@ -2,7 +2,14 @@ package main
 
 import (
 	"context"
+	"crypto/tls"
+	"fmt"
 	"log"
+	"net"
+	"net/http"
+	"path/filepath"
+	"strings"
+	"sync"
 	"time"
 
 	"ops-monitor/server/internal/alert"
@@ -12,6 +19,70 @@ import (
 	"ops-monitor/server/internal/scheduler"
 	"ops-monitor/server/internal/ws"
 )
+
+type liveCertReloader struct {
+	certPath string
+	keyPath  string
+	mu       sync.RWMutex
+	cert     *tls.Certificate
+}
+
+func newLiveCertReloader(certPath, keyPath string) (*liveCertReloader, error) {
+	r := &liveCertReloader{certPath: certPath, keyPath: keyPath}
+	if err := r.Reload(context.Background()); err != nil {
+		return nil, err
+	}
+	return r, nil
+}
+
+func (r *liveCertReloader) Reload(_ context.Context) error {
+	cert, err := tls.LoadX509KeyPair(r.certPath, r.keyPath)
+	if err != nil {
+		return fmt.Errorf("failed to load TLS certificate (%s): %w", r.certPath, err)
+	}
+	r.mu.Lock()
+	r.cert = &cert
+	r.mu.Unlock()
+	log.Printf("[TLS] Native HTTPS certificate reloaded from %s", r.certPath)
+	return nil
+}
+
+func (r *liveCertReloader) GetCertificate(_ *tls.ClientHelloInfo) (*tls.Certificate, error) {
+	r.mu.RLock()
+	defer r.mu.RUnlock()
+	if r.cert == nil {
+		return nil, fmt.Errorf("TLS certificate not loaded")
+	}
+	return r.cert, nil
+}
+
+func startHTTPRedirectServer(listenAddr, publicBaseURL string) {
+	if strings.TrimSpace(listenAddr) == "" {
+		return
+	}
+	go func() {
+		srv := &http.Server{
+			Addr:              listenAddr,
+			ReadHeaderTimeout: 10 * time.Second,
+			Handler: http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				host := r.Host
+				if host == "" {
+					host = strings.TrimPrefix(strings.TrimPrefix(publicBaseURL, "https://"), "http://")
+					host = strings.Split(host, "/")[0]
+				}
+				if h, _, err := net.SplitHostPort(host); err == nil {
+					host = h
+				}
+				target := "https://" + host + r.URL.RequestURI()
+				http.Redirect(w, r, target, http.StatusMovedPermanently)
+			}),
+		}
+		log.Printf("[SERVER] HTTP -> HTTPS redirector listening on %s", listenAddr)
+		if err := srv.ListenAndServe(); err != nil && err != http.ErrServerClosed {
+			log.Printf("[WARN] HTTP redirector on %s stopped: %v", listenAddr, err)
+		}
+	}()
+}
 
 func main() {
 	cfg := config.Load()
@@ -31,6 +102,35 @@ func main() {
 		srv.TLSManager().CheckAndAutoRenew(ctx)
 	})
 	sched.Start()
+
+	if cfg.TLSEnable {
+		certPath := filepath.Join(cfg.SSLDir, "server.crt")
+		keyPath := filepath.Join(cfg.SSLDir, "server.key")
+		reloader, err := newLiveCertReloader(certPath, keyPath)
+		if err != nil {
+			log.Fatalf("[FATAL] native TLS enabled but failed to load cert/key: %v", err)
+		}
+		// Wire native in-process TLS reload so SSL Panel (ACME / Upload / Self-Signed / Rollback)
+		// takes effect immediately without Nginx or Docker.
+		srv.TLSManager().ReloadFn = reloader.Reload
+
+		startHTTPRedirectServer(cfg.HTTPRedirectAddr, cfg.PublicBaseURL)
+
+		httpSrv := &http.Server{
+			Addr:              cfg.ListenAddr,
+			Handler:           srv.Router(),
+			ReadHeaderTimeout: 15 * time.Second,
+			TLSConfig: &tls.Config{
+				MinVersion:     tls.VersionTLS12,
+				GetCertificate: reloader.GetCertificate,
+			},
+		}
+		log.Printf("[SERVER] Ops Monitor Center (Native HTTPS) listening on %s", cfg.ListenAddr)
+		if err := httpSrv.ListenAndServeTLS("", ""); err != nil && err != http.ErrServerClosed {
+			log.Fatalf("[FATAL] native TLS server exited: %v", err)
+		}
+		return
+	}
 
 	log.Printf("[SERVER] Ops Monitor Center listening on %s", cfg.ListenAddr)
 	if err := srv.Router().Run(cfg.ListenAddr); err != nil {
