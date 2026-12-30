@@ -538,11 +538,22 @@ func (s *Server) handleSendLoginSMS(c *gin.Context) {
 		return
 	}
 
+	// Check whether ANY OTP delivery channel (SMS Gateway, legacy AlertChannel SMS, or SMTP) has been initialized in DB
+	var smsCount int64
+	s.db.Model(&model.AlertChannel{}).Where("type = ? AND enabled = ?", "tencent_sms", true).Count(&smsCount)
+	smsGatewayCfg, hasSMSGateway := s.getSMSGatewayConfig()
+	smsGatewayEnabled := hasSMSGateway && smsGatewayCfg.Enabled
+	var mailCfgCheck model.EmailReportConfig
+	emailConfigured := s.db.First(&mailCfgCheck).Error == nil && strings.TrimSpace(mailCfgCheck.SMTPHost) != ""
+	anyChannelInitialized := smsCount > 0 || smsGatewayEnabled || emailConfigured
+
 	s.loginMu.Lock()
-	if prev, exists := s.smsCodes[user.Username]; exists && now.Sub(prev.sentAt) < 60*time.Second {
-		s.loginMu.Unlock()
-		c.JSON(http.StatusTooManyRequests, gin.H{"error": "短信发送过于频繁，请 60 秒后重试"})
-		return
+	if anyChannelInitialized {
+		if prev, exists := s.smsCodes[user.Username]; exists && now.Sub(prev.sentAt) < 60*time.Second {
+			s.loginMu.Unlock()
+			c.JSON(http.StatusTooManyRequests, gin.H{"error": "验证码发送过于频繁，请 60 秒后重试"})
+			return
+		}
 	}
 	hexTok := crypto.GenerateRandomToken(4)
 	var num uint32
@@ -569,15 +580,6 @@ func (s *Server) handleSendLoginSMS(c *gin.Context) {
 	delivered := false
 	channelConfigured := false
 	bootstrapMode := false
-
-	// Check whether ANY OTP delivery channel (SMS Gateway, legacy AlertChannel SMS, or SMTP) has been initialized in DB
-	var smsCount int64
-	s.db.Model(&model.AlertChannel{}).Where("type = ? AND enabled = ?", "tencent_sms", true).Count(&smsCount)
-	smsGatewayCfg, hasSMSGateway := s.getSMSGatewayConfig()
-	smsGatewayEnabled := hasSMSGateway && smsGatewayCfg.Enabled
-	var mailCfgCheck model.EmailReportConfig
-	emailConfigured := s.db.First(&mailCfgCheck).Error == nil && strings.TrimSpace(mailCfgCheck.SMTPHost) != ""
-	anyChannelInitialized := smsCount > 0 || smsGatewayEnabled || emailConfigured
 
 	if channel == "email" {
 		if emailConfigured {
