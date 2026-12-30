@@ -169,7 +169,9 @@ sha256_file() {
   fi
 }
 
-# 0. 可视化交互式模式选择（当用户未显式传入 --native / --docker / --mode 且存在终端时弹出）
+# 0. 可视化交互式安装向导（部署模式 + 数据库引擎；支持 curl | sudo bash 通过 /dev/tty 交互）
+DB_MODE_INPUT=""
+EXT_DB_DSN=""
 if [[ "$PREPARE_ONLY" -eq 1 && "$MODE_EXPLICIT" -eq 0 ]]; then
   INSTALL_MODE="docker"
 elif [[ "$MODE_EXPLICIT" -eq 0 ]]; then
@@ -178,7 +180,7 @@ elif [[ "$MODE_EXPLICIT" -eq 0 ]]; then
     echo "========================================================================" > /dev/tty
     printf "\033[1;36m  AegisOps 海滩云卫 · 中心端安装向导\033[0m\n" > /dev/tty
     echo "========================================================================" > /dev/tty
-    echo "  请选择部署方式：" > /dev/tty
+    echo "  [步骤 1/2] 请选择部署方式：" > /dev/tty
     echo "    1) 裸机极速安装 (推荐) — 零依赖单二进制 + systemd + 原生 HTTPS（不强制 Docker，内存 ~40MB）" > /dev/tty
     echo "    2) Docker Compose 部署 — 容器隔离编排（适合已有 Docker 或需要内置 MySQL/PostgreSQL）" > /dev/tty
     echo "========================================================================" > /dev/tty
@@ -193,6 +195,76 @@ elif [[ "$MODE_EXPLICIT" -eq 0 ]]; then
     ok "已选择部署模式：${INSTALL_MODE}"
   else
     INSTALL_MODE="native"
+  fi
+fi
+
+# 交互式选择数据库引擎（仅在未通过 --db-profile / AEGIS_DB_PROFILE 指定且为交互终端时弹出）
+if [[ "$PREPARE_ONLY" -ne 1 && -z "$DB_PROFILE" && -r /dev/tty && -w /dev/tty ]]; then
+  echo "" > /dev/tty
+  echo "------------------------------------------------------------------------" > /dev/tty
+  echo "  [步骤 2/2] 请选择数据库引擎：" > /dev/tty
+  echo "    1) SQLite WAL (默认推荐) — 零配置单文件，免运维，适合中小型节点集群" > /dev/tty
+  echo "    2) MySQL 8              — 支持连接已有外部 MySQL 或 Docker 内置新建" > /dev/tty
+  echo "    3) PostgreSQL 16        — 支持连接已有外部 PostgreSQL 或 Docker 内置新建" > /dev/tty
+  echo "------------------------------------------------------------------------" > /dev/tty
+  printf "  请输入编号 [1-3，直接回车默认 1]: " > /dev/tty
+  DB_CHOICE=""
+  read -r DB_CHOICE < /dev/tty || true
+  case "${DB_CHOICE:-1}" in
+    2|mysql|MySQL|MYSQL) DB_PROFILE="mysql" ;;
+    3|postgres|pgsql|PostgreSQL|PG) DB_PROFILE="postgres" ;;
+    1|sqlite|SQLite|"") DB_PROFILE="sqlite" ;;
+    *) warn "未识别选项 '${DB_CHOICE}'，默认使用 SQLite WAL。"; DB_PROFILE="sqlite" ;;
+  esac
+
+  if [[ "$DB_PROFILE" == "mysql" || "$DB_PROFILE" == "postgres" ]]; then
+    if [[ "$INSTALL_MODE" == "docker" ]]; then
+      echo "  请选择 ${DB_PROFILE} 来源：" > /dev/tty
+      echo "    1) Docker 自动新建内置 ${DB_PROFILE} 容器 (推荐)" > /dev/tty
+      echo "    2) 连接已有外部 ${DB_PROFILE} 数据库" > /dev/tty
+      printf "  请输入编号 [1-2，直接回车默认 1]: " > /dev/tty
+      DB_SRC_CHOICE=""
+      read -r DB_SRC_CHOICE < /dev/tty || true
+      if [[ "${DB_SRC_CHOICE:-1}" == "2" ]]; then
+        DB_MODE_INPUT="existing"
+      else
+        DB_MODE_INPUT="create"
+      fi
+    else
+      info "裸机模式下将连接已有外部 ${DB_PROFILE} 数据库（如需自动拉起内置数据库容器，可选择 Docker 模式）。"
+      DB_MODE_INPUT="existing"
+    fi
+
+    if [[ "$DB_MODE_INPUT" == "existing" ]]; then
+      DEFAULT_DB_PORT="3306"
+      [[ "$DB_PROFILE" == "postgres" ]] && DEFAULT_DB_PORT="5432"
+      printf "  请输入 ${DB_PROFILE} 主机地址 [默认 127.0.0.1]: " > /dev/tty
+      read -r EXT_HOST < /dev/tty || true
+      EXT_HOST="${EXT_HOST:-127.0.0.1}"
+      printf "  请输入端口 [默认 ${DEFAULT_DB_PORT}]: " > /dev/tty
+      read -r EXT_PORT < /dev/tty || true
+      EXT_PORT="${EXT_PORT:-$DEFAULT_DB_PORT}"
+      printf "  请输入数据库名 [默认 ops_monitor]: " > /dev/tty
+      read -r EXT_NAME < /dev/tty || true
+      EXT_NAME="${EXT_NAME:-ops_monitor}"
+      printf "  请输入用户名 [默认 ops_monitor]: " > /dev/tty
+      read -r EXT_USER < /dev/tty || true
+      EXT_USER="${EXT_USER:-ops_monitor}"
+      printf "  请输入数据库密码 (输入时不回显): " > /dev/tty
+      read -rs EXT_PASS < /dev/tty || true
+      echo "" > /dev/tty
+      if [[ "$DB_PROFILE" == "mysql" ]]; then
+        EXT_DB_DSN="${EXT_USER}:${EXT_PASS}@tcp(${EXT_HOST}:${EXT_PORT})/${EXT_NAME}?charset=utf8mb4&parseTime=True&loc=Local"
+      else
+        EXT_DB_DSN="host=${EXT_HOST} user=${EXT_USER} password=${EXT_PASS} dbname=${EXT_NAME} port=${EXT_PORT} sslmode=disable TimeZone=Asia/Shanghai"
+      fi
+      ok "已配置外部 ${DB_PROFILE} 连接 (${EXT_HOST}:${EXT_PORT}/${EXT_NAME})"
+    else
+      ok "已选择 Docker 自动新建内置 ${DB_PROFILE} 容器"
+    fi
+  else
+    DB_MODE_INPUT="create"
+    ok "已选择数据库引擎：SQLite WAL"
   fi
 fi
 
@@ -395,11 +467,17 @@ fi
 
 if [[ "$INSTALL_MODE" == "native" ]]; then
   mkdir -p -m 700 "$WORK_DIR/data" "$WORK_DIR/data/upgrades" "$WORK_DIR/downloads" "$WORK_DIR/deploy/ssl"
-  EXISTING_DRIVER="$(read_env_val "OPS_DB_DRIVER" "$ENV_FILE")"
-  if [[ -z "$EXISTING_DRIVER" || "$EXISTING_DRIVER" == "sqlite" ]]; then
-    set_env_val "OPS_DB_MODE" "create" "$ENV_FILE"
-    set_env_val "OPS_DB_DRIVER" "sqlite" "$ENV_FILE"
-    set_env_val "OPS_DB_DSN" "${WORK_DIR}/data/aegisops.db" "$ENV_FILE"
+  if [[ "$DB_MODE_INPUT" == "existing" && -n "$EXT_DB_DSN" ]]; then
+    set_env_val "OPS_DB_MODE" "existing" "$ENV_FILE"
+    set_env_val "OPS_DB_DRIVER" "$DB_PROFILE" "$ENV_FILE"
+    set_env_val "OPS_DB_DSN" "$EXT_DB_DSN" "$ENV_FILE"
+  else
+    EXISTING_DRIVER="$(read_env_val "OPS_DB_DRIVER" "$ENV_FILE")"
+    if [[ -z "$EXISTING_DRIVER" || "$EXISTING_DRIVER" == "sqlite" || "$DB_PROFILE" == "sqlite" ]]; then
+      set_env_val "OPS_DB_MODE" "create" "$ENV_FILE"
+      set_env_val "OPS_DB_DRIVER" "sqlite" "$ENV_FILE"
+      set_env_val "OPS_DB_DSN" "${WORK_DIR}/data/aegisops.db" "$ENV_FILE"
+    fi
   fi
   set_env_val "OPS_TLS_ENABLE" "true" "$ENV_FILE"
   set_env_val "OPS_LISTEN_ADDR" ":${HTTPS_PORT}" "$ENV_FILE"
@@ -418,46 +496,52 @@ if [[ "$INSTALL_MODE" == "native" ]]; then
 else
   set_env_val "OPS_HTTP_PORT" "${HTTP_PORT:-80}" "$ENV_FILE"
   set_env_val "OPS_HTTPS_PORT" "${HTTPS_PORT:-443}" "$ENV_FILE"
-  case "$DB_PROFILE" in
-    "")
-      EXISTING_DRIVER="$(read_env_val "OPS_DB_DRIVER" "$ENV_FILE")"
-      if [[ -z "$EXISTING_DRIVER" ]]; then
+  if [[ "$DB_MODE_INPUT" == "existing" && -n "$EXT_DB_DSN" ]]; then
+    set_env_val "OPS_DB_MODE" "existing" "$ENV_FILE"
+    set_env_val "OPS_DB_DRIVER" "$DB_PROFILE" "$ENV_FILE"
+    set_env_val "OPS_DB_DSN" "$EXT_DB_DSN" "$ENV_FILE"
+  else
+    case "$DB_PROFILE" in
+      "")
+        EXISTING_DRIVER="$(read_env_val "OPS_DB_DRIVER" "$ENV_FILE")"
+        if [[ -z "$EXISTING_DRIVER" ]]; then
+          set_env_val "OPS_DB_MODE" "create" "$ENV_FILE"
+          set_env_val "OPS_DB_DRIVER" "sqlite" "$ENV_FILE"
+          set_env_val "OPS_DB_DSN" "/data/aegisops.db" "$ENV_FILE"
+        else
+          info "未指定 AEGIS_DB_PROFILE，保留现有数据库配置: OPS_DB_DRIVER=${EXISTING_DRIVER}"
+        fi
+        ;;
+      "sqlite")
         set_env_val "OPS_DB_MODE" "create" "$ENV_FILE"
         set_env_val "OPS_DB_DRIVER" "sqlite" "$ENV_FILE"
         set_env_val "OPS_DB_DSN" "/data/aegisops.db" "$ENV_FILE"
-      else
-        info "未指定 AEGIS_DB_PROFILE，保留现有数据库配置: OPS_DB_DRIVER=${EXISTING_DRIVER}"
-      fi
-      ;;
-    "sqlite")
-      set_env_val "OPS_DB_MODE" "create" "$ENV_FILE"
-      set_env_val "OPS_DB_DRIVER" "sqlite" "$ENV_FILE"
-      set_env_val "OPS_DB_DSN" "/data/aegisops.db" "$ENV_FILE"
-      ;;
-    "mysql")
-      MYSQL_PW="$(read_env_val "MYSQL_PASSWORD" "$ENV_FILE")"
-      MYSQL_DB="$(read_env_val "MYSQL_DATABASE" "$ENV_FILE")"
-      MYSQL_USR="$(read_env_val "MYSQL_USER" "$ENV_FILE")"
-      MYSQL_DB="${MYSQL_DB:-ops_monitor}"
-      MYSQL_USR="${MYSQL_USR:-ops_monitor}"
-      set_env_val "OPS_DB_MODE" "create" "$ENV_FILE"
-      set_env_val "OPS_DB_DRIVER" "mysql" "$ENV_FILE"
-      set_env_val "OPS_DB_DSN" "${MYSQL_USR}:${MYSQL_PW}@tcp(mysql:3306)/${MYSQL_DB}?charset=utf8mb4&parseTime=True&loc=Local" "$ENV_FILE"
-      ;;
-    "postgres")
-      PG_PW="$(read_env_val "PG_PASSWORD" "$ENV_FILE")"
-      PG_DB="$(read_env_val "PG_DATABASE" "$ENV_FILE")"
-      PG_USR="$(read_env_val "PG_USER" "$ENV_FILE")"
-      PG_DB="${PG_DB:-ops_monitor}"
-      PG_USR="${PG_USR:-ops_monitor}"
-      set_env_val "OPS_DB_MODE" "create" "$ENV_FILE"
-      set_env_val "OPS_DB_DRIVER" "postgres" "$ENV_FILE"
-      set_env_val "OPS_DB_DSN" "host=postgres user=${PG_USR} password=${PG_PW} dbname=${PG_DB} port=5432 sslmode=disable TimeZone=Asia/Shanghai" "$ENV_FILE"
-      ;;
-    *)
-      fatal "不支持的数据库配置 AEGIS_DB_PROFILE=${DB_PROFILE}（支持留空/sqlite、mysql、postgres）。"
-      ;;
-  esac
+        ;;
+      "mysql")
+        MYSQL_PW="$(read_env_val "MYSQL_PASSWORD" "$ENV_FILE")"
+        MYSQL_DB="$(read_env_val "MYSQL_DATABASE" "$ENV_FILE")"
+        MYSQL_USR="$(read_env_val "MYSQL_USER" "$ENV_FILE")"
+        MYSQL_DB="${MYSQL_DB:-ops_monitor}"
+        MYSQL_USR="${MYSQL_USR:-ops_monitor}"
+        set_env_val "OPS_DB_MODE" "create" "$ENV_FILE"
+        set_env_val "OPS_DB_DRIVER" "mysql" "$ENV_FILE"
+        set_env_val "OPS_DB_DSN" "${MYSQL_USR}:${MYSQL_PW}@tcp(mysql:3306)/${MYSQL_DB}?charset=utf8mb4&parseTime=True&loc=Local" "$ENV_FILE"
+        ;;
+      "postgres")
+        PG_PW="$(read_env_val "PG_PASSWORD" "$ENV_FILE")"
+        PG_DB="$(read_env_val "PG_DATABASE" "$ENV_FILE")"
+        PG_USR="$(read_env_val "PG_USER" "$ENV_FILE")"
+        PG_DB="${PG_DB:-ops_monitor}"
+        PG_USR="${PG_USR:-ops_monitor}"
+        set_env_val "OPS_DB_MODE" "create" "$ENV_FILE"
+        set_env_val "OPS_DB_DRIVER" "postgres" "$ENV_FILE"
+        set_env_val "OPS_DB_DSN" "host=postgres user=${PG_USR} password=${PG_PW} dbname=${PG_DB} port=5432 sslmode=disable TimeZone=Asia/Shanghai" "$ENV_FILE"
+        ;;
+      *)
+        fatal "不支持的数据库配置 AEGIS_DB_PROFILE=${DB_PROFILE}（支持留空/sqlite、mysql、postgres）。"
+        ;;
+    esac
+  fi
 fi
 
 EFFECTIVE_PUBLIC_URL="$(read_env_val "OPS_PUBLIC_URL" "$ENV_FILE")"
