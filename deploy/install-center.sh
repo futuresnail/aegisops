@@ -204,8 +204,8 @@ if [[ "$PREPARE_ONLY" -ne 1 && -z "$DB_PROFILE" && -r /dev/tty && -w /dev/tty ]]
   echo "------------------------------------------------------------------------" > /dev/tty
   echo "  [步骤 2/2] 请选择数据库引擎：" > /dev/tty
   echo "    1) SQLite WAL (默认推荐，支持登录时手动切换) — 零配置单文件，免运维" > /dev/tty
-  echo "    2) MySQL 8              — 支持连接已有外部 MySQL 或 Docker 内置新建" > /dev/tty
-  echo "    3) PostgreSQL 16        — 支持连接已有外部 PostgreSQL 或 Docker 内置新建" > /dev/tty
+  echo "    2) MySQL (5.7 / 8.0)    — 支持连接已有外部 MySQL 5.7+/8.0/MariaDB 或 Docker 内置新建" > /dev/tty
+  echo "    3) PostgreSQL (12–16)   — 支持连接已有外部 PostgreSQL 或 Docker 内置新建" > /dev/tty
   echo "------------------------------------------------------------------------" > /dev/tty
   printf "  请输入编号 [1-3，直接回车默认 1]: " > /dev/tty
   DB_CHOICE=""
