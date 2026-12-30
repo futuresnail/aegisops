@@ -44,7 +44,7 @@ import {
   INITIAL_FAILOVER_POLICIES,
   INITIAL_MANAGED_DOMAINS,
 } from './data/dnsMockData';
-import { DNSAccountItem, DNSChangeItem, ManagedDomainItem } from './lib/dnsEngine';
+import { DNSAccountItem, DNSChangeItem, DNSRecordItem, ManagedDomainItem } from './lib/dnsEngine';
 import {
   DomainSSLOnboardingStatus,
   apiFetch,
@@ -216,7 +216,33 @@ export default function App() {
       setAlertChannels((rawChannels ?? []).map(mapAlertChannel));
       setAuditLogs((rawAudit ?? []).map(mapAuditLog));
       setDnsAccounts((rawDnsAccts ?? []).map(mapDNSAccount));
-      setManagedDomains((rawDomains ?? []).map((d) => mapManagedDomain(d)));
+      const domainRows = rawDomains ?? [];
+      const domainWithRecords = await Promise.all(
+        domainRows.map(async (d) => {
+          const id = Number(d.id ?? 0);
+          let recs: DNSRecordItem[] = [];
+          if (id > 0) {
+            try {
+              const rawRecs = await apiFetch<Record<string, unknown>[]>(`/api/dns/domains/${id}/records`);
+              recs = (rawRecs ?? []).map((r) => ({
+                id: String(r.provider_record_id ?? r.id ?? ''),
+                rr: String(r.rr ?? '@'),
+                type: String(r.type ?? 'A') as DNSRecordItem['type'],
+                value: String(r.value ?? ''),
+                line: String(r.line ?? '默认'),
+                ttl: Number(r.ttl ?? 600),
+                enabled: r.enabled !== false,
+                proxied: Boolean(r.proxied),
+                remark: String(r.remark ?? ''),
+              }));
+            } catch {
+              recs = [];
+            }
+          }
+          return mapManagedDomain(d, recs);
+        }),
+      );
+      setManagedDomains(domainWithRecords);
       setDnsChanges((rawChanges ?? []).map(mapDNSChange));
       setDdosProfiles((rawDdos ?? []).map(mapDDoSProfile));
       setFailoverPolicies((rawFailover ?? []).map(mapFailoverPolicy));
@@ -1203,7 +1229,29 @@ export default function App() {
                 changes={dnsChanges}
                 ddosProfiles={ddosProfiles}
                 failoverPolicies={failoverPolicies}
-                onAddAccount={(acct, manualList) => {
+                onAddAccount={async (acct, manualList, credentials) => {
+                  if (isLiveMode && credentials?.secret) {
+                    try {
+                      await apiFetch('/api/dns/accounts', {
+                        method: 'POST',
+                        body: JSON.stringify({
+                          alias: acct.alias,
+                          provider: acct.provider,
+                          discovery_mode: acct.discoveryMode,
+                          manual_domains: acct.manualDomains,
+                          access_key_id: credentials.accessKeyId,
+                          secret: credentials.secret,
+                          read_only_only: acct.readOnlyOnly,
+                        }),
+                      });
+                      await refreshLiveClusterData();
+                      showToast(`已保存 DNS 账号「${acct.alias}」并完成云端同步`);
+                      return;
+                    } catch (err) {
+                      showToast(`保存 DNS 账号失败：${err instanceof Error ? err.message : '请求失败'}`);
+                      return;
+                    }
+                  }
                   setDnsAccounts((prev) => [...prev, acct]);
                   if (manualList && manualList.length > 0) {
                     const added: ManagedDomainItem[] = manualList.map((dn, idx) => ({
@@ -1234,15 +1282,26 @@ export default function App() {
                       action: 'dns_account_create',
                       target: acct.alias,
                       clientIp,
-                      detail: `添加只读 DNS 账号 ${acct.alias} (${acct.provider})`,
+                      detail: `添加 DNS 账号 ${acct.alias} (${acct.provider})`,
                       createdAt: nowString(),
                     },
                     ...prev,
                   ]);
-                  showToast(`已添加只读 DNS 账号「${acct.alias}」`);
+                  showToast(`已添加 DNS 账号「${acct.alias}」`);
                 }}
-                onSyncDomain={(domainId) => {
+                onSyncDomain={async (domainId) => {
                   const target = managedDomains.find((d) => d.id === domainId);
+                  if (isLiveMode) {
+                    try {
+                      await apiFetch(`/api/dns/domains/${domainId}/sync`, { method: 'POST' });
+                      await refreshLiveClusterData();
+                      showToast(`已完成 ${target?.domainName ?? '域名'} 真实云端解析同步`);
+                      return;
+                    } catch (err) {
+                      showToast(`同步失败：${err instanceof Error ? err.message : '请求失败'}`);
+                      return;
+                    }
+                  }
                   const ts = nowString();
                   setManagedDomains((prev) =>
                     prev.map((d) => (d.id === domainId ? { ...d, syncStatus: 'ok', lastSuccessSyncAt: ts } : d)),
@@ -1263,8 +1322,33 @@ export default function App() {
                     showToast(`已完成 ${target.domainName} 解析同步`);
                   }
                 }}
-                onSaveRecord={(domainId, record, isEdit) => {
+                onSaveRecord={async (domainId, record, isEdit) => {
                   const dom = managedDomains.find((d) => d.id === domainId);
+                  if (isLiveMode) {
+                    try {
+                      const path = isEdit
+                        ? `/api/dns/domains/${domainId}/records/${encodeURIComponent(record.id)}`
+                        : `/api/dns/domains/${domainId}/records`;
+                      await apiFetch(path, {
+                        method: isEdit ? 'PUT' : 'POST',
+                        body: JSON.stringify({
+                          rr: record.rr,
+                          type: record.type,
+                          value: record.value,
+                          line: record.line || '默认',
+                          ttl: record.ttl || 600,
+                          proxied: Boolean(record.proxied),
+                          remark: record.remark || '',
+                        }),
+                      });
+                      await refreshLiveClusterData();
+                      showToast(`${isEdit ? '已更新' : '已新增'}真实云端解析 ${record.rr}.${dom?.domainName ?? ''}`);
+                      return;
+                    } catch (err) {
+                      showToast(`保存解析失败：${err instanceof Error ? err.message : '请求失败'}`);
+                      return;
+                    }
+                  }
                   setManagedDomains((prev) =>
                     prev.map((d) => {
                       if (d.id !== domainId) return d;
@@ -1305,8 +1389,21 @@ export default function App() {
                   );
                   showToast('已切换解析记录启停状态');
                 }}
-                onDeleteRecord={(domainId, recordId) => {
+                onDeleteRecord={async (domainId, recordId) => {
                   const dom = managedDomains.find((d) => d.id === domainId);
+                  if (isLiveMode) {
+                    try {
+                      await apiFetch(`/api/dns/domains/${domainId}/records/${encodeURIComponent(recordId)}`, {
+                        method: 'DELETE',
+                      });
+                      await refreshLiveClusterData();
+                      showToast('已删除真实云端解析记录');
+                      return;
+                    } catch (err) {
+                      showToast(`删除解析失败：${err instanceof Error ? err.message : '请求失败'}`);
+                      return;
+                    }
+                  }
                   const rec = dom?.records.find((r) => r.id === recordId);
                   setManagedDomains((prev) =>
                     prev.map((d) =>

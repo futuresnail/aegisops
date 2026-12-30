@@ -45,7 +45,11 @@ interface DomainsPageProps {
   changes: DNSChangeItem[];
   ddosProfiles: DDoSProfileItem[];
   failoverPolicies: FailoverDrillPolicy[];
-  onAddAccount: (acct: DNSAccountItem, manualDomains?: string[]) => void;
+  onAddAccount: (
+    acct: DNSAccountItem,
+    manualDomains?: string[],
+    credentials?: { accessKeyId: string; secret: string },
+  ) => void | Promise<void>;
   onSyncDomain: (domainId: number) => void;
   onSaveRecord: (domainId: number, record: DNSRecordItem, isEdit: boolean) => void;
   onToggleRecord: (domainId: number, recordId: string) => void;
@@ -272,7 +276,10 @@ export const DomainsPage: React.FC<DomainsPageProps> = ({
             .map((s) => s.trim())
             .filter(Boolean)
         : [];
-    onAddAccount(created, manualList);
+    onAddAccount(created, manualList, {
+      accessKeyId: acctKeyId.trim(),
+      secret: acctSecret.trim(),
+    });
     // Immediately clear secret from memory (never stored in browser persistence)
     setAcctAlias('');
     setAcctKeyId('');

@@ -137,6 +137,33 @@ func (s *Server) handleCreateDNSAccount(c *gin.Context) {
 				SyncStatus: "pending",
 			})
 		}
+	} else if acct.DiscoveryMode == "auto" {
+		if prov, pErr := s.buildProvider(&acct); pErr == nil {
+			ctx, cancel := context.WithTimeout(c.Request.Context(), 10*time.Second)
+			defer cancel()
+			if page, lErr := prov.ListDomains(ctx, 1, 50); lErr == nil {
+				now := time.Now()
+				s.db.Model(&acct).Updates(map[string]any{"last_test_ok": true, "last_error": "", "last_sync_at": &now})
+				acct.LastTestOK = true
+				for _, item := range page.Items {
+					dn := strings.ToLower(strings.TrimSpace(item.DomainName))
+					if dn == "" {
+						continue
+					}
+					s.db.FirstOrCreate(&model.ManagedDomain{}, model.ManagedDomain{
+						AccountID:      acct.ID,
+						Provider:       acct.Provider,
+						DomainName:     dn,
+						ProviderZoneID: item.ZoneID,
+						SyncStatus:     "pending",
+					})
+				}
+			} else {
+				s.db.Model(&acct).Updates(map[string]any{"last_test_ok": false, "last_error": lErr.Error()})
+				acct.LastTestOK = false
+				acct.LastError = lErr.Error()
+			}
+		}
 	}
 
 	s.db.Create(&model.AuditLog{
@@ -144,7 +171,7 @@ func (s *Server) handleCreateDNSAccount(c *gin.Context) {
 		Action:   "dns_account_create",
 		Target:   acct.Alias,
 		ClientIP: s.clientIP(c),
-		Detail:   fmt.Sprintf("新增只读 DNS 账号 %s (%s, 发现模式=%s)", acct.Alias, acct.Provider, acct.DiscoveryMode),
+		Detail:   fmt.Sprintf("新增 DNS 账号 %s (%s, 发现模式=%s, 只读=%v)", acct.Alias, acct.Provider, acct.DiscoveryMode, acct.ReadOnlyOnly),
 	})
 	acct.AccessKeyID = dns.MaskKey(acct.AccessKeyID)
 	acct.SecretEnc = ""
