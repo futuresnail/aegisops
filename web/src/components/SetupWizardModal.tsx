@@ -196,7 +196,7 @@ sudo mysql -e "CREATE DATABASE ${dbName} CHARACTER SET utf8mb4; CREATE USER '${d
                 {([
                   ['sqlite', 'SQLite', '单文件零运维'],
                   ['postgres', 'PostgreSQL', '高并发推荐'],
-                  ['mysql', 'MySQL 8.0', '通用生产'],
+                  ['mysql', 'MySQL 5.7 / 8.0', '通用生产'],
                 ] as const).map(([key, title, desc]) => (
                   <button
                     type="button"

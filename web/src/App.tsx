@@ -267,7 +267,7 @@ export default function App() {
   const [showSetupWizard, setShowSetupWizard] = useState(false);
   const [onboardingStatus, setOnboardingStatus] = useState<DomainSSLOnboardingStatus | null>(null);
   const [settingsInitialTab, setSettingsInitialTab] = useState<'security' | 'tls' | 'upgrade' | 'messaging' | 'database' | 'preferences' | undefined>(undefined);
-  const [activeDbLabel, setActiveDbLabel] = useState('MySQL 8.0');
+  const [activeDbLabel, setActiveDbLabel] = useState('MySQL 5.7 / 8.0');
   const [autoReplaceDynamicIp, setAutoReplaceDynamicIp] = useState(true);
 
   // Quick-grant modal state (separated Service Mode vs Protocol/Port Mode, with target node selector)
@@ -886,7 +886,7 @@ export default function App() {
           open={showSetupWizard}
           onClose={() => setShowSetupWizard(false)}
           onSaved={(drv, mode) => {
-            const nameMap = { sqlite: 'SQLite WAL', postgres: 'PostgreSQL 16', mysql: 'MySQL 8.0' };
+            const nameMap = { sqlite: 'SQLite WAL', postgres: 'PostgreSQL 16', mysql: 'MySQL 5.7 / 8.0' };
             setActiveDbLabel(nameMap[drv]);
             showToast(`数据库向导已配置：${nameMap[drv]}（${mode === 'existing' ? '自由接入已有库' : '新建初始化'}）`);
           }}
@@ -1531,7 +1531,7 @@ export default function App() {
                 }}
                 onOpenSetupWizard={() => setShowSetupWizard(true)}
                 onApplyDbConfig={(drv, mode) => {
-                  const nameMap = { sqlite: 'SQLite WAL', postgres: 'PostgreSQL 16', mysql: 'MySQL 8.0' };
+                  const nameMap = { sqlite: 'SQLite WAL', postgres: 'PostgreSQL 16', mysql: 'MySQL 5.7 / 8.0' };
                   setActiveDbLabel(nameMap[drv]);
                   setAuditLogs((prev) => [
                     {
@@ -1844,7 +1844,7 @@ export default function App() {
         open={showSetupWizard}
         onClose={() => setShowSetupWizard(false)}
         onSaved={(drv, mode) => {
-          const nameMap = { sqlite: 'SQLite WAL', postgres: 'PostgreSQL 16', mysql: 'MySQL 8.0' };
+          const nameMap = { sqlite: 'SQLite WAL', postgres: 'PostgreSQL 16', mysql: 'MySQL 5.7 / 8.0' };
           setActiveDbLabel(nameMap[drv]);
           showToast(`数据库配置已更新：${nameMap[drv]}（${mode === 'existing' ? '自由接入已有库' : '新建初始化'}）`);
         }}

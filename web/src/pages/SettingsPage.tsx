@@ -837,7 +837,7 @@ export const SettingsPage: React.FC<SettingsPageProps> = ({
               <div>
                 <h2 className="text-sm font-semibold text-slate-900 dark:text-white">数据库引擎与连接配置</h2>
                 <p className="mt-0.5 text-xs text-slate-500 dark:text-slate-400">
-                  支持自由接入已有库或新建初始化，兼容 SQLite WAL / PostgreSQL / MySQL 8.0
+                  支持自由接入已有库或新建初始化，兼容 SQLite WAL / PostgreSQL / MySQL 5.7 / 8.0
                 </p>
               </div>
               <button
@@ -887,7 +887,7 @@ export const SettingsPage: React.FC<SettingsPageProps> = ({
                 [
                   { k: 'sqlite', label: 'SQLite WAL' },
                   { k: 'postgres', label: 'PostgreSQL 16' },
-                  { k: 'mysql', label: 'MySQL 8.0' },
+                  { k: 'mysql', label: 'MySQL 5.7 / 8.0' },
                 ] as const
               ).map((d) => (
                 <button
