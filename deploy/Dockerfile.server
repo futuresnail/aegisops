@@ -1,0 +1,15 @@
+FROM golang:1.22-alpine AS builder
+ENV GOPROXY=https://goproxy.cn,direct
+WORKDIR /src/server
+COPY server/go.mod ./
+RUN go mod download
+COPY server/ ./
+RUN go mod tidy -go=1.22 && CGO_ENABLED=0 GOOS=linux go build -ldflags="-s -w" -o /out/ops-server ./cmd/server
+
+FROM alpine:3.20
+RUN apk add --no-cache ca-certificates tzdata
+ENV TZ=Asia/Shanghai
+WORKDIR /app
+COPY --from=builder /out/ops-server /app/ops-server
+EXPOSE 8080
+ENTRYPOINT ["/app/ops-server"]

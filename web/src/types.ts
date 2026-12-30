@@ -1,0 +1,137 @@
+export type NavKey = 'overview' | 'nodes' | 'domains' | 'access' | 'backups' | 'alerts' | 'audit' | 'settings';
+export type ThemeMode = 'dark' | 'light';
+
+export interface ServiceProbe {
+  name: string;
+  port: number;
+  status: 'up' | 'down';
+  exposure: 'public' | 'restricted' | 'internal';
+}
+
+export interface ServerNode {
+  id: number;
+  name: string;
+  provider: '腾讯云' | '小厂商';
+  region: string;
+  roleTag: string;
+  publicIp: string;
+  privateIp: string;
+  sshPort: number;
+  gitSshPort: number;
+  protectedPortsJson?: string;
+  osInfo: string;
+  agentVersion: string;
+  status: 'online' | 'warning' | 'offline' | 'pending';
+  controlChannel?: 'ws' | 'https_poll' | 'offline';
+  controlConnected?: boolean;
+  lastMetricAt?: string;
+  lastHeartbeatAt?: string;
+  reconnectCount?: number;
+  rttMs?: number;
+  cpuUsage: number;
+  memUsage: number;
+  diskUsage: number;
+  load1: number;
+  netInKBps: number;
+  netOutKBps: number;
+  uptimeDays: number;
+  services: ServiceProbe[];
+  cpuHistory: number[];
+  memHistory: number[];
+}
+
+export interface ProtectedApp {
+  id: string;
+  label: string;
+  domain?: string;
+  port?: number;
+  builtin?: boolean;
+}
+
+export interface AccessGrant {
+  id: number;
+  ownerId: string;
+  ownerLabel: string;
+  grantType: 'dynamic' | 'manual_dynamic' | 'fixed_jenkins' | 'fixed_custom' | 'emergency' | 'invite';
+  ipAddress: string;
+  nodeScope: string;
+  services: string[];
+  rulesJson?: string;
+  policyVersion?: number;
+  status: 'active' | 'revoked' | 'expired';
+  syncStatus: 'synced' | 'applied' | 'partial_applied' | 'queued' | 'offline' | 'monitor_only' | 'partial_failed' | 'unsupported' | 'timeout' | 'pending' | 'partial';
+  expiresAt: string | null;
+  createdAt: string;
+  note: string;
+}
+
+export interface AccessInvite {
+  id: number;
+  code: string;
+  inviteeName: string;
+  inviteeEmail?: string;
+  emailSent?: boolean;
+  passcode: string;
+  nodeScope: string;
+  services: string[];
+  grantHours: number;
+  linkExpiresAt: string;
+  status: 'pending' | 'used' | 'revoked';
+  usedByIp?: string;
+  createdAt: string;
+}
+
+export interface BackupJob {
+  id: number;
+  nodeName: string;
+  provider: '腾讯云' | '小厂商';
+  name: string;
+  shortName: string;
+  backupType: 'MySQL' | '目录打包';
+  target: string;
+  cronExpr: string;
+  expectedBy: string;
+  bucket: string;
+  writeOnlyVerified: boolean;
+  wormEnabled: boolean;
+  lastStatus: 'healthy' | 'size_anomaly' | 'failed' | 'overdue';
+  lastRunAt: string;
+  lastValidPoint: string;
+  lastSizeMB: number;
+  sizeDeltaPct: number;
+  sha256: string;
+  durationSec: number;
+  sizeTrendMB: number[];
+}
+
+export interface AlertChannel {
+  id: number;
+  name: string;
+  type: 'wecom' | 'dingtalk' | 'feishu' | 'smtp' | 'tencent_sms';
+  severityScope: 'P1 严重告警' | 'P1 + P2 全部';
+  enabled: boolean;
+  lastTestOk: boolean;
+  endpointHint: string;
+}
+
+export interface AlertEvent {
+  id: number;
+  nodeName: string;
+  severity: 'P1' | 'P2';
+  category: 'security' | 'backup' | 'resource' | 'system';
+  title: string;
+  detail: string;
+  status: 'firing' | 'resolved';
+  notifiedBy: string[];
+  firedAt: string;
+}
+
+export interface AuditLog {
+  id: number;
+  actor: string;
+  action: string; // Supports all backend actions safely with fallback
+  target: string;
+  clientIp: string;
+  detail: string;
+  createdAt: string;
+}

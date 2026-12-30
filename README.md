@@ -1,0 +1,140 @@
+# AegisOps 海滩云卫 · 多云零信任运维与安全监控大盘
+
+[![License: GPL-3.0-only](https://img.shields.io/badge/License-GPL--3.0--only-blue.svg)](./LICENSE)
+![Go 1.22+](https://img.shields.io/badge/Go-1.22%2B-00ADD8?logo=go&logoColor=white)
+![React 18 + TypeScript](https://img.shields.io/badge/Frontend-React%2018%20%2B%20TypeScript-61DAFB?logo=react&logoColor=black)
+![Databases](https://img.shields.io/badge/DB-SQLite%20%7C%20PostgreSQL%20%7C%20MySQL-4479A1)
+![Repo Status](https://img.shields.io/badge/Repository-Private-64748b)
+
+> 面向中小团队与独立开发者的多云服务器安全运维控制台：专为协助抵御 AI 自动化暴力破解、降低勒索删改备份风险与治理多云资产失管而设计（在遵守最小权限与云端版本控制/WORM 等前提下提供分层防护）。
+
+![海滩云卫总览大盘，展示访问分布、资源趋势和待处理告警](docs/screenshots/overview.png)
+
+*本页截图均使用本地演示数据。* [获取社区版或咨询企业版](#版本与获取方式) · [系统架构](#系统架构) · [快速部署](#quick-start) · [贡献指南](./CONTRIBUTING.md) · [更新日志](./CHANGELOG.md)
+
+## 版本与获取方式
+
+本项目分为 **社区版（`GPL-3.0-only`）** 与 **企业版（独立商业授权）**，均由 **河北海滩科技发展有限公司** 维护与发行：
+
+### 1. 社区版（`GPL-3.0-only`）
+- **源码获取**：GitHub 仓库 [futuresnail/aegisops](https://github.com/futuresnail/aegisops)（当前处于**私有仓库**阶段，需联系仓库维护者 `@futuresnail` 申请访问权限后方可克隆与拉取）。
+- **本地部署入口**：获取源码后，可在项目根目录运行 [deploy/install-center.sh](./deploy/install-center.sh)（`sudo bash deploy/install-center.sh`）或使用 [deploy/docker-compose.yml](./deploy/docker-compose.yml) 启动中心端。
+- **合规商用与 GPL-3.0-only 许可边界**：
+  - **允许合规商用**：社区版允许在遵守 [GNU General Public License v3.0 (`GPL-3.0-only`)](./LICENSE) 条款的前提下用于个人、企业内部运维或商业场景。
+  - **内部自用与网络服务**　仅在同一组织内部使用、修改服务端，或仅让用户通过网络与服务端交互且未交付其副本，一般无须公开服务端补丁。
+  - **交付软件副本**　向外部用户分发受 GPL 覆盖的软件时，请保留版权及许可声明，随附许可证，并按条款标明修改。分发二进制 Agent、容器镜像或发往浏览器的压缩前端代码时，请按 [GPL 第 6 条](./LICENSE) 的适用方式向接收方提供相应版本的对应源码。无需为此把整个私有仓库改为公开。
+  - **商业授权**　遵守 GPL 条款即可收费分发。如需在其他条款下闭源分发公司有权另行授权的代码，可联系河北海滩科技发展有限公司。第三方组件仍适用各自许可。
+
+### 2. 企业版（独立商业授权）
+- **授权与服务主体**：**河北海滩科技发展有限公司**
+- **咨询、商业授权与交付流程**：
+  1. **发起咨询**：请发送邮件至商务邮箱 **`yanxue@haitansoft.com`**（仅通过官方邮箱对接，不公开联系电话），或通过 [futuresnail/aegisops](https://github.com/futuresnail/aegisops) 联系仓库维护者 `@futuresnail` 对接河北海滩科技发展有限公司商务团队；
+  2. **需求评估与授权确认**：双方确认部署规模、功能定制化需求（如企业内部系统集成、定制报表或交付支持范围）及商业授权条款；
+  3. **协议签署与交付**：签署正式商业授权协议后，按约定完成商业版本授权与私有化交付。
+
+## 界面预览
+
+| 访问授权中心 | 备份健康 |
+| --- | --- |
+| [![按服务和时长授权当前 IP](docs/screenshots/access.png)](docs/screenshots/access.png) | [![查看备份任务状态、体积变化和最近恢复点](docs/screenshots/backup.png)](docs/screenshots/backup.png) |
+| 选择允许访问的服务和有效期，随时撤销授权。 | 查看最近成功备份，定位超时和体积异常的任务。 |
+
+## 系统架构
+
+```mermaid
+flowchart LR
+    Admin["管理员 / 受邀人浏览器"] -->|HTTPS / 2FA| Nginx["中心端 Nginx 网关<br/>/api/ · /deploy/install-agent.sh<br/>/downloads/ops-agent-*"]
+    Nginx --> Server["Go 中心端 API & 调度<br/>(server/)"]
+    Server --> DB["数据库<br/>SQLite / PostgreSQL / MySQL"]
+    Server <-->|WSS 心跳与策略下发| Agent["受控节点轻量 Agent<br/>(agent/)"]
+    Agent --> Gate["零信任门禁<br/>TLS SNI / iptables / Nginx 444"]
+    Agent -->|HTTPS PutObject + SHA256| COS["对象存储 COS / S3<br/>(云端开启版本控制 + WORM)"]
+```
+
+## 核心能力
+
+- **混部署零信任隐身门禁（TLS SNI / 独立端口 DROP / Nginx 444）**
+  - 官网 / 门户网站 80/443 公网直通；内部管理服务支持 Agent 内置 TLS SNI 透明门禁（共用 443 且免改 Nginx 配置）、独立端口 `iptables` 四层 DROP 或 Nginx `auth_request` 返回 `444` 静默断连。
+  - SSH 双轨白名单：公网默认 `DROP`，永久放行 CI/CD（如 Jenkins）固定 IP，人员支持一键动态放行并在到期后自动回收。
+- **动态宽带一键放行 & 按应用发放邮件邀请链接**
+  - 针对家用宽带 IP 不固定痛点，登录大盘一键放行当前公网 IP 并自动顶替旧规则。
+  - 支持自定义受保护应用并按单个应用生成一次性邀请链接，填写受邀人邮箱即可通过已配置的 SMTP 邮箱网关自动发送带 6 位核销口令的自助放行链接。
+- **只写对象存储备份与体积巡检（COS / S3）**
+  - 对照当前 [agent/internal/backup/backup.go](./agent/internal/backup/backup.go) 实现：Agent 本地通过 `mysqldump` / `tar -czf` 压缩为 `.tar.gz`、计算本地 `SHA-256` 完整性摘要并经由 HTTPS（当配置 `https://` 端点时）使用 S3/COS SigV4 `PutObject` 上传。
+  - 主机仅持有只写（`PutObject`）子账号密钥并显式禁止 `DeleteObject`，降低主机失陷后直接删除云端备份的风险，同时支持备份体积骤降预警与最近备份记录追踪。
+  - **重要风险提示与当前缺口**：
+    1. **同名覆盖风险与 WORM 前提**：仅限制 `PutObject` 无法防止失陷主机向已有对象键重复写入覆盖；生产防勒索**必须**在对象存储主账号控制台开启**存储桶版本控制（Versioning）**与**合规保留策略（WORM / Object Lock）**，并定期在隔离环境执行**恢复验证**。
+    2. **当前尚未内置的能力**：当前版本尚未实现备份文件**客户端加密**（请优先在存储桶侧开启服务端加密 SSE）、尚未自动校验云端版本控制/WORM 配置，也尚未内置自动化恢复演练流水线。
+    3. **恢复验证与演练步骤（上传成功 ≠ 恢复成功）**：建议按月在隔离恢复机执行：① 使用对象存储主账号或只读恢复子账号下载最新 `.tar.gz`；② 校验本地 `sha256sum` 与控制台记录一致；③ 执行 `tar -tzf` 与解压试导入测试库/目录；④ 启动验证业务核心查询通过后记录演练结果。
+- **多云域名与 TLS 证书守护**
+  - 统一纳管阿里云 DNS、DNSPod、Cloudflare 解析记录，支持节点归属关联、解析漂移对比告警、证书与域名到期提醒、高防一致性检测与故障切换演练。
+- **三层防绕过登录 + 多数据库自由部署**
+  - 服务端校验的高清滑块拼图 → TOTP 2FA 动态口令 → 手机短信或邮箱验证码（无短信网关可随时切邮箱），支持重要账号密码定期轮换策略。
+  - 支持 **SQLite WAL / PostgreSQL 16 / MySQL 8.0**，新建数据库默认 Docker 一键拉起，密码与密钥全自动随机生成。
+  - 内置每日中文 PDF 运维安全日报定时邮件推送与全量审计时间线。
+
+<a id="quick-start"></a>
+
+## 快速开始（新用户首次上线完整步骤）
+
+首次试装请先阅读[单台服务器部署与验收手册](./docs/服务器试装与验收.md)，包含登录引导、证书信任、同机 Agent 接入、重启验证及回退步骤。
+
+### 1. 一行命令安装中心端（自动生成随机密钥、引导 TLS 证书并严格健康检查）
+
+```bash
+# 当前仓库为私有状态，先使用已获授权的 Git 凭据克隆至服务器后一键安装：
+git clone https://github.com/futuresnail/aegisops.git /opt/aegisops
+cd /opt/aegisops && sudo OPS_PUBLIC_URL=https://ops.yourdomain.com bash deploy/install-center.sh
+```
+
+> **资源规格与防护边界说明**：
+> - **中心端资源建议**：建议预留 **4 GB 内存**作为 Docker 多阶段前端与 Go 交叉编译构建余量；2 核 2 GB 机型试装尚待实机验证。
+> - **协议与端口授权边界**：新建授权表单默认勾选「TCP + UDP 全端口（1–65535）」，仅对当前获授权来源 IP、选定目标节点、有效期内及 `AccessPolicy` 策略允许范围内的节点显式受保护端口生效；不会向公网开放、不会自动开启防火墙、不会改变官网 80/443 公网直通，也不绕过共享 443 的 Git/Jenkins 应用鉴权。当前防火墙管理覆盖 **Linux IPv4 `INPUT` 链（`iptables`）**，对已建立连接（`ESTABLISHED,RELATED`）与 UDP conntrack 状态不做未验证的强制即时断流；IPv6、纯 `nftables` 与 Docker `FORWARD` 转发链暂未自动接管。
+> - **默认 Docker 镜像构建**（[deploy/Dockerfile.web](./deploy/Dockerfile.web)）会通过多阶段构建自动编译 `ops-agent-linux-amd64`、`ops-agent-linux-arm64`（含强制校验 `.sha256`）与零 `docker.sock` 的内网 Nginx 重载器 `ops-nginx-reloader`；[deploy/nginx/center-dashboard.conf](./deploy/nginx/center-dashboard.conf) 仅精确暴露 `/deploy/install-agent.sh` 与 `/downloads/*`（其余 `/deploy/` 路径返回 `404`，避免暴露 `deploy/.env` 等敏感文件，且缺失文件绝不回退前端 HTML）。
+
+### 2. 首次安全登录与开启 2FA / 通道
+
+1. 查看随机生成的初始管理员密码（绝不打印到终端日志）：`grep '^OPS_ADMIN_PASS=' deploy/.env`；
+2. 通过 HTTPS 打开控制台，输入账号密码并完成滑块拼图，**首次尚未绑定 2FA 时在 2FA 步骤留空直接点击下一步**；
+3. 系统检测到尚未初始化短信/邮箱网关时，会将一次性 6 位引导码写入 `0600` 受限文件 `/data/.bootstrap_login_otp`，执行 `docker compose -f deploy/docker-compose.yml exec server cat /data/.bootstrap_login_otp` 读取并完成首登（登录成功后自动删除；一旦配置了短信/邮箱通道或开启 2FA，投递失败将直接报错拒绝降级）；
+4. 试装期间限制控制台访问来源。先保留有效会话，在「系统设置」完成管理员密码修改（改密后自动吊销旧会话 Token）并配置可用短信或 SMTP 通道后，再启用真实 TOTP 2FA 绑定并验证重新登录。
+
+### 3. 配置中心端 HTTPS / WSS 证书与受控节点信任
+
+进入「系统设置 → SSL 证书管理」（仅管理员可操作），按场景选择三模式之一：
+- **推荐（ACME DNS-01 自动申请与续期）**：复用已授权可写的阿里云 DNS / 腾讯 DNSPod / Cloudflare 账户，支持常规域名与泛域名（禁止裸 IP、只读账户与越权域名），明确同意 Let's Encrypt 服务条款后自动写入并按记录 ID 清理 TXT 记录，原子部署至共享 `./ssl` 卷并平滑重载验证 Nginx（失败自动回滚）；
+- **上传自定义 PEM 证书链**：校验完整证书链、私钥匹配、ServerAuth 用途、有效期与目标主机名，非法上传不影响现有证书，支持一键回滚历史版本；
+- **自签引导证书（无域名或内网测试）**：在控制台下载公开证书 `center-ca.crt`（不含私钥）或复制 SHA-256 指纹，通过安全可信渠道分发至目标受控机，接入时使用 `--ca-cert /path/to/center-ca.crt` 或 `--cert-pin-sha256 <HEX>` 验证，**切勿跳过 TLS 校验**。
+
+### 4. 在受控服务器上安全接入轻量 Agent（默认仅监控防锁死）
+
+登录控制台 →「服务器节点」→「添加节点」，复制中心端签发的 15 分钟一次性注册命令在目标 Linux 服务器执行：
+
+```bash
+curl -fsSL https://ops.yourdomain.com/deploy/install-agent.sh | sudo bash -s -- \
+  --server https://ops.yourdomain.com \
+  --register-token <15分钟一次性注册凭据>
+# 如使用自签中心证书，请附加经可信渠道分发的 CA：--ca-cert /path/to/center-ca.crt
+```
+
+- 安装脚本（[deploy/scripts/install-agent.sh](./deploy/scripts/install-agent.sh)）**默认强制校验** Linux ELF 魔数与 `.sha256` 摘要，缺失或不匹配均拒绝安装；随后原子核销一次性注册凭据，将长期节点凭据写入 `0600` 的 `/etc/ops-monitor/node.cred`（绝不写入 `systemd` 单元正文或进程参数）。
+- **防锁死默认策略**：Agent 首次接入默认以**仅监控模式（`--firewall=false`）**启动，不会修改宿主机 `iptables`。确认心跳、WSS 断线重连正常并确认云厂商 VNC 救援控制台可用后，再显式添加 `--enable-firewall --emergency-ips <固定应急IP>` 启用防火墙门禁。
+
+## 目录结构
+
+```text
+├── server/          # Go 中心端 API、WebSocket 调度、多数据库、告警与 PDF 邮件引擎
+├── agent/           # Go 轻量主机 Agent（指标采集、iptables/TLS SNI/Nginx 门禁、只写备份、入侵巡检）
+├── web/             # React + TypeScript + Tailwind + ECharts 运维监控控制台
+├── deploy/          # Docker Compose、一键安装与随机密钥脚本、Nginx 门禁模板与 Agent 安装脚本
+├── SECURITY.md      # 安全加固清单、备份安全边界与私密漏洞反馈方式
+├── CONTRIBUTING.md  # 贡献流程、代码规范与测试要求
+└── CHANGELOG.md     # 版本演进与变更记录
+```
+
+## 开源许可与安全说明
+
+- **社区版许可**：本项目自身源码基于 [GNU General Public License v3.0 (`GPL-3.0-only`)](./LICENSE) 发布，允许在遵守许可条款的前提下合规商用；内部自用及单纯网络交互一般不触发源码提供义务；对外分发受 GPL 覆盖的程序（含修改版）须依照条款提供对应源码。
+- **第三方依赖与历史授权**：项目所引用的第三方开源组件均保留其各自原始许可证；历史已签署的书面授权不受本次许可调整影响。
+- **待确认治理事项（正式公开前由公司法务/负责人核定）**：双授权代码权属核验、第三方依赖完整许可清单、贡献者许可协议（CLA / DCO 选择）以及商标与品牌使用规则尚待公司最终确认，本文不代签亦不构成额外法律承诺。
+- **安全反馈**：安全漏洞反馈与生产加固清单请参阅 [SECURITY.md](./SECURITY.md)。

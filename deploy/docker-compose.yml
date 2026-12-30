@@ -1,0 +1,83 @@
+services:
+  mysql:
+    image: mysql:8.0
+    container_name: ops-mysql
+    restart: unless-stopped
+    profiles: ["mysql"]
+    environment:
+      MYSQL_ROOT_PASSWORD: ${MYSQL_ROOT_PASSWORD:?MYSQL_ROOT_PASSWORD is required}
+      MYSQL_DATABASE: ${MYSQL_DATABASE:-ops_monitor}
+      MYSQL_USER: ${MYSQL_USER:-ops_monitor}
+      MYSQL_PASSWORD: ${MYSQL_PASSWORD:?MYSQL_PASSWORD is required}
+    command:
+      - --character-set-server=utf8mb4
+      - --collation-server=utf8mb4_unicode_ci
+    volumes:
+      - mysql_data:/var/lib/mysql
+    healthcheck:
+      test: ["CMD", "mysqladmin", "ping", "-h", "localhost"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+
+  postgres:
+    image: postgres:16-alpine
+    container_name: ops-postgres
+    restart: unless-stopped
+    profiles: ["postgres"]
+    environment:
+      POSTGRES_DB: ${PG_DATABASE:-ops_monitor}
+      POSTGRES_USER: ${PG_USER:-ops_monitor}
+      POSTGRES_PASSWORD: ${PG_PASSWORD:?PG_PASSWORD is required}
+    volumes:
+      - pg_data:/var/lib/postgresql/data
+
+  server:
+    build:
+      context: ..
+      dockerfile: deploy/Dockerfile.server
+    container_name: ops-server
+    restart: unless-stopped
+    environment:
+      OPS_LISTEN_ADDR: ":8080"
+      OPS_DB_MODE: ${OPS_DB_MODE:-existing}
+      OPS_DB_DRIVER: ${OPS_DB_DRIVER:-sqlite}
+      OPS_DB_DSN: ${OPS_DB_DSN:-/data/aegisops.db}
+      OPS_JWT_SECRET: ${OPS_JWT_SECRET:?OPS_JWT_SECRET is required}
+      OPS_ENCRYPT_KEY: ${OPS_ENCRYPT_KEY:?OPS_ENCRYPT_KEY is required}
+      OPS_PUBLIC_URL: ${OPS_PUBLIC_URL:-https://ops.yourdomain.com}
+      OPS_BOOTSTRAP_OTP_FILE: ${OPS_BOOTSTRAP_OTP_FILE:-/data/.bootstrap_login_otp}
+      OPS_SSL_DIR: ${OPS_SSL_DIR:-/etc/aegisops/ssl}
+      OPS_NGINX_RELOAD_URL: ${OPS_NGINX_RELOAD_URL:-http://web:18081/reload}
+      OPS_NGINX_RELOAD_TOKEN: ${OPS_NGINX_RELOAD_TOKEN:-}
+      OPS_NGINX_VERIFY_ADDR: ${OPS_NGINX_VERIFY_ADDR:-web:443}
+      OPS_ADMIN_USER: ${OPS_ADMIN_USER:-admin}
+      OPS_ADMIN_PASS: ${OPS_ADMIN_PASS:?OPS_ADMIN_PASS is required}
+      OPS_ADMIN_PHONE: ${OPS_ADMIN_PHONE:-13800138000}
+      OPS_ADMIN_EMAIL: ${OPS_ADMIN_EMAIL:-admin@company.com}
+    volumes:
+      - server_data:/data
+      - ./ssl:/etc/aegisops/ssl:rw
+    expose:
+      - "8080"
+
+  web:
+    build:
+      context: ..
+      dockerfile: deploy/Dockerfile.web
+    container_name: ops-web
+    restart: unless-stopped
+    depends_on:
+      - server
+    environment:
+      OPS_NGINX_RELOAD_TOKEN: ${OPS_NGINX_RELOAD_TOKEN:-}
+    ports:
+      - "80:80"
+      - "443:443"
+    volumes:
+      - ./ssl:/etc/nginx/ssl:ro
+
+volumes:
+  mysql_data:
+  pg_data:
+  server_data:

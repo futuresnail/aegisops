@@ -1,0 +1,1808 @@
+import React, { Suspense, lazy, useEffect, useRef, useState } from 'react';
+import {
+  Activity,
+  Bell,
+  DatabaseBackup,
+  FileClock,
+  Globe,
+  LayoutDashboard,
+  Lock,
+  LogOut,
+  Moon,
+  Server,
+  Settings,
+  Shield,
+  ShieldCheck,
+  Smartphone,
+  Sparkles,
+  Sun,
+  X,
+  Zap,
+} from 'lucide-react';
+import {
+  CURRENT_USER_ID,
+  INITIAL_ALERT_CHANNELS,
+  INITIAL_ALERT_EVENTS,
+  INITIAL_AUDIT_LOGS,
+  INITIAL_BACKUP_JOBS,
+  INITIAL_CLIENT_IP,
+  INITIAL_GRANTS,
+  INITIAL_INVITES,
+  INITIAL_NODES,
+} from './data/mockData';
+import { AccessGrant, AccessInvite, AlertEvent, AuditLog, BackupJob, NavKey, ProtectedApp, ServerNode, ThemeMode } from './types';
+import { TwoFactorModal } from './components/TwoFactorModal';
+import { SetupWizardModal } from './components/SetupWizardModal';
+import { DomainSSLOnboardingModal } from './components/DomainSSLOnboardingModal';
+import { DEFAULT_FULL_PORT_RULE, isFullPortRule, PortRuleInput, ProtocolPortSelector } from './components/ProtocolPortSelector';
+import { LoginPage } from './pages/LoginPage';
+import { InviteRedeemPage } from './pages/InviteRedeemPage';
+import {
+  INITIAL_DDOS_PROFILES,
+  INITIAL_DNS_ACCOUNTS,
+  INITIAL_DNS_CHANGES,
+  INITIAL_FAILOVER_POLICIES,
+  INITIAL_MANAGED_DOMAINS,
+} from './data/dnsMockData';
+import { DNSAccountItem, DNSChangeItem, ManagedDomainItem } from './lib/dnsEngine';
+import {
+  DomainSSLOnboardingStatus,
+  apiFetch,
+  checkBackendHealth,
+  fetchDomainSSLOnboardingStatus,
+  fetchMe,
+  getAuthToken,
+  mapAlertChannel,
+  mapAlertEvent,
+  mapAuditLog,
+  mapBackupJob,
+  mapDDoSProfile,
+  mapDNSAccount,
+  mapDNSChange,
+  mapFailoverPolicy,
+  mapGrant,
+  mapManagedDomain,
+  mapNode,
+  setAuthToken,
+  setUnauthorizedHandler,
+  updateOTPChannel,
+} from './lib/apiClient';
+
+const OverviewPage = lazy(() => import('./pages/OverviewPage').then((m) => ({ default: m.OverviewPage })));
+const NodesPage = lazy(() => import('./pages/NodesPage').then((m) => ({ default: m.NodesPage })));
+const DomainsPage = lazy(() => import('./pages/DomainsPage').then((m) => ({ default: m.DomainsPage })));
+const AccessPage = lazy(() => import('./pages/AccessPage').then((m) => ({ default: m.AccessPage })));
+const BackupsPage = lazy(() => import('./pages/BackupsPage').then((m) => ({ default: m.BackupsPage })));
+const AlertsPage = lazy(() => import('./pages/AlertsPage').then((m) => ({ default: m.AlertsPage })));
+const AuditPage = lazy(() => import('./pages/AuditPage').then((m) => ({ default: m.AuditPage })));
+const SettingsPage = lazy(() => import('./pages/SettingsPage').then((m) => ({ default: m.SettingsPage })));
+
+interface NavItem {
+  key: NavKey;
+  group: 'monitor' | 'security';
+  label: string;
+  subtitle: string;
+  icon: React.ReactNode;
+}
+
+const NAV_ITEMS: NavItem[] = [
+  {
+    key: 'overview',
+    group: 'monitor',
+    label: '总览大盘',
+    subtitle: '多云基础设施全局健康、高危异常与实时资源趋势',
+    icon: <LayoutDashboard className="h-4 w-4" />,
+  },
+  {
+    key: 'nodes',
+    group: 'monitor',
+    label: '服务器节点',
+    subtitle: '腾讯云与小厂商主机水位、端口暴露面与 Agent 纳管',
+    icon: <Server className="h-4 w-4" />,
+  },
+  {
+    key: 'backups',
+    group: 'monitor',
+    label: '备份健康',
+    subtitle: '防勒索只写对象存储 (COS/S3) 巡检与有效恢复点追踪',
+    icon: <DatabaseBackup className="h-4 w-4" />,
+  },
+  {
+    key: 'domains',
+    group: 'security',
+    label: '域名与 DNS',
+    subtitle: '阿里云 / DNSPod / Cloudflare 只读解析、节点关联、证书到期与高防切换演练',
+    icon: <Globe className="h-4 w-4" />,
+  },
+  {
+    key: 'access',
+    group: 'security',
+    label: '访问授权中心',
+    subtitle: '动态宽带放行、发送他人授权邀请链接与 Nginx 444 隐身门禁',
+    icon: <ShieldCheck className="h-4 w-4" />,
+  },
+  {
+    key: 'alerts',
+    group: 'security',
+    label: '预警与安全',
+    subtitle: '待处理告警事件、主机防入侵巡检与分级通知渠道',
+    icon: <Bell className="h-4 w-4" />,
+  },
+  {
+    key: 'audit',
+    group: 'security',
+    label: '审计日志',
+    subtitle: '身份鉴权、IP 放行回收、SSH 登录及关键操作时间线',
+    icon: <FileClock className="h-4 w-4" />,
+  },
+  {
+    key: 'settings',
+    group: 'security',
+    label: '系统设置',
+    subtitle: '短信网关、SMTP 邮箱与 PDF 日报、数据库引擎及 2FA 安全开关',
+    icon: <Settings className="h-4 w-4" />,
+  },
+];
+
+export default function App() {
+  const [theme, setTheme] = useState<ThemeMode>(() => {
+    const saved = localStorage.getItem('aegis_theme');
+    return saved === 'light' ? 'light' : 'dark';
+  });
+  // Live backend connectivity & authenticated session restoration
+  const [backendOnline, setBackendOnline] = useState(false);
+  const [apiBannerError, setApiBannerError] = useState<string | null>(null);
+  const [loggedInUser, setLoggedInUser] = useState<string | null>(null);
+  const [activeTab, setActiveTab] = useState<NavKey>('overview');
+  const [selectedNodeId, setSelectedNodeId] = useState<number | undefined>(undefined);
+  const [clientIp, setClientIp] = useState(INITIAL_CLIENT_IP);
+  const [nodes, setNodes] = useState<ServerNode[]>(INITIAL_NODES);
+  const [grants, setGrants] = useState<AccessGrant[]>(INITIAL_GRANTS);
+  const [invites, setInvites] = useState<AccessInvite[]>(INITIAL_INVITES);
+  const [protectedApps, setProtectedApps] = useState<ProtectedApp[]>([
+    { id: 'ssh', label: 'SSH', port: 22, builtin: true },
+    { id: 'git', label: 'Git', domain: 'git.yourdomain.com', port: 8443, builtin: true },
+    { id: 'jenkins', label: 'Jenkins', domain: 'jenkins.yourdomain.com', port: 9443, builtin: true },
+    { id: 'grafana', label: 'Grafana 监控', domain: 'grafana.yourdomain.com', port: 3001 },
+  ]);
+  const [backups, setBackups] = useState<BackupJob[]>(INITIAL_BACKUP_JOBS);
+  const [alerts, setAlerts] = useState<AlertEvent[]>(INITIAL_ALERT_EVENTS);
+  const [alertChannels, setAlertChannels] = useState(INITIAL_ALERT_CHANNELS);
+  const [auditLogs, setAuditLogs] = useState<AuditLog[]>(INITIAL_AUDIT_LOGS);
+  const [dnsAccounts, setDnsAccounts] = useState<DNSAccountItem[]>(INITIAL_DNS_ACCOUNTS);
+  const [managedDomains, setManagedDomains] = useState<ManagedDomainItem[]>(INITIAL_MANAGED_DOMAINS);
+  const [dnsChanges, setDnsChanges] = useState<DNSChangeItem[]>(INITIAL_DNS_CHANGES);
+  const [ddosProfiles, setDdosProfiles] = useState(INITIAL_DDOS_PROFILES);
+  const [failoverPolicies, setFailoverPolicies] = useState(INITIAL_FAILOVER_POLICIES);
+  const [toast, setToast] = useState<string | null>(null);
+  const [refreshIntervalSec, setRefreshIntervalSec] = useState(15);
+  const mainScrollRef = useRef<HTMLElement | null>(null);
+
+  const isLiveMode = backendOnline || !import.meta.env.DEV;
+
+  const refreshLiveClusterData = async () => {
+    try {
+      const [
+        rawNodes,
+        rawGrantsRes,
+        rawBackups,
+        rawEvents,
+        rawChannels,
+        rawAudit,
+        rawDnsAccts,
+        rawDomains,
+        rawChanges,
+        rawDdos,
+        rawFailover,
+      ] = await Promise.all([
+        apiFetch<Record<string, unknown>[]>('/api/nodes'),
+        apiFetch<{ client_ip: string; grants: Record<string, unknown>[] }>('/api/access/grants'),
+        apiFetch<Record<string, unknown>[]>('/api/backups/jobs'),
+        apiFetch<Record<string, unknown>[]>('/api/alerts/events'),
+        apiFetch<Record<string, unknown>[]>('/api/alerts/channels'),
+        apiFetch<Record<string, unknown>[]>('/api/audit/logs'),
+        apiFetch<Record<string, unknown>[]>('/api/dns/accounts'),
+        apiFetch<Record<string, unknown>[]>('/api/dns/domains'),
+        apiFetch<Record<string, unknown>[]>('/api/dns/changes'),
+        apiFetch<Record<string, unknown>[]>('/api/ddos/profiles'),
+        apiFetch<Record<string, unknown>[]>('/api/dns/failover/policies'),
+      ]);
+
+      setNodes((rawNodes ?? []).map(mapNode));
+      if (rawGrantsRes?.client_ip) setClientIp(rawGrantsRes.client_ip);
+      setGrants((rawGrantsRes?.grants ?? []).map(mapGrant));
+      setBackups((rawBackups ?? []).map(mapBackupJob));
+      setAlerts((rawEvents ?? []).map(mapAlertEvent));
+      setAlertChannels((rawChannels ?? []).map(mapAlertChannel));
+      setAuditLogs((rawAudit ?? []).map(mapAuditLog));
+      setDnsAccounts((rawDnsAccts ?? []).map(mapDNSAccount));
+      setManagedDomains((rawDomains ?? []).map((d) => mapManagedDomain(d)));
+      setDnsChanges((rawChanges ?? []).map(mapDNSChange));
+      setDdosProfiles((rawDdos ?? []).map(mapDDoSProfile));
+      setFailoverPolicies((rawFailover ?? []).map(mapFailoverPolicy));
+      setApiBannerError(null);
+    } catch (err) {
+      setApiBannerError(err instanceof Error ? err.message : '后端数据同步失败');
+    }
+  };
+
+  useEffect(() => {
+    setUnauthorizedHandler(() => {
+      setLoggedInUser(null);
+      setOnboardingStatus(null);
+      setToast('会话已过期或未授权，请重新登录');
+    });
+
+    (async () => {
+      const alive = await checkBackendHealth();
+      setBackendOnline(alive);
+      if (alive && getAuthToken()) {
+        try {
+          const me = await fetchMe();
+          setLoggedInUser(me.user.username);
+          setClientIp(me.client_ip);
+          setTotpEnabled(me.user.totp_enabled);
+          setLoginOtpChannel(me.user.login_otp_channel || 'sms');
+        } catch {
+          setAuthToken(null);
+        }
+      }
+    })();
+  }, []);
+
+  useEffect(() => {
+    if (!loggedInUser || !isLiveMode) return;
+    void refreshLiveClusterData();
+    const timer = setInterval(() => void refreshLiveClusterData(), refreshIntervalSec * 1000);
+    return () => clearInterval(timer);
+  }, [loggedInUser, isLiveMode, refreshIntervalSec]);
+
+  // 2FA & Login OTP Channel state
+  const [totpEnabled, setTotpEnabled] = useState(false);
+  const [requireTotpForGrant, setRequireTotpForGrant] = useState(true);
+  const [loginOtpChannel, setLoginOtpChannel] = useState<'sms' | 'email'>('sms');
+  const [show2FAModal, setShow2FAModal] = useState(false);
+
+  // Database Setup Wizard state (SQLite / PostgreSQL / MySQL)
+  const [showSetupWizard, setShowSetupWizard] = useState(false);
+  const [onboardingStatus, setOnboardingStatus] = useState<DomainSSLOnboardingStatus | null>(null);
+  const [settingsInitialTab, setSettingsInitialTab] = useState<'security' | 'tls' | 'messaging' | 'database' | 'preferences' | undefined>(undefined);
+  const [activeDbLabel, setActiveDbLabel] = useState('MySQL 8.0');
+  const [autoReplaceDynamicIp, setAutoReplaceDynamicIp] = useState(true);
+
+  // Quick-grant modal state
+  const [showQuickGrantModal, setShowQuickGrantModal] = useState(false);
+  const [quickHours, setQuickHours] = useState(4);
+  const [quickServices, setQuickServices] = useState<string[]>(['ssh', 'git', 'jenkins']);
+  const [quickRules, setQuickRules] = useState<PortRuleInput[]>([{ ...DEFAULT_FULL_PORT_RULE }]);
+  const [quickConfirmFull, setQuickConfirmFull] = useState(false);
+  const [quickTotp, setQuickTotp] = useState('');
+  const [quickTotpErr, setQuickTotpErr] = useState('');
+
+  useEffect(() => {
+    const root = document.documentElement;
+    if (theme === 'dark') {
+      root.classList.add('dark');
+    } else {
+      root.classList.remove('dark');
+    }
+    localStorage.setItem('aegis_theme', theme);
+  }, [theme]);
+
+  const handleNavigate = (tab: NavKey) => {
+    setActiveTab(tab);
+    if (mainScrollRef.current) {
+      mainScrollRef.current.scrollTo({ top: 0, behavior: 'smooth' });
+    }
+  };
+
+  const showToast = (msg: string) => {
+    setToast(msg);
+    setTimeout(() => setToast(null), 3200);
+  };
+
+  const nowString = () => {
+    const d = new Date();
+    const pad = (n: number) => String(n).padStart(2, '0');
+    return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())} ${pad(d.getHours())}:${pad(d.getMinutes())}:${pad(d.getSeconds())}`;
+  };
+
+  const handleGrantCurrentIp = async (
+    hours: number,
+    services: string[],
+    rules?: PortRuleInput[],
+    totpCode?: string,
+    nodeIds: string = '*',
+  ): Promise<boolean> => {
+    if (isLiveMode) {
+      try {
+        await apiFetch('/api/access/grant-current-ip', {
+          method: 'POST',
+          body: JSON.stringify({
+            hours,
+            services: services.join(','),
+            rules: rules || [],
+            node_ids: nodeIds || '*',
+            totp_code: totpCode || '',
+          }),
+        });
+        await refreshLiveClusterData();
+        showToast(`已下发动态放行 ${clientIp}（节点: ${nodeIds === '*' ? '全部' : nodeIds}，${hours} 小时，等待目标节点回执）`);
+        return true;
+      } catch (err) {
+        const msg = err instanceof Error ? err.message : '放行失败';
+        setQuickTotpErr(msg);
+        showToast(msg);
+        return false;
+      }
+    }
+    const exp = new Date(Date.now() + hours * 3600 * 1000).toISOString();
+    setGrants((prev) => [
+      {
+        id: Date.now(),
+        ownerId: CURRENT_USER_ID,
+        ownerLabel: '张总 · 超级管理员',
+        grantType: 'dynamic',
+        ipAddress: clientIp,
+        nodeScope: nodeIds === '*' ? `全部节点 (${nodes.length}台)` : `节点 ${nodeIds}`,
+        services,
+        rulesJson: rules && rules.length > 0 ? JSON.stringify(rules) : undefined,
+        status: 'active',
+        syncStatus: 'synced',
+        expiresAt: exp,
+        createdAt: nowString(),
+        note: `一键动态放行 (${hours} 小时后自动回收)`,
+      },
+      ...prev.map((g) =>
+        g.grantType === 'dynamic' && g.ownerId === CURRENT_USER_ID
+          ? { ...g, status: 'revoked' as const }
+          : g,
+      ),
+    ]);
+    setAuditLogs((prev) => [
+      {
+        id: Date.now(),
+        actor: 'admin',
+        action: 'grant_ip',
+        target: clientIp,
+        clientIp,
+        detail: `一键放行动态 IP ${clientIp}（节点: ${nodeIds}，服务: ${services.join('/') || '自定义协议端口'}，有效期 ${hours}h）`,
+        createdAt: nowString(),
+      },
+      ...prev,
+    ]);
+    showToast(`演示模式：已记录放行 ${clientIp}（${hours} 小时）`);
+    return true;
+  };
+
+  const handleGrantOtherIp = async (
+    label: string,
+    ip: string,
+    services: string[],
+    hours: number | null,
+    grantType: 'manual_dynamic' | 'fixed_jenkins' | 'fixed_custom' | 'emergency',
+    note: string,
+    rules?: PortRuleInput[],
+    nodeIds: string = '*',
+    totpCode?: string,
+  ): Promise<boolean> => {
+    if (isLiveMode) {
+      try {
+        await apiFetch('/api/access/fixed', {
+          method: 'POST',
+          body: JSON.stringify({
+            owner_label: label,
+            grant_type: grantType,
+            ip_address: ip,
+            node_ids: nodeIds || '*',
+            services: services.join(','),
+            rules: rules || [],
+            hours: hours ?? 0,
+            note,
+            totp_code: totpCode || '',
+          }),
+        });
+        await refreshLiveClusterData();
+        showToast(`已在后端创建白名单 ${label} (${ip})，等待目标节点回执`);
+        return true;
+      } catch (err) {
+        showToast(err instanceof Error ? err.message : '创建白名单失败');
+        return false;
+      }
+    }
+    const exp = hours ? new Date(Date.now() + hours * 3600 * 1000).toISOString() : null;
+    setGrants((prev) => [
+      {
+        id: Date.now(),
+        ownerId: `other_${Date.now()}`,
+        ownerLabel: label,
+        grantType,
+        ipAddress: ip,
+        nodeScope: nodeIds === '*' ? '全部业务服务器' : `节点 ${nodeIds}`,
+        services,
+        rulesJson: rules && rules.length > 0 ? JSON.stringify(rules) : undefined,
+        status: 'active',
+        syncStatus: 'synced',
+        expiresAt: exp,
+        createdAt: nowString(),
+        note,
+      },
+      ...prev,
+    ]);
+    setAuditLogs((prev) => [
+      {
+        id: Date.now(),
+        actor: 'admin',
+        action: grantType === 'manual_dynamic' ? 'grant_ip' : 'grant_fixed_ip',
+        target: ip,
+        clientIp,
+        detail: `为 ${label} 放行 IP ${ip}（节点: ${nodeIds}，服务: ${services.join('/') || '自定义协议端口'}${hours ? `，有效期 ${hours}h` : '，永久'}）`,
+        createdAt: nowString(),
+      },
+      ...prev,
+    ]);
+    showToast(`已为 ${label} 放行 IP ${ip}`);
+    return true;
+  };
+
+  const handleCreateInvite = async (
+    inviteeName: string,
+    inviteeEmail: string,
+    services: string[],
+    grantHours: number,
+    linkMinutes: number,
+    nodeScope: string,
+  ) => {
+    if (isLiveMode) {
+      try {
+        const res = await apiFetch<{
+          id: number;
+          code: string;
+          invitee_name: string;
+          invitee_email: string;
+          email_sent: boolean;
+          passcode: string;
+          node_scope: string;
+          services: string;
+          grant_hours: number;
+          link_expires_at: string;
+          status: 'pending' | 'used' | 'revoked';
+          created_at: string;
+          email_error?: string;
+        }>('/api/access/invites', {
+          method: 'POST',
+          body: JSON.stringify({
+            invitee_name: inviteeName,
+            invitee_email: inviteeEmail,
+            services: services.join(','),
+            grant_hours: grantHours,
+            link_minutes: linkMinutes,
+            node_scope: nodeScope,
+            base_url: window.location.origin,
+          }),
+        });
+        setInvites((prev) => [
+          {
+            id: res.id,
+            code: res.code,
+            inviteeName: res.invitee_name,
+            inviteeEmail: res.invitee_email || undefined,
+            emailSent: res.email_sent,
+            passcode: res.passcode,
+            nodeScope: res.node_scope,
+            services: res.services.split(',').filter(Boolean) as ('ssh' | 'git' | 'jenkins')[],
+            grantHours: res.grant_hours,
+            linkExpiresAt: res.link_expires_at,
+            status: res.status,
+            createdAt: res.created_at,
+          },
+          ...prev,
+        ]);
+        if (res.email_sent) {
+          showToast(`已生成邀请并通过 SMTP 邮箱网关发送至 ${res.invitee_email}`);
+        } else if (res.email_error) {
+          showToast(`邀请已生成，但邮件发送失败：${res.email_error}`);
+        } else {
+          showToast(`已生成 ${inviteeName} 的授权邀请链接与 6 位口令`);
+        }
+      } catch (err) {
+        showToast(err instanceof Error ? err.message : '生成邀请失败');
+      }
+      return;
+    }
+
+    const randCode = 'inv_' + Math.random().toString(16).slice(2, 14);
+    const passcode = String(Math.floor(100000 + Math.random() * 900000));
+    const created: AccessInvite = {
+      id: Date.now(),
+      code: randCode,
+      inviteeName,
+      inviteeEmail: inviteeEmail || undefined,
+      emailSent: Boolean(inviteeEmail),
+      passcode,
+      nodeScope,
+      services,
+      grantHours,
+      linkExpiresAt: new Date(Date.now() + linkMinutes * 60 * 1000).toISOString(),
+      status: 'pending',
+      createdAt: nowString(),
+    };
+    setInvites((prev) => [created, ...prev]);
+    setAuditLogs((prev) => [
+      {
+        id: Date.now(),
+        actor: 'admin',
+        action: 'grant_ip',
+        target: inviteeEmail || inviteeName,
+        clientIp,
+        detail: inviteeEmail
+          ? `生成授权邀请并通过 SMTP 邮箱网关发送至 ${inviteeEmail}（受邀人: ${inviteeName}，服务: ${services.join('/')}，放行 ${grantHours}h）`
+          : `生成一次性授权邀请链接（受邀人: ${inviteeName}，服务: ${services.join('/')}，放行 ${grantHours}h）`,
+        createdAt: nowString(),
+      },
+      ...prev,
+    ]);
+    showToast(
+      inviteeEmail
+        ? `已生成邀请并通过邮箱网关发送至 ${inviteeEmail}`
+        : `已生成 ${inviteeName} 的授权邀请链接与 6 位口令`,
+    );
+  };
+
+  const handleSimulateInviteeAccept = (inviteId: number, simulatedIp: string) => {
+    const inv = invites.find((i) => i.id === inviteId);
+    if (!inv) return;
+    setInvites((prev) =>
+      prev.map((i) => (i.id === inviteId ? { ...i, status: 'used', usedByIp: simulatedIp } : i)),
+    );
+    const exp = new Date(Date.now() + inv.grantHours * 3600 * 1000).toISOString();
+    setGrants((prev) => [
+      {
+        id: Date.now(),
+        ownerId: `invite_${inv.id}`,
+        ownerLabel: `${inv.inviteeName} (邀请放行)`,
+        grantType: 'dynamic',
+        ipAddress: simulatedIp,
+        nodeScope: inv.nodeScope,
+        services: inv.services,
+        status: 'active',
+        syncStatus: 'synced',
+        expiresAt: exp,
+        createdAt: nowString(),
+        note: `通过邀请链接 ${inv.code} 自助核销放行`,
+      },
+      ...prev,
+    ]);
+    setAuditLogs((prev) => [
+      {
+        id: Date.now(),
+        actor: inv.inviteeName,
+        action: 'grant_ip',
+        target: simulatedIp,
+        clientIp: simulatedIp,
+        detail: `受邀人 ${inv.inviteeName} 使用邀请链接自助放行 IP ${simulatedIp}（${inv.services.join('/')}，${inv.grantHours}h）`,
+        createdAt: nowString(),
+      },
+      ...prev,
+    ]);
+    showToast(`受邀人 ${inv.inviteeName} 的 IP (${simulatedIp}) 已放行生效`);
+  };
+
+  const handleRevokeInvite = (inviteId: number) => {
+    setInvites((prev) => prev.map((i) => (i.id === inviteId ? { ...i, status: 'revoked' } : i)));
+    showToast('已作废该邀请链接');
+  };
+
+  const handleRevokeGrant = async (id: number) => {
+    if (isLiveMode) {
+      try {
+        await apiFetch(`/api/access/grants/${id}/revoke`, { method: 'POST' });
+        await refreshLiveClusterData();
+        showToast('已撤销访问授权并同步至节点');
+      } catch (err) {
+        showToast(err instanceof Error ? err.message : '撤销失败');
+      }
+      return;
+    }
+    const target = grants.find((g) => g.id === id);
+    setGrants((prev) => prev.map((g) => (g.id === id ? { ...g, status: 'revoked' } : g)));
+    if (target) {
+      setAuditLogs((prev) => [
+        {
+          id: Date.now(),
+          actor: 'admin',
+          action: 'revoke_ip',
+          target: target.ipAddress,
+          clientIp,
+          detail: `手动撤销放行 ${target.ownerLabel} (${target.ipAddress})`,
+          createdAt: nowString(),
+        },
+        ...prev,
+      ]);
+      showToast(`已撤销 ${target.ipAddress} 的访问授权`);
+    }
+  };
+
+  const handleTriggerBackup = async (id: number) => {
+    if (isLiveMode) {
+      try {
+        await apiFetch(`/api/backups/jobs/${id}/trigger`, { method: 'POST' });
+        await refreshLiveClusterData();
+        showToast('已向目标节点下发备份执行指令');
+      } catch (err) {
+        showToast(err instanceof Error ? err.message : '触发备份失败');
+      }
+      return;
+    }
+    const job = backups.find((b) => b.id === id);
+    const ts = nowString();
+    setBackups((prev) =>
+      prev.map((b) => {
+        if (b.id !== id) return b;
+        const nextSize = b.lastStatus === 'size_anomaly' ? 479.2 : Number((b.lastSizeMB + 1.2).toFixed(1));
+        return {
+          ...b,
+          lastStatus: 'healthy',
+          lastRunAt: ts,
+          lastValidPoint: `${ts} (${nextSize} MB)`,
+          sizeDeltaPct: 0.9,
+          lastSizeMB: nextSize,
+          sizeTrendMB: [...b.sizeTrendMB.slice(0, -1), nextSize],
+        };
+      }),
+    );
+    if (job) {
+      setAuditLogs((prev) => [
+        {
+          id: Date.now(),
+          actor: 'admin',
+          action: 'backup_trigger',
+          target: job.name,
+          clientIp,
+          detail: `手动触发备份任务「${job.name}」，已同步更新体积趋势与有效恢复点`,
+          createdAt: ts,
+        },
+        ...prev,
+      ]);
+      showToast(`备份任务「${job.name}」执行完成`);
+    }
+  };
+
+  const handleResolveEvent = async (id: number) => {
+    if (isLiveMode) {
+      try {
+        await apiFetch(`/api/alerts/events/${id}/resolve`, { method: 'POST' });
+        await refreshLiveClusterData();
+        showToast('已标记该告警为已处理');
+      } catch (err) {
+        showToast(err instanceof Error ? err.message : '操作失败');
+      }
+      return;
+    }
+    const ev = alerts.find((e) => e.id === id);
+    setAlerts((prev) => prev.map((e) => (e.id === id ? { ...e, status: 'resolved' } : e)));
+    if (ev) {
+      setAuditLogs((prev) => [
+        {
+          id: Date.now(),
+          actor: 'admin',
+          action: 'resolve_alert',
+          target: ev.nodeName,
+          clientIp,
+          detail: `标记告警已处理：${ev.title}`,
+          createdAt: nowString(),
+        },
+        ...prev,
+      ]);
+    }
+    showToast('已标记该告警为已处理');
+  };
+
+  const handleAddNode = async (node: ServerNode): Promise<{ ok: boolean; installCmd?: string; expiresAt?: string; error?: string }> => {
+    if (isLiveMode) {
+      try {
+        const res = await apiFetch<{
+          node?: Record<string, unknown>;
+          install_cmd?: string;
+          registration_expires_at?: string;
+        }>('/api/nodes', {
+          method: 'POST',
+          body: JSON.stringify({
+            name: node.name,
+            provider: node.provider,
+            region: node.region,
+            role_tag: node.roleTag,
+            public_ip: node.publicIp,
+            private_ip: node.privateIp,
+            ssh_port: node.sshPort,
+          }),
+        });
+        await refreshLiveClusterData();
+        showToast(`已在后端创建待接入节点 ${node.name}，并签发 15 分钟一次性注册命令`);
+        return {
+          ok: true,
+          installCmd: res.install_cmd,
+          expiresAt: res.registration_expires_at,
+        };
+      } catch (err) {
+        const msg = err instanceof Error ? err.message : '创建节点失败';
+        showToast(msg);
+        return { ok: false, error: msg };
+      }
+    }
+    setNodes((prev) => [...prev, node]);
+    setAuditLogs((prev) => [
+      {
+        id: Date.now(),
+        actor: 'admin',
+        action: 'add_node',
+        target: node.name,
+        clientIp,
+        detail: `创建待接入节点 ${node.name} (${node.provider} · ${node.publicIp})`,
+        createdAt: nowString(),
+      },
+      ...prev,
+    ]);
+    showToast(`演示模式已添加节点 ${node.name}（连接真实后端后可生成一次性注册命令）`);
+    return {
+      ok: false,
+      error: '当前处于前端演示模式，未连接真实后端，无法签发真实一次性注册命令。请部署并登录真实后端后重试。',
+    };
+  };
+
+  const handleRotateNodeToken = async (nodeId: number): Promise<{ ok: boolean; installCmd?: string; expiresAt?: string; error?: string }> => {
+    if (!isLiveMode) {
+      return { ok: false, error: '当前处于前端演示模式，无法轮换真实节点凭据。' };
+    }
+    try {
+      const res = await apiFetch<{ install_cmd?: string; registration_expires_at?: string }>(`/api/nodes/${nodeId}/rotate-token`, {
+        method: 'POST',
+      });
+      await refreshLiveClusterData();
+      showToast('已吊销旧凭据并签发新的一次性重注册命令');
+      return { ok: true, installCmd: res.install_cmd, expiresAt: res.registration_expires_at };
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : '轮换节点凭据失败';
+      showToast(msg);
+      return { ok: false, error: msg };
+    }
+  };
+
+  const handleRevokeNodeToken = async (nodeId: number): Promise<{ ok: boolean; error?: string }> => {
+    if (!isLiveMode) {
+      return { ok: false, error: '当前处于前端演示模式，无法吊销真实节点凭据。' };
+    }
+    try {
+      await apiFetch(`/api/nodes/${nodeId}/revoke-token`, { method: 'POST' });
+      await refreshLiveClusterData();
+      showToast('已吊销该节点凭据并强制断开其 Agent 连接');
+      return { ok: true };
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : '吊销节点凭据失败';
+      showToast(msg);
+      return { ok: false, error: msg };
+    }
+  };
+
+  const toggleQuickSvc = (svc: string) => {
+    setQuickServices((prev) =>
+      prev.includes(svc) ? (prev.length > 1 ? prev.filter((s) => s !== svc) : prev) : [...prev, svc],
+    );
+  };
+
+  const handleConfirmQuickGrant = async () => {
+    if (isFullPortRule(quickRules) && !quickConfirmFull) {
+      setQuickTotpErr('请先勾选确认全端口放行说明');
+      return;
+    }
+    if (totpEnabled && requireTotpForGrant && !/^\d{6}$/.test(quickTotp.trim())) {
+      setQuickTotpErr('已开启 2FA 保护，请输入 6 位动态验证码');
+      return;
+    }
+    setQuickTotpErr('');
+    const ok = await handleGrantCurrentIp(quickHours, quickServices, quickRules, quickTotp.trim());
+    if (ok !== false) {
+      setQuickTotp('');
+      setShowQuickGrantModal(false);
+    }
+  };
+
+  const [inviteRedeemCode, setInviteRedeemCode] = useState<string | null>(() => {
+    const code = new URLSearchParams(window.location.search).get('invite');
+    return code ? code.trim() : null;
+  });
+
+  const activeNav = NAV_ITEMS.find((i) => i.key === activeTab)!;
+
+  if (inviteRedeemCode) {
+    return (
+      <InviteRedeemPage
+        inviteCode={inviteRedeemCode}
+        isLiveMode={isLiveMode}
+        onExitToLogin={() => {
+          setInviteRedeemCode(null);
+          const url = new URL(window.location.href);
+          url.searchParams.delete('invite');
+          window.history.replaceState({}, '', url.toString());
+        }}
+      />
+    );
+  }
+
+  if (!loggedInUser) {
+    return (
+      <>
+        <LoginPage
+          theme={theme}
+          backendOnline={backendOnline}
+          totpEnabled={totpEnabled}
+          defaultOtpChannel={loginOtpChannel}
+          onToggleTheme={setTheme}
+          onOpenSetupWizard={() => setShowSetupWizard(true)}
+          onLoginSuccess={(user, used2FA, channel, detectedIp) => {
+            setLoggedInUser(user);
+            setLoginOtpChannel(channel);
+            if (detectedIp) setClientIp(detectedIp);
+            if (!backendOnline && used2FA) setTotpEnabled(true);
+            setAuditLogs((prev) => [
+              {
+                id: Date.now(),
+                actor: user,
+                action: 'login',
+                target: 'dashboard',
+                clientIp: detectedIp || clientIp,
+                detail: `通过安全验证（${channel === 'sms' ? '短信/引导码' : '邮箱验证码'}）登录监控大盘`,
+                createdAt: nowString(),
+              },
+              ...prev,
+            ]);
+            const loginToken = getAuthToken();
+            if (backendOnline && loginToken) {
+              void fetchMe()
+                .then((me) => {
+                  if (loginToken === getAuthToken()) {
+                    setTotpEnabled(Boolean(me.user.totp_enabled));
+                    setLoginOtpChannel(me.user.login_otp_channel || channel);
+                  }
+                })
+                .catch(() => {});
+              void fetchDomainSSLOnboardingStatus()
+                .then((st) => {
+                  if (st.should_prompt && loginToken === getAuthToken()) {
+                    setOnboardingStatus(st);
+                  }
+                })
+                .catch(() => {
+                  // Do not block dashboard login on transient onboarding check error
+                });
+            }
+          }}
+        />
+        <SetupWizardModal
+          open={showSetupWizard}
+          onClose={() => setShowSetupWizard(false)}
+          onSaved={(drv, mode) => {
+            const nameMap = { sqlite: 'SQLite WAL', postgres: 'PostgreSQL 16', mysql: 'MySQL 8.0' };
+            setActiveDbLabel(nameMap[drv]);
+            showToast(`数据库向导已配置：${nameMap[drv]}（${mode === 'existing' ? '自由接入已有库' : '新建初始化'}）`);
+          }}
+        />
+      </>
+    );
+  }
+
+  const handleLogout = () => {
+    setAuthToken(null);
+    setLoggedInUser(null);
+    setOnboardingStatus(null);
+  };
+  const firingCount = alerts.filter((a) => a.status === 'firing').length;
+  const activeGrantCount = grants.filter(
+    (g) => g.status === 'active' && (!g.expiresAt || new Date(g.expiresAt).getTime() > Date.now()),
+  ).length;
+
+  const renderNavGroup = (group: 'monitor' | 'security', title: string) => (
+    <div className="space-y-1">
+      <div className="px-3 pb-1 text-[10px] font-semibold uppercase tracking-widest text-slate-400 dark:text-slate-500">
+        {title}
+      </div>
+      {NAV_ITEMS.filter((i) => i.group === group).map((item) => {
+        const isActive = activeTab === item.key;
+        return (
+          <button
+            key={item.key}
+            onClick={() => handleNavigate(item.key)}
+            className={`group relative flex w-full items-center justify-between rounded-lg px-3 py-2.5 text-[13px] font-medium transition-all ${
+              isActive
+                ? 'bg-sky-500/10 text-sky-700 dark:bg-cyan-500/15 dark:text-cyan-300'
+                : 'text-slate-600 hover:bg-slate-100/90 hover:text-slate-900 dark:text-slate-400 dark:hover:bg-slate-800/60 dark:hover:text-slate-100'
+            }`}
+          >
+            {isActive && (
+              <span className="absolute left-0 top-1/2 h-5 w-1 -translate-y-1/2 rounded-r-full bg-sky-500 dark:bg-cyan-400" />
+            )}
+            <span className="flex items-center gap-2.5">
+              {item.icon}
+              {item.label}
+            </span>
+            {item.key === 'alerts' && firingCount > 0 && (
+              <span className="rounded-full bg-rose-500/15 px-2 py-0.5 font-mono text-[10px] font-semibold text-rose-600 dark:text-rose-300">
+                {firingCount}
+              </span>
+            )}
+            {item.key === 'access' && (
+              <span className="rounded-full bg-emerald-500/15 px-2 py-0.5 font-mono text-[10px] font-semibold text-emerald-700 dark:text-emerald-300">
+                {activeGrantCount}
+              </span>
+            )}
+          </button>
+        );
+      })}
+    </div>
+  );
+
+  return (
+    <div className="flex h-screen w-full max-w-full overflow-hidden">
+      {/* Locked Executive Sidebar (never scrolls with main content) */}
+      <aside className="hidden h-full w-60 shrink-0 flex-col overflow-y-auto border-r border-slate-200/80 bg-white/95 px-3.5 py-5 backdrop-blur-xl dark:border-slate-800/80 dark:bg-[#080D1A]/95 lg:flex">
+        <div className="flex items-center gap-3 px-1">
+          <div className="flex h-10 w-10 items-center justify-center rounded-lg bg-gradient-to-br from-sky-500 via-cyan-500 to-indigo-600 text-white shadow-lg shadow-sky-500/25">
+            <Shield className="h-5 w-5" />
+          </div>
+          <div>
+            <div className="flex items-center gap-1.5">
+              <span className="text-[15px] font-bold tracking-tight text-slate-900 dark:text-white">AegisOps</span>
+              <span className="rounded bg-sky-500/10 px-1.5 py-0.5 font-mono text-[9px] font-semibold text-sky-700 dark:text-cyan-300">
+                PRO
+              </span>
+            </div>
+            <div className="text-[11px] text-slate-500 dark:text-slate-400">多云运维 · 零信任门禁</div>
+          </div>
+        </div>
+
+        <nav className="mt-8 flex-1 space-y-6">
+          {renderNavGroup('monitor', '基础设施监控')}
+          {renderNavGroup('security', '网络防护与安全')}
+        </nav>
+
+        {/* Bottom Environment & 2FA Status Card */}
+        <div className="space-y-2.5">
+          <button
+            onClick={() => setShow2FAModal(true)}
+            className={`flex w-full items-center justify-between rounded-lg border px-3 py-2.5 text-left text-xs transition ${
+              totpEnabled
+                ? 'border-emerald-500/30 bg-emerald-500/10 text-emerald-700 dark:text-emerald-300'
+                : 'border-amber-500/30 bg-amber-500/10 text-amber-800 hover:bg-amber-500/15 dark:text-amber-300'
+            }`}
+          >
+            <span className="flex items-center gap-2 font-semibold">
+              <Smartphone className="h-4 w-4" />
+              2FA 双因素认证
+            </span>
+            <span className="text-[10px] font-medium">{totpEnabled ? '已开启' : '去绑定 →'}</span>
+          </button>
+
+          <div className="rounded-[10px] border border-slate-200/80 bg-slate-50/90 p-3.5 dark:border-slate-800/80 dark:bg-slate-900/70">
+            <div className="flex items-center justify-between text-[11px]">
+              <span className="flex items-center gap-1.5 font-semibold text-emerald-700 dark:text-emerald-300">
+                <span className="h-2 w-2 animate-pulse rounded-full bg-emerald-500" />
+                腾讯云中心端
+              </span>
+              <button
+                onClick={() => setShowSetupWizard(true)}
+                title="点击打开数据库安装配置向导"
+                className="font-mono text-sky-600 hover:underline dark:text-cyan-400"
+              >
+                {activeDbLabel}
+              </button>
+            </div>
+            <div className="mt-2 flex items-center justify-between gap-2">
+              <div className="flex items-center gap-1.5 rounded-[10px] bg-amber-500/10 px-2 py-1 text-[10px] font-medium text-amber-700 dark:text-amber-300">
+                <Sparkles className="h-3 w-3 shrink-0" />
+                {isLiveMode ? '实时连接' : '本地演示'}
+              </div>
+              <button
+                onClick={handleLogout}
+                className="inline-flex items-center gap-1 rounded-[10px] px-2 py-1 text-[11px] font-medium text-slate-500 transition hover:bg-rose-500/10 hover:text-rose-600 dark:text-slate-400 dark:hover:text-rose-300"
+              >
+                <LogOut className="h-3 w-3" />
+                退出
+              </button>
+            </div>
+          </div>
+        </div>
+      </aside>
+
+      {/* Main Workspace (Header locked at top; ONLY <main> scrolls!) */}
+      <div className="flex h-full min-w-0 flex-1 flex-col overflow-hidden">
+        {/* Locked Topbar */}
+        <header className="z-30 shrink-0 border-b border-slate-200/80 bg-white/95 px-4 py-3 backdrop-blur-xl dark:border-slate-800/80 dark:bg-[#060A13]/95 md:px-6">
+          <div className="mx-auto flex max-w-[1440px] flex-wrap items-center justify-between gap-3">
+            <div className="min-w-0">
+              <div className="flex items-center gap-2.5">
+                <h1 className="truncate text-lg font-bold tracking-tight text-slate-900 dark:text-white md:text-xl">
+                  {activeNav.label}
+                </h1>
+                <span
+                  className={`hidden items-center gap-1 rounded-full border px-2 py-0.5 text-[10px] font-medium md:inline-flex ${
+                    isLiveMode
+                      ? 'border-emerald-500/30 bg-emerald-500/10 text-emerald-700 dark:text-emerald-300'
+                      : 'border-amber-500/30 bg-amber-500/10 text-amber-700 dark:text-amber-300'
+                  }`}
+                >
+                  {isLiveMode ? '实时模式' : '本地演示'}
+                </span>
+              </div>
+              <p className="mt-0.5 truncate text-xs text-slate-500 dark:text-slate-400">{activeNav.subtitle}</p>
+            </div>
+
+            <div className="flex flex-wrap items-center gap-2">
+              {/* Live Detected IP Pill */}
+              <div className="flex items-center gap-2 rounded-lg border border-slate-200 bg-slate-50 px-3 py-1.5 text-xs dark:border-slate-800 dark:bg-slate-900/90">
+                <span className="h-2 w-2 rounded-full bg-emerald-500" />
+                <span className="hidden text-slate-500 dark:text-slate-400 sm:inline">当前 IP</span>
+                <span className="font-mono font-semibold text-slate-800 dark:text-cyan-300">{clientIp}</span>
+              </div>
+
+              {/* 2FA Quick Access Button */}
+              <button
+                onClick={() => setShow2FAModal(true)}
+                className={`inline-flex items-center gap-1.5 rounded-lg border px-2.5 py-1.5 text-xs font-medium transition ${
+                  totpEnabled
+                    ? 'border-emerald-500/35 bg-emerald-500/10 text-emerald-700 dark:text-emerald-300'
+                    : 'border-amber-500/35 bg-amber-500/10 text-amber-800 dark:text-amber-300'
+                }`}
+              >
+                <Lock className="h-3.5 w-3.5" />
+                <span>{totpEnabled ? '2FA 已开' : '2FA'}</span>
+              </button>
+
+              {/* Segmented Theme Switcher */}
+              <div className="inline-flex items-center rounded-lg border border-slate-200 bg-slate-100 p-0.5 dark:border-slate-800 dark:bg-slate-900">
+                <button
+                  onClick={() => setTheme('light')}
+                  title="浅色模式"
+                  className={`inline-flex items-center gap-1 rounded-[10px] px-2.5 py-1 text-xs font-medium transition ${
+                    theme === 'light'
+                      ? 'bg-white text-slate-900 shadow-sm'
+                      : 'text-slate-500 hover:text-slate-700 dark:text-slate-400 dark:hover:text-slate-200'
+                  }`}
+                >
+                  <Sun className="h-3.5 w-3.5 text-amber-500" />
+                  <span className="hidden sm:inline">浅色</span>
+                </button>
+                <button
+                  onClick={() => setTheme('dark')}
+                  title="深色模式"
+                  className={`inline-flex items-center gap-1 rounded-[10px] px-2.5 py-1 text-xs font-medium transition ${
+                    theme === 'dark'
+                      ? 'bg-slate-800 text-cyan-300 shadow-sm'
+                      : 'text-slate-500 hover:text-slate-800'
+                  }`}
+                >
+                  <Moon className="h-3.5 w-3.5" />
+                  <span className="hidden sm:inline">深色</span>
+                </button>
+              </div>
+
+              {/* Primary CTA */}
+              <button
+                onClick={() => {
+                  setQuickTotpErr('');
+                  setShowQuickGrantModal(true);
+                }}
+                className="btn-primary inline-flex items-center gap-1.5 whitespace-nowrap rounded-lg px-3.5 py-2 text-xs font-semibold"
+              >
+                <Zap className="h-3.5 w-3.5" />
+                放行当前 IP
+              </button>
+
+              {/* Mobile Logout */}
+              <button
+                onClick={handleLogout}
+                title="退出登录"
+                className="inline-flex items-center justify-center rounded-lg border border-slate-200 bg-white p-2 text-slate-500 hover:border-rose-500/40 hover:text-rose-600 dark:border-slate-800 dark:bg-slate-900 dark:text-slate-400 dark:hover:text-rose-300 lg:hidden"
+              >
+                <LogOut className="h-3.5 w-3.5" />
+              </button>
+            </div>
+          </div>
+
+          {/* Mobile & Tablet Nav Pills */}
+          <div className="mt-3 flex gap-1.5 overflow-x-auto pb-0.5 lg:hidden">
+            {NAV_ITEMS.map((item) => (
+              <button
+                key={item.key}
+                onClick={() => handleNavigate(item.key)}
+                className={`shrink-0 rounded-[10px] px-3 py-1.5 text-xs font-medium transition ${
+                  activeTab === item.key
+                    ? 'bg-sky-600 text-white shadow-sm dark:bg-cyan-500/20 dark:text-cyan-300'
+                    : 'bg-slate-100 text-slate-600 dark:bg-slate-900 dark:text-slate-400'
+                }`}
+              >
+                {item.label}
+              </button>
+            ))}
+          </div>
+        </header>
+
+        <main ref={mainScrollRef} className="flex-1 overflow-y-auto p-4 md:p-6">
+          <div className="mx-auto w-full max-w-[1440px]">
+          {apiBannerError && (
+            <div className="mb-4 rounded-lg border border-rose-500/35 bg-rose-500/10 px-4 py-2.5 text-xs font-medium text-rose-700 dark:text-rose-300">
+              后端接口异常：{apiBannerError}（当前数据可能已过期，未回退模拟数据）
+            </div>
+          )}
+          <Suspense
+            fallback={
+              <div className="ops-card flex items-center justify-center gap-2 rounded-[10px] py-20 text-xs text-slate-500">
+                <Activity className="h-4 w-4 animate-spin text-sky-500" />
+                正在加载视图...
+              </div>
+            }
+          >
+            {activeTab === 'overview' && (
+              <OverviewPage
+                theme={theme}
+                live={isLiveMode}
+                nodes={nodes}
+                grants={grants}
+                backups={backups}
+                alerts={alerts}
+                domains={managedDomains}
+                dnsChanges={dnsChanges}
+                onNavigate={handleNavigate}
+                onResolveEvent={handleResolveEvent}
+                openHost={(id) => {
+                  setSelectedNodeId(id);
+                  handleNavigate('nodes');
+                }}
+              />
+            )}
+            {activeTab === 'nodes' && (
+              <NodesPage
+                theme={theme}
+                nodes={nodes}
+                initialSelectedId={selectedNodeId}
+                onAddNode={handleAddNode}
+                onRotateNodeToken={handleRotateNodeToken}
+                onRevokeNodeToken={handleRevokeNodeToken}
+                onUpdateProtectedPorts={async (nodeId, rules) => {
+                  if (isLiveMode) {
+                    try {
+                      await apiFetch(`/api/nodes/${nodeId}/protected-ports`, {
+                        method: 'PUT',
+                        body: JSON.stringify({ rules }),
+                      });
+                      await refreshLiveClusterData();
+                      showToast(`已保存节点 #${nodeId} 受保护端口配置并下发最新防火墙快照`);
+                      return { ok: true };
+                    } catch (err) {
+                      const msg = err instanceof Error ? err.message : '保存受保护端口失败';
+                      showToast(msg);
+                      return { ok: false, error: msg };
+                    }
+                  }
+                  setNodes((prev) =>
+                    prev.map((n) => (n.id === nodeId ? { ...n, protectedPortsJson: JSON.stringify(rules) } : n)),
+                  );
+                  showToast('演示模式：已更新节点受保护端口配置');
+                  return { ok: true };
+                }}
+              />
+            )}
+            {activeTab === 'domains' && (
+              <DomainsPage
+                nodes={nodes}
+                accounts={dnsAccounts}
+                domains={managedDomains}
+                changes={dnsChanges}
+                ddosProfiles={ddosProfiles}
+                failoverPolicies={failoverPolicies}
+                onAddAccount={(acct, manualList) => {
+                  setDnsAccounts((prev) => [...prev, acct]);
+                  if (manualList && manualList.length > 0) {
+                    const added: ManagedDomainItem[] = manualList.map((dn, idx) => ({
+                      id: Date.now() + idx + 1,
+                      accountId: acct.id,
+                      accountAlias: acct.alias,
+                      provider: acct.provider,
+                      domainName: dn,
+                      syncStatus: 'ok',
+                      lastSuccessSyncAt: nowString(),
+                      records: [],
+                      tlsStatus: 'valid',
+                      tlsIssuer: '待探测',
+                      tlsExpiresAt: null,
+                      tlsDaysLeft: null,
+                      tlsCheckedAt: nowString(),
+                      registrar: '未知',
+                      expirySource: 'unknown',
+                      domainExpiresAt: null,
+                      domainDaysLeft: null,
+                    }));
+                    setManagedDomains((prev) => [...prev, ...added]);
+                  }
+                  setAuditLogs((prev) => [
+                    {
+                      id: Date.now(),
+                      actor: loggedInUser,
+                      action: 'dns_account_create',
+                      target: acct.alias,
+                      clientIp,
+                      detail: `添加只读 DNS 账号 ${acct.alias} (${acct.provider})`,
+                      createdAt: nowString(),
+                    },
+                    ...prev,
+                  ]);
+                  showToast(`已添加只读 DNS 账号「${acct.alias}」`);
+                }}
+                onSyncDomain={(domainId) => {
+                  const target = managedDomains.find((d) => d.id === domainId);
+                  const ts = nowString();
+                  setManagedDomains((prev) =>
+                    prev.map((d) => (d.id === domainId ? { ...d, syncStatus: 'ok', lastSuccessSyncAt: ts } : d)),
+                  );
+                  if (target) {
+                    setAuditLogs((prev) => [
+                      {
+                        id: Date.now(),
+                        actor: loggedInUser,
+                        action: 'dns_sync',
+                        target: target.domainName,
+                        clientIp,
+                        detail: `同步域名 ${target.domainName}（${target.records.length} 条记录，TXT 已脱敏）`,
+                        createdAt: ts,
+                      },
+                      ...prev,
+                    ]);
+                    showToast(`已完成 ${target.domainName} 解析同步`);
+                  }
+                }}
+                onSaveRecord={(domainId, record, isEdit) => {
+                  const dom = managedDomains.find((d) => d.id === domainId);
+                  setManagedDomains((prev) =>
+                    prev.map((d) => {
+                      if (d.id !== domainId) return d;
+                      const nextRecords = isEdit
+                        ? d.records.map((r) => (r.id === record.id ? record : r))
+                        : [record, ...d.records];
+                      return { ...d, records: nextRecords, lastSuccessSyncAt: nowString() };
+                    }),
+                  );
+                  if (dom) {
+                    setAuditLogs((prev) => [
+                      {
+                        id: Date.now(),
+                        actor: loggedInUser,
+                        action: 'dns_record_write',
+                        target: `${record.rr}.${dom.domainName}`,
+                        clientIp,
+                        detail: `${isEdit ? '编辑' : '新增'}解析 ${record.rr} ${record.type} -> ${record.type === 'TXT' ? '[TXT-REDACTED]' : record.value} (TTL=${record.ttl})`,
+                        createdAt: nowString(),
+                      },
+                      ...prev,
+                    ]);
+                    showToast(`${isEdit ? '已更新' : '已新增'}解析 ${record.rr}.${dom.domainName}`);
+                  }
+                }}
+                onToggleRecord={(domainId, recordId) => {
+                  setManagedDomains((prev) =>
+                    prev.map((d) =>
+                      d.id === domainId
+                        ? {
+                            ...d,
+                            records: d.records.map((r) =>
+                              r.id === recordId ? { ...r, enabled: !r.enabled } : r,
+                            ),
+                          }
+                        : d,
+                    ),
+                  );
+                  showToast('已切换解析记录启停状态');
+                }}
+                onDeleteRecord={(domainId, recordId) => {
+                  const dom = managedDomains.find((d) => d.id === domainId);
+                  const rec = dom?.records.find((r) => r.id === recordId);
+                  setManagedDomains((prev) =>
+                    prev.map((d) =>
+                      d.id === domainId
+                        ? { ...d, records: d.records.filter((r) => r.id !== recordId) }
+                        : d,
+                    ),
+                  );
+                  if (dom && rec) {
+                    setAuditLogs((prev) => [
+                      {
+                        id: Date.now(),
+                        actor: loggedInUser,
+                        action: 'dns_record_delete',
+                        target: `${rec.rr}.${dom.domainName}`,
+                        clientIp,
+                        detail: `删除解析记录 ${rec.rr} ${rec.type}`,
+                        createdAt: nowString(),
+                      },
+                      ...prev,
+                    ]);
+                    showToast(`已删除解析 ${rec.rr}.${dom.domainName}`);
+                  }
+                }}
+                onManualCorrelate={(domainId, nodeId) => {
+                  setManagedDomains((prev) =>
+                    prev.map((d) => (d.id === domainId ? { ...d, manualNodeId: nodeId } : d)),
+                  );
+                  showToast('已更新域名关联节点（不会自动改动 SSH/防火墙权限）');
+                }}
+                onAckChange={(changeId) => {
+                  setDnsChanges((prev) =>
+                    prev.map((c) =>
+                      c.id === changeId ? { ...c, acknowledged: true, acknowledgedBy: loggedInUser } : c,
+                    ),
+                  );
+                  showToast('已确认该 DNS 变更并留痕');
+                }}
+                onSetManualExpiry={(domainId, registrar, expiresAt) => {
+                  const days = Math.floor((new Date(expiresAt).getTime() - Date.now()) / (86400 * 1000));
+                  setManagedDomains((prev) =>
+                    prev.map((d) =>
+                      d.id === domainId
+                        ? { ...d, registrar, expirySource: 'manual', domainExpiresAt: expiresAt, domainDaysLeft: days }
+                        : d,
+                    ),
+                  );
+                  showToast(`已保存手工到期时间 ${expiresAt}（来源标注：manual）`);
+                }}
+                onRecordDrillAudit={(summary) => {
+                  setAuditLogs((prev) => [
+                    {
+                      id: Date.now(),
+                      actor: loggedInUser,
+                      action: 'dns_failover_drill',
+                      target: 'failover-drill',
+                      clientIp,
+                      detail: summary,
+                      createdAt: nowString(),
+                    },
+                    ...prev,
+                  ]);
+                  showToast('故障切换演练结果已记录审计日志');
+                }}
+              />
+            )}
+            {activeTab === 'access' && (
+              <AccessPage
+                clientIp={clientIp}
+                nodes={nodes}
+                grants={grants}
+                invites={invites}
+                protectedApps={protectedApps}
+                totpEnabled={totpEnabled}
+                requireTotpForGrant={requireTotpForGrant}
+                onOpen2FA={() => setShow2FAModal(true)}
+                onAddProtectedApp={(app) => {
+                  setProtectedApps((prev) => [...prev, app]);
+                  showToast(`已新增受保护应用「${app.label}」，现在可单独为其发放授权链接`);
+                }}
+                onRemoveProtectedApp={(id) => {
+                  setProtectedApps((prev) => prev.filter((a) => a.id !== id));
+                  showToast(`已移除自定义应用 ${id}`);
+                }}
+                onGrantCurrentIp={handleGrantCurrentIp}
+                onGrantOtherIp={handleGrantOtherIp}
+                onCreateInvite={handleCreateInvite}
+                onSimulateInviteeAccept={handleSimulateInviteeAccept}
+                onRevokeInvite={handleRevokeInvite}
+                onRevokeGrant={handleRevokeGrant}
+              />
+            )}
+            {activeTab === 'backups' && (
+              <BackupsPage theme={theme} jobs={backups} onTriggerBackup={handleTriggerBackup} />
+            )}
+            {activeTab === 'alerts' && (
+              <AlertsPage
+                events={alerts}
+                channels={alertChannels}
+                reportSnapshot={{
+                  reportDate: nowString().split(' ')[0],
+                  generatedAt: nowString(),
+                  totalNodes: nodes.length,
+                  onlineNodes: nodes.filter((n) => n.status === 'online' || n.status === 'warning').length,
+                  avgCpu: nodes.reduce((s, n) => s + n.cpuUsage, 0) / Math.max(nodes.length, 1),
+                  avgMem: nodes.reduce((s, n) => s + n.memUsage, 0) / Math.max(nodes.length, 1),
+                  activeGrants: activeGrantCount,
+                  healthyBackups: backups.filter((b) => b.lastStatus === 'healthy').length,
+                  totalBackups: backups.length,
+                  totalDomains: managedDomains.length,
+                  expiringTls: managedDomains.filter((d) => d.tlsStatus === 'expiring' || d.tlsStatus === 'expired').length,
+                  firingAlerts: firingCount,
+                  highlights: alerts.filter((a) => a.status === 'firing').map((a) => `[${a.severity}] ${a.nodeName}：${a.title}`),
+                }}
+                onResolveEvent={handleResolveEvent}
+                onSaveEmailConfig={async (summary: string, payload?: Record<string, unknown>) => {
+                  if (isLiveMode && payload) {
+                    try {
+                      await apiFetch('/api/reports/email-config', {
+                        method: 'PUT',
+                        body: JSON.stringify(payload),
+                      });
+                    } catch (err) {
+                      showToast(err instanceof Error ? err.message : '保存 SMTP 配置失败');
+                      return;
+                    }
+                  }
+                  setAuditLogs((prev) => [
+                    {
+                      id: Date.now(),
+                      actor: loggedInUser,
+                      action: 'email_config_update',
+                      target: 'SMTP / Daily PDF',
+                      clientIp,
+                      detail: summary,
+                      createdAt: nowString(),
+                    },
+                    ...prev,
+                  ]);
+                  showToast('SMTP 邮箱与每日 PDF 日报配置已保存');
+                }}
+                onSendDailyPdfNow={async (rcpts, filename) => {
+                  if (isLiveMode) {
+                    try {
+                      await apiFetch('/api/reports/daily/send-now', { method: 'POST' });
+                    } catch (err) {
+                      showToast(err instanceof Error ? err.message : '发送 PDF 日报失败');
+                      return;
+                    }
+                  }
+                  setAuditLogs((prev) => [
+                    {
+                      id: Date.now(),
+                      actor: loggedInUser,
+                      action: 'daily_pdf_send',
+                      target: rcpts,
+                      clientIp,
+                      detail: `生成并发送每日运维 PDF 报告 ${filename} 至 ${rcpts}`,
+                      createdAt: nowString(),
+                    },
+                    ...prev,
+                  ]);
+                  showToast(`已生成并发送 ${filename} 至绑定邮箱`);
+                }}
+              />
+            )}
+            {activeTab === 'audit' && <AuditPage logs={auditLogs} />}
+            {activeTab === 'settings' && (
+              <SettingsPage
+                theme={theme}
+                isLiveMode={isLiveMode}
+                initialTab={settingsInitialTab}
+                totpEnabled={totpEnabled}
+                requireTotpForGrant={requireTotpForGrant}
+                loginOtpChannel={loginOtpChannel}
+                activeDbLabel={activeDbLabel}
+                defaultGrantHours={quickHours}
+                autoReplaceDynamicIp={autoReplaceDynamicIp}
+                refreshIntervalSec={refreshIntervalSec}
+                channels={alertChannels}
+                reportSnapshot={{
+                  reportDate: nowString().split(' ')[0],
+                  generatedAt: nowString(),
+                  totalNodes: nodes.length,
+                  onlineNodes: nodes.filter((n) => n.status === 'online' || n.status === 'warning').length,
+                  avgCpu: nodes.reduce((s, n) => s + n.cpuUsage, 0) / Math.max(nodes.length, 1),
+                  avgMem: nodes.reduce((s, n) => s + n.memUsage, 0) / Math.max(nodes.length, 1),
+                  activeGrants: activeGrantCount,
+                  healthyBackups: backups.filter((b) => b.lastStatus === 'healthy').length,
+                  totalBackups: backups.length,
+                  totalDomains: managedDomains.length,
+                  expiringTls: managedDomains.filter((d) => d.tlsStatus === 'expiring' || d.tlsStatus === 'expired').length,
+                  firingAlerts: firingCount,
+                  highlights: alerts.filter((a) => a.status === 'firing').map((a) => `[${a.severity}] ${a.nodeName}：${a.title}`),
+                }}
+                onChangeTheme={setTheme}
+                onOpen2FAModal={() => setShow2FAModal(true)}
+                onToggleRequireTotp={setRequireTotpForGrant}
+                onChangeLoginOtpChannel={async (ch) => {
+                  if (isLiveMode) {
+                    try {
+                      await updateOTPChannel(ch);
+                    } catch (err) {
+                      showToast(err instanceof Error ? err.message : '切换失败');
+                      return;
+                    }
+                  }
+                  setLoginOtpChannel(ch);
+                  showToast(`登录第 3 层验证码已切换为：${ch === 'sms' ? '手机短信' : '邮箱验证码'}`);
+                }}
+                onChangeDefaultGrantHours={(h) => {
+                  setQuickHours(h);
+                  showToast(`默认一键放行时长已更新为 ${h} 小时`);
+                }}
+                onToggleAutoReplaceDynamicIp={(v) => {
+                  setAutoReplaceDynamicIp(v);
+                  showToast(v ? '已开启：宽带 IP 变化时自动回收旧放行' : '已关闭：保留历史动态放行至自然到期');
+                }}
+                onChangeRefreshInterval={(sec) => {
+                  setRefreshIntervalSec(sec);
+                  showToast(`自动刷新频率已调整为每 ${sec} 秒`);
+                }}
+                onOpenSetupWizard={() => setShowSetupWizard(true)}
+                onApplyDbConfig={(drv, mode) => {
+                  const nameMap = { sqlite: 'SQLite WAL', postgres: 'PostgreSQL 16', mysql: 'MySQL 8.0' };
+                  setActiveDbLabel(nameMap[drv]);
+                  setAuditLogs((prev) => [
+                    {
+                      id: Date.now(),
+                      actor: loggedInUser,
+                      action: 'db_config_update',
+                      target: nameMap[drv],
+                      clientIp,
+                      detail: `更新数据库引擎配置：${nameMap[drv]}（${mode === 'existing' ? '自由接入已有库' : '新建初始化'}）`,
+                      createdAt: nowString(),
+                    },
+                    ...prev,
+                  ]);
+                  showToast(`数据库配置已更新：${nameMap[drv]}`);
+                }}
+                onSaveSmsConfig={(summary) => {
+                  setAuditLogs((prev) => [
+                    {
+                      id: Date.now(),
+                      actor: loggedInUser,
+                      action: 'sms_config_update',
+                      target: 'SMS Gateway',
+                      clientIp,
+                      detail: summary,
+                      createdAt: nowString(),
+                    },
+                    ...prev,
+                  ]);
+                  showToast('短信网关配置已保存');
+                }}
+                onSaveEmailConfig={async (summary: string, payload?: Record<string, unknown>) => {
+                  if (isLiveMode && payload) {
+                    try {
+                      await apiFetch('/api/reports/email-config', {
+                        method: 'PUT',
+                        body: JSON.stringify(payload),
+                      });
+                    } catch (err) {
+                      showToast(err instanceof Error ? err.message : '保存 SMTP 配置失败');
+                      return;
+                    }
+                  }
+                  setAuditLogs((prev) => [
+                    {
+                      id: Date.now(),
+                      actor: loggedInUser,
+                      action: 'email_config_update',
+                      target: 'SMTP / Daily PDF',
+                      clientIp,
+                      detail: summary,
+                      createdAt: nowString(),
+                    },
+                    ...prev,
+                  ]);
+                  showToast('SMTP 邮箱与每日 PDF 日报配置已保存');
+                }}
+                onSendDailyPdfNow={async (rcpts, filename) => {
+                  if (isLiveMode) {
+                    try {
+                      await apiFetch('/api/reports/daily/send-now', { method: 'POST' });
+                    } catch (err) {
+                      showToast(err instanceof Error ? err.message : '发送 PDF 日报失败');
+                      return;
+                    }
+                  }
+                  setAuditLogs((prev) => [
+                    {
+                      id: Date.now(),
+                      actor: loggedInUser,
+                      action: 'daily_pdf_send',
+                      target: rcpts,
+                      clientIp,
+                      detail: `生成并发送每日运维 PDF 报告 ${filename} 至 ${rcpts}`,
+                      createdAt: nowString(),
+                    },
+                    ...prev,
+                  ]);
+                  showToast(`已生成并发送 ${filename} 至绑定邮箱`);
+                }}
+                onNavigate={handleNavigate}
+              />
+            )}
+          </Suspense>
+          </div>
+        </main>
+      </div>
+
+      {/* 2FA & Login OTP Channel Modal */}
+      <TwoFactorModal
+        open={show2FAModal}
+        isLiveMode={isLiveMode}
+        totpEnabled={totpEnabled}
+        requireTotpForGrant={requireTotpForGrant}
+        loginOtpChannel={loginOtpChannel}
+        onChangeLoginOtpChannel={async (ch) => {
+          if (isLiveMode) {
+            try {
+              await updateOTPChannel(ch);
+            } catch (err) {
+              showToast(err instanceof Error ? err.message : '切换失败');
+              return;
+            }
+          }
+          setLoginOtpChannel(ch);
+          showToast(`登录第 3 层验证码已切换为：${ch === 'sms' ? '手机短信' : '邮箱验证码'}`);
+        }}
+        onClose={() => setShow2FAModal(false)}
+        onEnableTotp={() => {
+          setTotpEnabled(true);
+          setAuditLogs((prev) => [
+            {
+              id: Date.now(),
+              actor: 'admin',
+              action: 'login',
+              target: '2FA (TOTP)',
+              clientIp,
+              detail: '成功绑定并开启 TOTP 双因素认证 (2FA)',
+              createdAt: nowString(),
+            },
+            ...prev,
+          ]);
+          showToast('TOTP 2FA 双因素认证已成功开启！');
+        }}
+        onDisableTotp={() => {
+          setTotpEnabled(false);
+          showToast('已解绑 2FA');
+        }}
+        onToggleRequireForGrant={setRequireTotpForGrant}
+        onPasswordChanged={handleLogout}
+      />
+
+      {/* Unified Quick-Grant Modal (with Protocol/Port Selector & real server-side 2FA check) */}
+      {showQuickGrantModal && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/65 p-4 backdrop-blur-sm">
+          <div className="ops-card max-h-[90vh] w-full max-w-lg overflow-y-auto rounded-[10px] p-6">
+            <div className="flex items-center justify-between border-b border-slate-200 pb-3.5 dark:border-slate-800">
+              <div className="flex items-center gap-2">
+                <span className="flex h-8 w-8 items-center justify-center rounded-lg bg-sky-500/15 text-sky-600 dark:text-cyan-400">
+                  <Zap className="h-4 w-4" />
+                </span>
+                <div>
+                  <h3 className="text-sm font-semibold text-slate-900 dark:text-white">一键动态放行当前 IP</h3>
+                  <p className="text-[11px] text-slate-500">自动替换旧动态 IP，到期自动回收</p>
+                </div>
+              </div>
+              <button onClick={() => setShowQuickGrantModal(false)} className="text-slate-400 hover:text-slate-700 dark:hover:text-white">
+                <X className="h-4 w-4" />
+              </button>
+            </div>
+
+            <div className="mt-4 space-y-3.5 text-xs">
+              <div className="flex items-center justify-between rounded-lg bg-slate-100 px-3.5 py-2.5 dark:bg-slate-900/90">
+                <span className="text-slate-500 dark:text-slate-400">识别公网 IP</span>
+                <span className="font-mono text-sm font-semibold text-sky-700 dark:text-cyan-300">{clientIp}</span>
+              </div>
+
+              <div className="flex items-center justify-between">
+                <span className="text-slate-500 dark:text-slate-400">放行服务</span>
+                <div className="flex gap-1.5">
+                  {(['ssh', 'git', 'jenkins'] as const).map((svc) => (
+                    <button
+                      key={svc}
+                      onClick={() => toggleQuickSvc(svc)}
+                      className={`rounded-[10px] px-3 py-1.5 font-medium uppercase transition ${
+                        quickServices.includes(svc)
+                          ? 'bg-sky-500/15 text-sky-700 ring-1 ring-sky-500/40 dark:bg-cyan-500/20 dark:text-cyan-300'
+                          : 'bg-slate-100 text-slate-500 dark:bg-slate-800'
+                      }`}
+                    >
+                      {svc}
+                    </button>
+                  ))}
+                </div>
+              </div>
+
+              <div className="flex items-center justify-between">
+                <span className="text-slate-500 dark:text-slate-400">有效时长</span>
+                <div className="flex gap-1.5">
+                  {[2, 4, 12, 24].map((h) => (
+                    <button
+                      key={h}
+                      onClick={() => setQuickHours(h)}
+                      className={`rounded-[10px] px-3 py-1.5 font-medium transition ${
+                        quickHours === h
+                          ? 'bg-indigo-500/20 text-indigo-700 ring-1 ring-indigo-500/40 dark:text-indigo-200'
+                          : 'bg-slate-100 text-slate-600 dark:bg-slate-800 dark:text-slate-400'
+                      }`}
+                    >
+                      {h}h
+                    </button>
+                  ))}
+                </div>
+              </div>
+
+              <ProtocolPortSelector
+                rules={quickRules}
+                onChange={setQuickRules}
+                sourceIpPreview={clientIp}
+                targetNodesPreview="策略允许的全部节点 (*)"
+                expiresPreview={`${quickHours} 小时后自动回收`}
+                confirmFullAccess={quickConfirmFull}
+                onConfirmFullAccessChange={setQuickConfirmFull}
+              />
+
+              {totpEnabled && requireTotpForGrant && (
+                <div>
+                  <label className="mb-1 block text-slate-500 dark:text-slate-400">
+                    2FA 动态验证码（已开启高危操作保护）
+                  </label>
+                  <input
+                    value={quickTotp}
+                    onChange={(e) => setQuickTotp(e.target.value.replace(/\D/g, '').slice(0, 6))}
+                    placeholder="输入 6 位数字（演示可填 628491）"
+                    className="w-full rounded-lg border border-slate-300 bg-white px-3 py-2 font-mono text-sm tracking-[0.25em] text-slate-900 outline-none focus:border-sky-500 dark:border-slate-700 dark:bg-slate-900 dark:text-white"
+                  />
+                  {quickTotpErr && <p className="mt-1 text-rose-500">{quickTotpErr}</p>}
+                </div>
+              )}
+            </div>
+
+            <div className="mt-6 flex justify-end gap-2">
+              <button
+                onClick={() => setShowQuickGrantModal(false)}
+                className="rounded-lg border border-slate-300 px-4 py-2 text-xs font-medium text-slate-700 hover:bg-slate-100 dark:border-slate-700 dark:text-slate-300 dark:hover:bg-slate-800"
+              >
+                取消
+              </button>
+              <button
+                onClick={handleConfirmQuickGrant}
+                className="btn-primary rounded-lg px-4 py-2 text-xs font-semibold"
+              >
+                确认放行 ({quickHours}h)
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {onboardingStatus && (
+        <DomainSSLOnboardingModal
+          status={onboardingStatus}
+          onRemindLater={() => setOnboardingStatus(null)}
+          onDismissedForever={() => {
+            setOnboardingStatus(null);
+            showToast('已按当前账号永久忽略该引导，后续可随时在「系统设置 → SSL 证书管理」配置');
+          }}
+          onGoToDomains={() => {
+            setOnboardingStatus(null);
+            handleNavigate('domains');
+          }}
+          onGoToTLSSettings={() => {
+            setOnboardingStatus(null);
+            setSettingsInitialTab('tls');
+            handleNavigate('settings');
+          }}
+        />
+      )}
+
+      <SetupWizardModal
+        open={showSetupWizard}
+        onClose={() => setShowSetupWizard(false)}
+        onSaved={(drv, mode) => {
+          const nameMap = { sqlite: 'SQLite WAL', postgres: 'PostgreSQL 16', mysql: 'MySQL 8.0' };
+          setActiveDbLabel(nameMap[drv]);
+          showToast(`数据库配置已更新：${nameMap[drv]}（${mode === 'existing' ? '自由接入已有库' : '新建初始化'}）`);
+        }}
+      />
+
+      {/* Toast */}
+      {toast && (
+        <div className="fixed bottom-5 right-5 z-50 flex items-center gap-2 rounded-lg border border-sky-500/35 bg-white/95 px-4 py-3 text-xs font-medium text-slate-800 shadow-2xl backdrop-blur-md dark:bg-slate-900/95 dark:text-cyan-200">
+          <ShieldCheck className="h-4 w-4 text-sky-500 dark:text-cyan-400" />
+          {toast}
+        </div>
+      )}
+    </div>
+  );
+}

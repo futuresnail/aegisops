@@ -1,0 +1,37 @@
+# OS & Editor
+.DS_Store
+Thumbs.db
+.idea/
+.vscode/
+*.swp
+*.swo
+*.bak
+
+# Dependencies & Build outputs
+web/node_modules/
+web/dist/
+server/bin/
+agent/bin/
+*.exe
+*.out
+
+# Secrets, Certificates & Local Databases
+deploy/.env
+deploy/ssl/
+*.env
+!deploy/.env.example
+*.pem
+*.key
+*.crt
+*.db
+*.db-shm
+*.db-wal
+*.sqlite*
+*.log
+
+# Local Portal, Review & Prototype Artifacts (Excluded from core repo)
+aegisops-portal/
+review/
+prototype/
+AegisOps-审查报告.md
+前端大盘审查.md

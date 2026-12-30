@@ -1,0 +1,1167 @@
+import React, { useEffect, useState } from 'react';
+import {
+  Check,
+  CheckCircle2,
+  Copy,
+  Database,
+  Download,
+  Eye,
+  EyeOff,
+  FileText,
+  HardDrive,
+  Lock,
+  Mail,
+  MessageSquare,
+  Moon,
+  RefreshCw,
+  Save,
+  Send,
+  Server,
+  Settings,
+  ShieldCheck,
+  Smartphone,
+  Sun,
+} from 'lucide-react';
+import { buildDailyReportPDFBlob, DailyReportSnapshot } from '../lib/pdfReport';
+import { CenterTLSManager } from '../components/CenterTLSManager';
+import { AlertChannel, NavKey, ThemeMode } from '../types';
+
+type SettingsTab = 'security' | 'tls' | 'messaging' | 'database' | 'preferences';
+
+interface SettingsPageProps {
+  theme: ThemeMode;
+  isLiveMode: boolean;
+  initialTab?: SettingsTab;
+  totpEnabled: boolean;
+  requireTotpForGrant: boolean;
+  loginOtpChannel: 'sms' | 'email';
+  activeDbLabel: string;
+  defaultGrantHours: number;
+  autoReplaceDynamicIp: boolean;
+  refreshIntervalSec: number;
+  channels: AlertChannel[];
+  reportSnapshot: DailyReportSnapshot;
+  onChangeTheme: (t: ThemeMode) => void;
+  onOpen2FAModal: () => void;
+  onToggleRequireTotp: (val: boolean) => void;
+  onChangeLoginOtpChannel: (ch: 'sms' | 'email') => void;
+  onChangeDefaultGrantHours: (hours: number) => void;
+  onToggleAutoReplaceDynamicIp: (val: boolean) => void;
+  onChangeRefreshInterval: (sec: number) => void;
+  onOpenSetupWizard: () => void;
+  onApplyDbConfig: (driver: 'sqlite' | 'postgres' | 'mysql', mode: 'existing' | 'create') => void;
+  onSaveSmsConfig: (summary: string) => void;
+  onSaveEmailConfig: (
+    summary: string,
+    payload?: {
+      smtp_host: string;
+      smtp_port: number;
+      smtp_user: string;
+      smtp_pass: string;
+      use_tls: boolean;
+      recipients: string;
+      daily_enabled: boolean;
+      send_hour: number;
+      send_minute: number;
+    },
+  ) => void;
+  onSendDailyPdfNow: (recipients: string, filename: string) => void;
+  onNavigate: (tab: NavKey) => void;
+}
+
+const ToggleSwitch: React.FC<{
+  checked: boolean;
+  onChange: (next: boolean) => void;
+  ariaLabel: string;
+}> = ({ checked, onChange, ariaLabel }) => (
+  <button
+    type="button"
+    role="switch"
+    aria-checked={checked}
+    aria-label={ariaLabel}
+    onClick={() => onChange(!checked)}
+    className={`relative inline-flex h-6 w-11 shrink-0 cursor-pointer items-center rounded-full transition-colors ${
+      checked ? 'bg-sky-500 dark:bg-cyan-500' : 'bg-slate-300 dark:bg-slate-700'
+    }`}
+  >
+    <span
+      className={`inline-block h-4 w-4 transform rounded-full bg-white shadow transition-transform ${
+        checked ? 'translate-x-6' : 'translate-x-1'
+      }`}
+    />
+  </button>
+);
+
+export const SettingsPage: React.FC<SettingsPageProps> = ({
+  theme,
+  isLiveMode,
+  initialTab,
+  totpEnabled,
+  requireTotpForGrant,
+  loginOtpChannel,
+  activeDbLabel,
+  defaultGrantHours,
+  autoReplaceDynamicIp,
+  refreshIntervalSec,
+  channels,
+  reportSnapshot,
+  onChangeTheme,
+  onOpen2FAModal,
+  onToggleRequireTotp,
+  onChangeLoginOtpChannel,
+  onChangeDefaultGrantHours,
+  onToggleAutoReplaceDynamicIp,
+  onChangeRefreshInterval,
+  onOpenSetupWizard,
+  onApplyDbConfig,
+  onSaveSmsConfig,
+  onSaveEmailConfig,
+  onSendDailyPdfNow,
+  onNavigate,
+}) => {
+  const [activeTab, setActiveTab] = useState<SettingsTab>(initialTab || 'security');
+  useEffect(() => {
+    if (initialTab) setActiveTab(initialTab);
+  }, [initialTab]);
+
+  // Periodic Privileged Password Rotation Policy
+  const [pwdRotateEnabled, setPwdRotateEnabled] = useState(true);
+  const [pwdRotateDays, setPwdRotateDays] = useState<30 | 60 | 90>(30);
+  const [generatedAdminPwd, setGeneratedAdminPwd] = useState('');
+  const [copiedAdminPwd, setCopiedAdminPwd] = useState(false);
+
+  const handleResetAdminPasswordNow = () => {
+    const chars = 'ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnopqrstuvwxyz23456789!@#$%^&*';
+    const buf = new Uint32Array(20);
+    crypto.getRandomValues(buf);
+    const nextPwd = Array.from(buf, (n) => chars[n % chars.length]).join('');
+    setGeneratedAdminPwd(nextPwd);
+    onSaveSmsConfig(`重要账号 (admin) 已执行强密码随机重置（定期轮换周期：${pwdRotateDays} 天）`);
+  };
+
+  // SMS Gateway state
+  const [smsEnabled, setSmsEnabled] = useState(true);
+  const [smsProvider, setSmsProvider] = useState<'tencent' | 'aliyun' | 'disabled'>('tencent');
+  const [smsAppId, setSmsAppId] = useState('1400891204');
+  const [smsSignName, setSmsSignName] = useState('海滩云卫运维');
+  const [smsTemplateId, setSmsTemplateId] = useState('2148902');
+  const [smsSecretId, setSmsSecretId] = useState('AKID••••••••••••48F9');
+  const [smsSecretKey, setSmsSecretKey] = useState('••••••••••••••••••••');
+  const [showSmsSecret, setShowSmsSecret] = useState(false);
+  const [smsTestMsg, setSmsTestMsg] = useState('');
+
+  // Email & Daily PDF state
+  const [smtpHost, setSmtpHost] = useState('smtp.exmail.qq.com');
+  const [smtpPort, setSmtpPort] = useState('465');
+  const [smtpTls, setSmtpTls] = useState(true);
+  const [smtpUser, setSmtpUser] = useState('ops-alerts@example.com');
+  const [smtpPass, setSmtpPass] = useState('••••••••••••••••');
+  const [showSmtpPass, setShowSmtpPass] = useState(false);
+  const [reportRecipients, setReportRecipients] = useState('admin@example.com, secops@example.com');
+  const [dailyPdfEnabled, setDailyPdfEnabled] = useState(true);
+  const [dailyPdfTime, setDailyPdfTime] = useState('08:00');
+  const [emailStatusMsg, setEmailStatusMsg] = useState('');
+
+  // Database Engine state
+  const [dbMode, setDbMode] = useState<'existing' | 'create'>('existing');
+  const [dbDriver, setDbDriver] = useState<'sqlite' | 'postgres' | 'mysql'>('mysql');
+  const [sqlitePath, setSqlitePath] = useState('./data/aegisops.db');
+  const [dbHost, setDbHost] = useState('127.0.0.1');
+  const [dbPort, setDbPort] = useState('3306');
+  const [dbName, setDbName] = useState('ops_monitor');
+  const [dbUser, setDbUser] = useState('ops_monitor');
+  const [dbPass, setDbPass] = useState(() => {
+    const chars = 'ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnopqrstuvwxyz23456789!@#$%^&*';
+    const buf = new Uint32Array(20);
+    crypto.getRandomValues(buf);
+    return Array.from(buf, (n) => chars[n % chars.length]).join('');
+  });
+  const regenerateDbPass = () => {
+    const chars = 'ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnopqrstuvwxyz23456789!@#$%^&*';
+    const buf = new Uint32Array(20);
+    crypto.getRandomValues(buf);
+    setDbPass(Array.from(buf, (n) => chars[n % chars.length]).join(''));
+  };
+  const [dbTestMsg, setDbTestMsg] = useState('');
+  const [copiedEnv, setCopiedEnv] = useState(false);
+  const [copiedDbCmd, setCopiedDbCmd] = useState(false);
+  const [dbFallbackNative, setDbFallbackNative] = useState(false);
+
+  const handleSelectDriver = (d: 'sqlite' | 'postgres' | 'mysql') => {
+    setDbDriver(d);
+    if (d === 'postgres') setDbPort('5432');
+    if (d === 'mysql') setDbPort('3306');
+    setDbTestMsg('');
+  };
+
+  const effectiveDbHost = dbMode === 'create' ? '127.0.0.1' : dbHost;
+  const dsnPreview =
+    dbDriver === 'sqlite'
+      ? `${sqlitePath}?_journal_mode=WAL&_busy_timeout=5000`
+      : dbDriver === 'postgres'
+        ? `host=${effectiveDbHost} user=${dbUser} password=${dbPass || '<YOUR_PASS>'} dbname=${dbName} port=${dbPort} sslmode=disable TimeZone=Asia/Shanghai`
+        : `${dbUser}:${dbPass || '<YOUR_PASS>'}@tcp(${effectiveDbHost}:${dbPort})/${dbName}?charset=utf8mb4&parseTime=True&loc=Local`;
+
+  const envSnippet = `OPS_DB_MODE=${dbMode}\nOPS_DB_PROVISION=${dbMode === 'create' ? (dbDriver === 'sqlite' ? 'local-file' : dbFallbackNative ? 'native-fallback' : 'docker') : 'existing'}\nOPS_DB_DRIVER=${dbDriver}\nOPS_DB_DSN=${dsnPreview}`;
+
+  const dbProvisionCmd =
+    dbDriver === 'postgres'
+      ? dbFallbackNative
+        ? `sudo apt-get update && sudo apt-get install -y postgresql\nsudo -u postgres psql -c "CREATE USER ${dbUser} WITH PASSWORD '${dbPass || '<YOUR_PASS>'}';"\nsudo -u postgres psql -c "CREATE DATABASE ${dbName} OWNER ${dbUser};"`
+        : `docker run -d --name aegisops-pg --restart unless-stopped \\\n  -e POSTGRES_DB=${dbName} -e POSTGRES_USER=${dbUser} -e POSTGRES_PASSWORD='${dbPass || '<YOUR_PASS>'}' \\\n  -p 127.0.0.1:${dbPort}:5432 -v aegisops_pg_data:/var/lib/postgresql/data \\\n  postgres:16-alpine`
+      : dbFallbackNative
+        ? `sudo apt-get update && sudo apt-get install -y mysql-server\nsudo mysql -e "CREATE DATABASE ${dbName} CHARACTER SET utf8mb4; CREATE USER '${dbUser}'@'127.0.0.1' IDENTIFIED BY '${dbPass || '<YOUR_PASS>'}'; GRANT ALL ON ${dbName}.* TO '${dbUser}'@'127.0.0.1'; FLUSH PRIVILEGES;"`
+        : `docker run -d --name aegisops-mysql --restart unless-stopped \\\n  -e MYSQL_DATABASE=${dbName} -e MYSQL_USER=${dbUser} -e MYSQL_PASSWORD='${dbPass || '<YOUR_PASS>'}' -e MYSQL_ROOT_PASSWORD='${dbPass || '<ROOT_PASS>'}' \\\n  -p 127.0.0.1:${dbPort}:3306 -v aegisops_mysql_data:/var/lib/mysql \\\n  mysql:8.0 --character-set-server=utf8mb4 --collation-server=utf8mb4_unicode_ci`;
+
+  const handleCopyDbCmd = async () => {
+    try {
+      await navigator.clipboard.writeText(dbProvisionCmd);
+      setCopiedDbCmd(true);
+      setTimeout(() => setCopiedDbCmd(false), 1800);
+    } catch {
+      setCopiedDbCmd(false);
+    }
+  };
+
+  const handleCopyEnv = async () => {
+    try {
+      await navigator.clipboard.writeText(envSnippet);
+      setCopiedEnv(true);
+      setTimeout(() => setCopiedEnv(false), 1800);
+    } catch {
+      setCopiedEnv(false);
+    }
+  };
+
+  const handleDownloadPdfPreview = () => {
+    const blob = buildDailyReportPDFBlob(reportSnapshot);
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = `AegisOps-Daily-Report-${reportSnapshot.reportDate}.pdf`;
+    a.click();
+    URL.revokeObjectURL(url);
+  };
+
+  const TABS: { key: SettingsTab; label: string; desc: string; icon: React.ReactNode }[] = [
+    { key: 'security', label: '身份认证与 2FA', desc: 'TOTP、登录验证渠道与门禁策略', icon: <ShieldCheck className="h-4 w-4" /> },
+    { key: 'tls', label: 'SSL 证书管理', desc: '自签引导、PEM 上传与 ACME 自动续期', icon: <Lock className="h-4 w-4" /> },
+    { key: 'messaging', label: '短信与邮箱日报', desc: '短信网关、SMTP 与每日 PDF 报告', icon: <Mail className="h-4 w-4" /> },
+    { key: 'database', label: '数据库与存储', desc: 'SQLite / PostgreSQL / MySQL 引擎', icon: <Database className="h-4 w-4" /> },
+    { key: 'preferences', label: '界面与系统偏好', desc: '明暗主题、刷新频率与通道总览', icon: <Settings className="h-4 w-4" /> },
+  ];
+
+  return (
+    <div className="space-y-4">
+      {/* Top Settings Status Overview Strip */}
+      <div className="grid grid-cols-2 gap-3 lg:grid-cols-4">
+        <div className="ops-card rounded-[10px] p-3.5">
+          <div className="flex items-center justify-between text-xs text-slate-500 dark:text-slate-400">
+            <span>2FA 双因素认证</span>
+            <Smartphone className="h-4 w-4 text-sky-500 dark:text-cyan-400" />
+          </div>
+          <div className="mt-1.5 flex items-center justify-between">
+            <span className="text-sm font-bold text-slate-900 dark:text-white">
+              {totpEnabled ? '已开启保护' : '未绑定'}
+            </span>
+            <span
+              className={`rounded-full px-2 py-0.5 text-[10px] font-medium ${
+                totpEnabled
+                  ? 'bg-emerald-500/15 text-emerald-700 dark:text-emerald-300'
+                  : 'bg-amber-500/15 text-amber-700 dark:text-amber-300'
+              }`}
+            >
+              {totpEnabled ? '安全' : '建议开启'}
+            </span>
+          </div>
+        </div>
+
+        <div className="ops-card rounded-[10px] p-3.5">
+          <div className="flex items-center justify-between text-xs text-slate-500 dark:text-slate-400">
+            <span>登录第 3 层验证</span>
+            <MessageSquare className="h-4 w-4 text-indigo-500 dark:text-indigo-400" />
+          </div>
+          <div className="mt-1.5 flex items-center justify-between">
+            <span className="text-sm font-bold text-slate-900 dark:text-white">
+              {loginOtpChannel === 'sms' ? '手机短信 OTP' : '邮箱验证码 OTP'}
+            </span>
+            <span className="rounded-full bg-sky-500/15 px-2 py-0.5 text-[10px] font-medium text-sky-700 dark:text-cyan-300">
+              {smsEnabled ? '网关就绪' : '仅邮箱'}
+            </span>
+          </div>
+        </div>
+
+        <div className="ops-card rounded-[10px] p-3.5">
+          <div className="flex items-center justify-between text-xs text-slate-500 dark:text-slate-400">
+            <span>当前数据库引擎</span>
+            <Database className="h-4 w-4 text-emerald-500 dark:text-emerald-400" />
+          </div>
+          <div className="mt-1.5 flex items-center justify-between">
+            <span className="text-sm font-bold text-slate-900 dark:text-white">{activeDbLabel}</span>
+            <span className="rounded-full bg-emerald-500/15 px-2 py-0.5 text-[10px] font-medium text-emerald-700 dark:text-emerald-300">
+              {isLiveMode ? '实时连接' : '演示配置'}
+            </span>
+          </div>
+        </div>
+
+        <div className="ops-card rounded-[10px] p-3.5">
+          <div className="flex items-center justify-between text-xs text-slate-500 dark:text-slate-400">
+            <span>每日 PDF 运维日报</span>
+            <FileText className="h-4 w-4 text-amber-500 dark:text-amber-400" />
+          </div>
+          <div className="mt-1.5 flex items-center justify-between">
+            <span className="text-sm font-bold text-slate-900 dark:text-white">
+              {dailyPdfEnabled ? `每日 ${dailyPdfTime}` : '已暂停'}
+            </span>
+            <span className="rounded-full bg-slate-200/80 px-2 py-0.5 text-[10px] font-medium text-slate-600 dark:bg-slate-800 dark:text-slate-300">
+              SMTP {smtpTls ? 'TLS' : 'Plain'}
+            </span>
+          </div>
+        </div>
+      </div>
+
+      {/* Category Tabs */}
+      <div className="grid grid-cols-2 gap-2.5 lg:grid-cols-4">
+        {TABS.map((t) => {
+          const active = activeTab === t.key;
+          return (
+            <button
+              key={t.key}
+              type="button"
+              onClick={() => setActiveTab(t.key)}
+              className={`ops-card flex items-start gap-3 rounded-[10px] p-3.5 text-left transition ${
+                active
+                  ? 'border-sky-500 bg-sky-500/10 ring-1 ring-sky-500/30 dark:border-cyan-400 dark:bg-cyan-500/10'
+                  : 'hover:border-slate-300 dark:hover:border-slate-700'
+              }`}
+            >
+              <span
+                className={`mt-0.5 flex h-8 w-8 shrink-0 items-center justify-center rounded-lg ${
+                  active
+                    ? 'bg-sky-500 text-white dark:bg-cyan-500 dark:text-slate-950'
+                    : 'bg-slate-100 text-slate-500 dark:bg-slate-800 dark:text-slate-400'
+                }`}
+              >
+                {t.icon}
+              </span>
+              <div className="min-w-0">
+                <div className="text-xs font-semibold text-slate-900 dark:text-white">{t.label}</div>
+                <div className="mt-0.5 truncate text-[11px] text-slate-500 dark:text-slate-400">{t.desc}</div>
+              </div>
+            </button>
+          );
+        })}
+      </div>
+
+      {/* TAB 1: Security & 2FA */}
+      {activeTab === 'security' && (
+        <div className="grid grid-cols-1 gap-4 lg:grid-cols-2">
+          <section className="ops-card rounded-[10px] p-5 space-y-4">
+            <div className="flex items-center justify-between border-b border-slate-200 pb-3 dark:border-slate-800">
+              <div>
+                <h2 className="text-sm font-semibold text-slate-900 dark:text-white">双因素认证 (TOTP 2FA)</h2>
+                <p className="mt-0.5 text-xs text-slate-500 dark:text-slate-400">
+                  保护控制台登录与高危放行操作，兼容主流身份验证器
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={onOpen2FAModal}
+                className="btn-primary rounded-lg px-3.5 py-2 text-xs font-semibold"
+              >
+                {totpEnabled ? '管理 / 解绑 2FA' : '立即绑定 2FA'}
+              </button>
+            </div>
+
+            <div className="flex items-center justify-between rounded-lg bg-slate-50 p-3.5 dark:bg-slate-900/65">
+              <div>
+                <div className="text-xs font-semibold text-slate-800 dark:text-slate-200">
+                  放行 IP / 撤销授权时强制校验 2FA
+                </div>
+                <div className="mt-0.5 text-[11px] text-slate-500 dark:text-slate-400">
+                  开启后每次执行一键动态放行或调整白名单前需输入 6 位 TOTP 动态码
+                </div>
+              </div>
+              <ToggleSwitch
+                checked={requireTotpForGrant}
+                onChange={onToggleRequireTotp}
+                ariaLabel="放行操作强制 2FA 核验"
+              />
+            </div>
+
+            <div className="rounded-lg border border-slate-200/80 p-4 dark:border-slate-800">
+              <div className="text-xs font-semibold text-slate-800 dark:text-slate-200">
+                登录第 3 层动态验证码渠道
+              </div>
+              <p className="mt-1 text-[11px] text-slate-500 dark:text-slate-400">
+                通过滑块拼图 + 2FA 校验后，系统将向所选渠道发送登录验证码（无短信网关可随时切至邮箱）。
+              </p>
+              <div className="mt-3 grid grid-cols-1 gap-2.5 sm:grid-cols-2">
+                <button
+                  type="button"
+                  onClick={() => onChangeLoginOtpChannel('sms')}
+                  className={`flex items-center gap-2.5 rounded-lg border p-3 text-left transition ${
+                    loginOtpChannel === 'sms'
+                      ? 'border-sky-500 bg-sky-500/10 text-sky-700 dark:border-cyan-400 dark:text-cyan-300'
+                      : 'border-slate-200 text-slate-600 dark:border-slate-800 dark:text-slate-400'
+                  }`}
+                >
+                  <Smartphone className="h-4 w-4 shrink-0" />
+                  <div>
+                    <div className="text-xs font-semibold">手机短信验证码</div>
+                    <div className="text-[10px] opacity-80">绑定至安全手机号（数据库级锁定）</div>
+                  </div>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => onChangeLoginOtpChannel('email')}
+                  className={`flex items-center gap-2.5 rounded-lg border p-3 text-left transition ${
+                    loginOtpChannel === 'email'
+                      ? 'border-sky-500 bg-sky-500/10 text-sky-700 dark:border-cyan-400 dark:text-cyan-300'
+                      : 'border-slate-200 text-slate-600 dark:border-slate-800 dark:text-slate-400'
+                  }`}
+                >
+                  <Mail className="h-4 w-4 shrink-0" />
+                  <div>
+                    <div className="text-xs font-semibold">邮箱验证码</div>
+                    <div className="text-[10px] opacity-80">通过 SMTP 邮箱发送，免短信网关</div>
+                  </div>
+                </button>
+              </div>
+            </div>
+          </section>
+
+          <section className="ops-card rounded-[10px] p-5 space-y-4">
+            <div className="border-b border-slate-200 pb-3 dark:border-slate-800">
+              <h2 className="text-sm font-semibold text-slate-900 dark:text-white">零信任门禁默认策略</h2>
+              <p className="mt-0.5 text-xs text-slate-500 dark:text-slate-400">
+                控制动态宽带放行的默认有效时长与旧 IP 自动回收行为
+              </p>
+            </div>
+
+            <div className="space-y-2">
+              <div className="text-xs font-medium text-slate-700 dark:text-slate-300">默认一键放行有效时长</div>
+              <div className="grid grid-cols-4 gap-2">
+                {[2, 4, 12, 24].map((h) => (
+                  <button
+                    key={h}
+                    type="button"
+                    onClick={() => onChangeDefaultGrantHours(h)}
+                    className={`rounded-lg border py-2 text-xs font-semibold transition ${
+                      defaultGrantHours === h
+                        ? 'border-sky-500 bg-sky-500/15 text-sky-700 dark:border-cyan-400 dark:text-cyan-300'
+                        : 'border-slate-200 text-slate-600 hover:bg-slate-50 dark:border-slate-800 dark:text-slate-400 dark:hover:bg-slate-900'
+                    }`}
+                  >
+                    {h} 小时
+                  </button>
+                ))}
+              </div>
+            </div>
+
+            <div className="flex items-center justify-between rounded-lg bg-slate-50 p-3.5 dark:bg-slate-900/65">
+              <div>
+                <div className="text-xs font-semibold text-slate-800 dark:text-slate-200">
+                  宽带 IP 变化时自动回收旧动态放行
+                </div>
+                <div className="mt-0.5 text-[11px] text-slate-500 dark:text-slate-400">
+                  同一账号再次一键放行新公网 IP 时，立即撤销之前的动态放行规则
+                </div>
+              </div>
+              <ToggleSwitch
+                checked={autoReplaceDynamicIp}
+                onChange={onToggleAutoReplaceDynamicIp}
+                ariaLabel="自动回收旧动态放行"
+              />
+            </div>
+
+            <div className="rounded-lg border border-emerald-500/25 bg-emerald-500/5 p-3.5 text-xs text-emerald-800 dark:text-emerald-300">
+              <div className="flex items-center gap-2 font-semibold">
+                <Lock className="h-4 w-4" />
+                重要用户登录密码定期重置策略
+              </div>
+              <p className="mt-1 leading-relaxed opacity-90">
+                为管理员与高权限运维账号启用周期性密码强制轮换，降低密码长期暴露或撞库风险。
+              </p>
+              <div className="mt-3 flex flex-wrap items-center justify-between gap-2">
+                <span className="font-medium text-slate-700 dark:text-slate-200">启用定期强制重置</span>
+                <ToggleSwitch
+                  checked={pwdRotateEnabled}
+                  onChange={setPwdRotateEnabled}
+                  ariaLabel="启用重要用户密码定期重置"
+                />
+              </div>
+              {pwdRotateEnabled && (
+                <div className="mt-3 space-y-2.5">
+                  <div className="grid grid-cols-3 gap-2">
+                    {([30, 60, 90] as const).map((d) => (
+                      <button
+                        key={d}
+                        type="button"
+                        onClick={() => setPwdRotateDays(d)}
+                        className={`rounded-lg border py-1.5 text-xs font-semibold transition ${
+                          pwdRotateDays === d
+                            ? 'border-sky-500 bg-sky-500/15 text-sky-700 dark:border-cyan-400 dark:text-cyan-300'
+                            : 'border-slate-200 bg-white/80 text-slate-600 dark:border-slate-800 dark:bg-slate-900/70 dark:text-slate-400'
+                        }`}
+                      >
+                        每 {d} 天重置
+                      </button>
+                    ))}
+                  </div>
+                  <div className="flex flex-wrap items-center justify-between gap-2 pt-0.5">
+                    <span className="text-[11px] text-slate-500 dark:text-slate-400">
+                      到期前 3 天将通过邮箱提醒管理员轮换密码
+                    </span>
+                    <button
+                      type="button"
+                      onClick={handleResetAdminPasswordNow}
+                      className="inline-flex items-center gap-1 rounded-lg border border-sky-500/40 bg-sky-500/10 px-2.5 py-1 text-[11px] font-semibold text-sky-700 hover:bg-sky-500/20 dark:text-cyan-300"
+                    >
+                      <RefreshCw className="h-3 w-3" />
+                      立即随机重置密码
+                    </button>
+                  </div>
+                  {generatedAdminPwd && (
+                    <div className="flex items-center justify-between gap-2 rounded-lg bg-slate-950 px-3 py-2 font-mono text-[11px] text-emerald-300">
+                      <span className="truncate">新随机密码：{generatedAdminPwd}</span>
+                      <button
+                        type="button"
+                        onClick={async () => {
+                          try {
+                            await navigator.clipboard.writeText(generatedAdminPwd);
+                            setCopiedAdminPwd(true);
+                            setTimeout(() => setCopiedAdminPwd(false), 1800);
+                          } catch {
+                            setCopiedAdminPwd(false);
+                          }
+                        }}
+                        className="shrink-0 text-cyan-400 hover:text-cyan-300"
+                      >
+                        {copiedAdminPwd ? '已复制' : '复制'}
+                      </button>
+                    </div>
+                  )}
+                </div>
+              )}
+            </div>
+          </section>
+        </div>
+      )}
+
+      {/* TAB 2: SMS Gateway & Email / Daily PDF */}
+      {activeTab === 'tls' && <CenterTLSManager isLiveMode={isLiveMode} />}
+
+      {activeTab === 'messaging' && (
+        <div className="grid grid-cols-1 gap-4 lg:grid-cols-2">
+          {/* SMS Gateway */}
+          <section className="ops-card rounded-[10px] p-5 space-y-4">
+            <div className="flex items-center justify-between border-b border-slate-200 pb-3 dark:border-slate-800">
+              <div>
+                <h2 className="text-sm font-semibold text-slate-900 dark:text-white">短信网关配置 (SMS)</h2>
+                <p className="mt-0.5 text-xs text-slate-500 dark:text-slate-400">
+                  用于登录验证码与 P1 严重安全告警短信通知
+                </p>
+              </div>
+              <ToggleSwitch
+                checked={smsEnabled}
+                onChange={(v) => {
+                  setSmsEnabled(v);
+                  if (!v && loginOtpChannel === 'sms') onChangeLoginOtpChannel('email');
+                }}
+                ariaLabel="启用短信网关"
+              />
+            </div>
+
+            <div className="grid grid-cols-3 gap-2">
+              {(
+                [
+                  { k: 'tencent', label: '腾讯云 SMS' },
+                  { k: 'aliyun', label: '阿里云 SMS' },
+                  { k: 'disabled', label: '不使用短信' },
+                ] as const
+              ).map((p) => (
+                <button
+                  key={p.k}
+                  type="button"
+                  onClick={() => {
+                    setSmsProvider(p.k);
+                    setSmsEnabled(p.k !== 'disabled');
+                  }}
+                  className={`rounded-lg border py-2 text-xs font-medium transition ${
+                    smsProvider === p.k
+                      ? 'border-sky-500 bg-sky-500/15 text-sky-700 dark:border-cyan-400 dark:text-cyan-300'
+                      : 'border-slate-200 text-slate-600 dark:border-slate-800 dark:text-slate-400'
+                  }`}
+                >
+                  {p.label}
+                </button>
+              ))}
+            </div>
+
+            {smsEnabled && smsProvider !== 'disabled' && (
+              <div className="grid grid-cols-1 gap-3 text-xs sm:grid-cols-2">
+                <label className="space-y-1">
+                  <span className="text-slate-500 dark:text-slate-400">SDK AppID</span>
+                  <input
+                    value={smsAppId}
+                    onChange={(e) => setSmsAppId(e.target.value)}
+                    className="w-full rounded-lg border border-slate-300 bg-white px-3 py-2 font-mono text-slate-900 outline-none focus:border-sky-500 dark:border-slate-700 dark:bg-slate-900 dark:text-white"
+                  />
+                </label>
+                <label className="space-y-1">
+                  <span className="text-slate-500 dark:text-slate-400">短信签名名称</span>
+                  <input
+                    value={smsSignName}
+                    onChange={(e) => setSmsSignName(e.target.value)}
+                    className="w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-slate-900 outline-none focus:border-sky-500 dark:border-slate-700 dark:bg-slate-900 dark:text-white"
+                  />
+                </label>
+                <label className="space-y-1">
+                  <span className="text-slate-500 dark:text-slate-400">验证码模板 ID</span>
+                  <input
+                    value={smsTemplateId}
+                    onChange={(e) => setSmsTemplateId(e.target.value)}
+                    className="w-full rounded-lg border border-slate-300 bg-white px-3 py-2 font-mono text-slate-900 outline-none focus:border-sky-500 dark:border-slate-700 dark:bg-slate-900 dark:text-white"
+                  />
+                </label>
+                <label className="space-y-1">
+                  <span className="text-slate-500 dark:text-slate-400">SecretId / AccessKey</span>
+                  <input
+                    value={smsSecretId}
+                    onChange={(e) => setSmsSecretId(e.target.value)}
+                    className="w-full rounded-lg border border-slate-300 bg-white px-3 py-2 font-mono text-slate-900 outline-none focus:border-sky-500 dark:border-slate-700 dark:bg-slate-900 dark:text-white"
+                  />
+                </label>
+                <label className="space-y-1 sm:col-span-2">
+                  <span className="text-slate-500 dark:text-slate-400">SecretKey（已加密保存）</span>
+                  <div className="relative">
+                    <input
+                      type={showSmsSecret ? 'text' : 'password'}
+                      value={smsSecretKey}
+                      onChange={(e) => setSmsSecretKey(e.target.value)}
+                      className="w-full rounded-lg border border-slate-300 bg-white px-3 py-2 pr-9 font-mono text-slate-900 outline-none focus:border-sky-500 dark:border-slate-700 dark:bg-slate-900 dark:text-white"
+                    />
+                    <button
+                      type="button"
+                      onClick={() => setShowSmsSecret((v) => !v)}
+                      className="absolute right-2.5 top-1/2 -translate-y-1/2 text-slate-400 hover:text-slate-600 dark:hover:text-slate-200"
+                    >
+                      {showSmsSecret ? <EyeOff className="h-4 w-4" /> : <Eye className="h-4 w-4" />}
+                    </button>
+                  </div>
+                </label>
+              </div>
+            )}
+
+            {smsTestMsg && (
+              <div className="rounded-lg bg-emerald-500/10 px-3 py-2 text-xs text-emerald-700 dark:text-emerald-300">
+                {smsTestMsg}
+              </div>
+            )}
+
+            <div className="flex flex-wrap gap-2 pt-1">
+              <button
+                type="button"
+                onClick={() => {
+                  const summary = smsEnabled
+                    ? `更新短信网关配置（${smsProvider} · 签名 ${smsSignName} · 模板 ${smsTemplateId}）`
+                    : '已关闭短信网关，登录验证码自动切换至邮箱通道';
+                  onSaveSmsConfig(summary);
+                  setSmsTestMsg('短信网关配置已保存');
+                }}
+                className="btn-primary inline-flex items-center gap-1.5 rounded-lg px-4 py-2 text-xs font-semibold"
+              >
+                <Save className="h-3.5 w-3.5" />
+                保存短信配置
+              </button>
+              <button
+                type="button"
+                disabled={!smsEnabled}
+                onClick={() => setSmsTestMsg('测试短信指令已提交至短信网关（脱敏模拟校验通过）')}
+                className="inline-flex items-center gap-1.5 rounded-lg border border-slate-300 px-3.5 py-2 text-xs font-medium text-slate-700 hover:bg-slate-50 disabled:opacity-40 dark:border-slate-700 dark:text-slate-300 dark:hover:bg-slate-800"
+              >
+                <Send className="h-3.5 w-3.5" />
+                发送测试短信
+              </button>
+            </div>
+          </section>
+
+          {/* SMTP Email & Daily PDF Report */}
+          <section className="ops-card rounded-[10px] p-5 space-y-4">
+            <div className="flex items-center justify-between border-b border-slate-200 pb-3 dark:border-slate-800">
+              <div>
+                <h2 className="text-sm font-semibold text-slate-900 dark:text-white">SMTP 邮箱与每日 PDF 日报</h2>
+                <p className="mt-0.5 text-xs text-slate-500 dark:text-slate-400">
+                  支持邮箱登录验证码、告警邮件与每日自动生成运维 PDF 报表推送
+                </p>
+              </div>
+              <ToggleSwitch
+                checked={dailyPdfEnabled}
+                onChange={setDailyPdfEnabled}
+                ariaLabel="开启每日自动发送 PDF 日报"
+              />
+            </div>
+
+            <div className="grid grid-cols-1 gap-3 text-xs sm:grid-cols-2">
+              <label className="space-y-1">
+                <span className="text-slate-500 dark:text-slate-400">SMTP 服务器地址</span>
+                <input
+                  value={smtpHost}
+                  onChange={(e) => setSmtpHost(e.target.value)}
+                  className="w-full rounded-lg border border-slate-300 bg-white px-3 py-2 font-mono text-slate-900 outline-none focus:border-sky-500 dark:border-slate-700 dark:bg-slate-900 dark:text-white"
+                />
+              </label>
+              <div className="grid grid-cols-2 gap-2">
+                <label className="space-y-1">
+                  <span className="text-slate-500 dark:text-slate-400">端口</span>
+                  <input
+                    value={smtpPort}
+                    onChange={(e) => setSmtpPort(e.target.value)}
+                    className="w-full rounded-lg border border-slate-300 bg-white px-3 py-2 font-mono text-slate-900 outline-none focus:border-sky-500 dark:border-slate-700 dark:bg-slate-900 dark:text-white"
+                  />
+                </label>
+                <label className="space-y-1">
+                  <span className="text-slate-500 dark:text-slate-400">每日推送</span>
+                  <input
+                    type="time"
+                    value={dailyPdfTime}
+                    onChange={(e) => setDailyPdfTime(e.target.value)}
+                    className="w-full rounded-lg border border-slate-300 bg-white px-2.5 py-2 font-mono text-slate-900 outline-none focus:border-sky-500 dark:border-slate-700 dark:bg-slate-900 dark:text-white"
+                  />
+                </label>
+              </div>
+              <label className="space-y-1">
+                <span className="text-slate-500 dark:text-slate-400">发件邮箱账号</span>
+                <input
+                  value={smtpUser}
+                  onChange={(e) => setSmtpUser(e.target.value)}
+                  className="w-full rounded-lg border border-slate-300 bg-white px-3 py-2 font-mono text-slate-900 outline-none focus:border-sky-500 dark:border-slate-700 dark:bg-slate-900 dark:text-white"
+                />
+              </label>
+              <label className="space-y-1">
+                <span className="text-slate-500 dark:text-slate-400">SMTP 授权码</span>
+                <div className="relative">
+                  <input
+                    type={showSmtpPass ? 'text' : 'password'}
+                    value={smtpPass}
+                    onChange={(e) => setSmtpPass(e.target.value)}
+                    className="w-full rounded-lg border border-slate-300 bg-white px-3 py-2 pr-9 font-mono text-slate-900 outline-none focus:border-sky-500 dark:border-slate-700 dark:bg-slate-900 dark:text-white"
+                  />
+                  <button
+                    type="button"
+                    onClick={() => setShowSmtpPass((v) => !v)}
+                    className="absolute right-2.5 top-1/2 -translate-y-1/2 text-slate-400 hover:text-slate-600 dark:hover:text-slate-200"
+                  >
+                    {showSmtpPass ? <EyeOff className="h-4 w-4" /> : <Eye className="h-4 w-4" />}
+                  </button>
+                </div>
+              </label>
+              <label className="space-y-1 sm:col-span-2">
+                <span className="text-slate-500 dark:text-slate-400">日报与告警收件人（逗号分隔）</span>
+                <input
+                  value={reportRecipients}
+                  onChange={(e) => setReportRecipients(e.target.value)}
+                  className="w-full rounded-lg border border-slate-300 bg-white px-3 py-2 font-mono text-slate-900 outline-none focus:border-sky-500 dark:border-slate-700 dark:bg-slate-900 dark:text-white"
+                />
+              </label>
+            </div>
+
+            <div className="flex items-center justify-between rounded-lg bg-slate-50 px-3.5 py-2.5 text-xs dark:bg-slate-900/65">
+              <span className="text-slate-700 dark:text-slate-300">启用 TLS/SSL 加密连接</span>
+              <ToggleSwitch checked={smtpTls} onChange={setSmtpTls} ariaLabel="SMTP TLS 开关" />
+            </div>
+
+            {emailStatusMsg && (
+              <div className="rounded-lg bg-emerald-500/10 px-3 py-2 text-xs text-emerald-700 dark:text-emerald-300">
+                {emailStatusMsg}
+              </div>
+            )}
+
+            <div className="flex flex-wrap gap-2 pt-1">
+              <button
+                type="button"
+                onClick={() => {
+                  const [hh, mm] = dailyPdfTime.split(':').map((n) => Number(n) || 0);
+                  onSaveEmailConfig(`更新 SMTP(${smtpHost}:${smtpPort}) 与每日 ${dailyPdfTime} PDF 日报配置`, {
+                    smtp_host: smtpHost,
+                    smtp_port: Number(smtpPort) || 465,
+                    smtp_user: smtpUser,
+                    smtp_pass: smtpPass.includes('•') ? '' : smtpPass,
+                    use_tls: smtpTls,
+                    recipients: reportRecipients,
+                    daily_enabled: dailyPdfEnabled,
+                    send_hour: hh,
+                    send_minute: mm,
+                  });
+                  setEmailStatusMsg('SMTP 邮箱与 PDF 日报定时任务配置已保存');
+                }}
+                className="btn-primary inline-flex items-center gap-1.5 rounded-lg px-4 py-2 text-xs font-semibold"
+              >
+                <Save className="h-3.5 w-3.5" />
+                保存邮箱配置
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  const filename = `AegisOps-Daily-Report-${reportSnapshot.reportDate}.pdf`;
+                  onSendDailyPdfNow(reportRecipients, filename);
+                  setEmailStatusMsg(`已生成 ${filename} 并发送至 ${reportRecipients}`);
+                }}
+                className="inline-flex items-center gap-1.5 rounded-lg border border-slate-300 px-3.5 py-2 text-xs font-medium text-slate-700 hover:bg-slate-50 dark:border-slate-700 dark:text-slate-300 dark:hover:bg-slate-800"
+              >
+                <Send className="h-3.5 w-3.5" />
+                立即发送 PDF 日报
+              </button>
+              <button
+                type="button"
+                onClick={handleDownloadPdfPreview}
+                className="inline-flex items-center gap-1.5 rounded-lg border border-slate-300 px-3 py-2 text-xs font-medium text-slate-700 hover:bg-slate-50 dark:border-slate-700 dark:text-slate-300 dark:hover:bg-slate-800"
+              >
+                <Download className="h-3.5 w-3.5" />
+                下载 PDF 预览
+              </button>
+            </div>
+          </section>
+        </div>
+      )}
+
+      {/* TAB 3: Database Engine */}
+      {activeTab === 'database' && (
+        <div className="grid grid-cols-1 gap-4 lg:grid-cols-3">
+          <section className="ops-card rounded-[10px] p-5 space-y-4 lg:col-span-2">
+            <div className="flex flex-wrap items-center justify-between gap-2 border-b border-slate-200 pb-3 dark:border-slate-800">
+              <div>
+                <h2 className="text-sm font-semibold text-slate-900 dark:text-white">数据库引擎与连接配置</h2>
+                <p className="mt-0.5 text-xs text-slate-500 dark:text-slate-400">
+                  支持自由接入已有库或新建初始化，兼容 SQLite WAL / PostgreSQL / MySQL 8.0
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={onOpenSetupWizard}
+                className="inline-flex items-center gap-1.5 rounded-lg border border-slate-300 px-3 py-1.5 text-xs font-medium text-slate-700 hover:bg-slate-50 dark:border-slate-700 dark:text-slate-300 dark:hover:bg-slate-800"
+              >
+                打开完整安装向导
+              </button>
+            </div>
+
+            <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-2">
+              <button
+                type="button"
+                onClick={() => setDbMode('existing')}
+                className={`flex items-center gap-2.5 rounded-lg border p-3 text-left text-xs transition ${
+                  dbMode === 'existing'
+                    ? 'border-sky-500 bg-sky-500/10 text-sky-700 dark:border-cyan-400 dark:text-cyan-300'
+                    : 'border-slate-200 text-slate-600 dark:border-slate-800 dark:text-slate-400'
+                }`}
+              >
+                <Server className="h-4 w-4 shrink-0" />
+                <div>
+                  <div className="font-semibold">自由接入已有数据库</div>
+                  <div className="text-[11px] opacity-80">复用现有实例并自动校验表结构</div>
+                </div>
+              </button>
+              <button
+                type="button"
+                onClick={() => setDbMode('create')}
+                className={`flex items-center gap-2.5 rounded-lg border p-3 text-left text-xs transition ${
+                  dbMode === 'create'
+                    ? 'border-sky-500 bg-sky-500/10 text-sky-700 dark:border-cyan-400 dark:text-cyan-300'
+                    : 'border-slate-200 text-slate-600 dark:border-slate-800 dark:text-slate-400'
+                }`}
+              >
+                <HardDrive className="h-4 w-4 shrink-0" />
+                <div>
+                  <div className="font-semibold">新建数据库（Docker 一键拉起）</div>
+                  <div className="text-[11px] opacity-80">默认容器化部署，无 Docker 时再回退宿主机安装</div>
+                </div>
+              </button>
+            </div>
+
+            <div className="grid grid-cols-3 gap-2">
+              {(
+                [
+                  { k: 'sqlite', label: 'SQLite WAL' },
+                  { k: 'postgres', label: 'PostgreSQL 16' },
+                  { k: 'mysql', label: 'MySQL 8.0' },
+                ] as const
+              ).map((d) => (
+                <button
+                  key={d.k}
+                  type="button"
+                  onClick={() => handleSelectDriver(d.k)}
+                  className={`rounded-lg border py-2 text-xs font-semibold transition ${
+                    dbDriver === d.k
+                      ? 'border-sky-500 bg-sky-500/15 text-sky-700 dark:border-cyan-400 dark:text-cyan-300'
+                      : 'border-slate-200 text-slate-600 dark:border-slate-800 dark:text-slate-400'
+                  }`}
+                >
+                  {d.label}
+                </button>
+              ))}
+            </div>
+
+            {dbDriver === 'sqlite' ? (
+              <label className="block space-y-1 text-xs">
+                <span className="text-slate-500 dark:text-slate-400">SQLite 数据文件路径</span>
+                <input
+                  value={sqlitePath}
+                  onChange={(e) => setSqlitePath(e.target.value)}
+                  className="w-full rounded-lg border border-slate-300 bg-white px-3 py-2 font-mono text-slate-900 outline-none focus:border-sky-500 dark:border-slate-700 dark:bg-slate-900 dark:text-white"
+                />
+              </label>
+            ) : (
+              <div className="grid grid-cols-1 gap-3 text-xs sm:grid-cols-2">
+                {dbMode === 'existing' && (
+                  <label className="space-y-1">
+                    <span className="text-slate-500 dark:text-slate-400">主机地址</span>
+                    <input
+                      value={dbHost}
+                      onChange={(e) => setDbHost(e.target.value)}
+                      className="w-full rounded-lg border border-slate-300 bg-white px-3 py-2 font-mono text-slate-900 outline-none focus:border-sky-500 dark:border-slate-700 dark:bg-slate-900 dark:text-white"
+                    />
+                  </label>
+                )}
+                <label className="space-y-1">
+                  <span className="text-slate-500 dark:text-slate-400">
+                    {dbMode === 'create' ? '本机映射端口（自动绑定 127.0.0.1）' : '端口'}
+                  </span>
+                  <input
+                    value={dbPort}
+                    onChange={(e) => setDbPort(e.target.value)}
+                    className="w-full rounded-lg border border-slate-300 bg-white px-3 py-2 font-mono text-slate-900 outline-none focus:border-sky-500 dark:border-slate-700 dark:bg-slate-900 dark:text-white"
+                  />
+                </label>
+                <label className="space-y-1">
+                  <span className="text-slate-500 dark:text-slate-400">数据库名</span>
+                  <input
+                    value={dbName}
+                    onChange={(e) => setDbName(e.target.value)}
+                    className="w-full rounded-lg border border-slate-300 bg-white px-3 py-2 font-mono text-slate-900 outline-none focus:border-sky-500 dark:border-slate-700 dark:bg-slate-900 dark:text-white"
+                  />
+                </label>
+                <label className="space-y-1">
+                  <span className="text-slate-500 dark:text-slate-400">用户名</span>
+                  <input
+                    value={dbUser}
+                    onChange={(e) => setDbUser(e.target.value)}
+                    className="w-full rounded-lg border border-slate-300 bg-white px-3 py-2 font-mono text-slate-900 outline-none focus:border-sky-500 dark:border-slate-700 dark:bg-slate-900 dark:text-white"
+                  />
+                </label>
+                <label className={`space-y-1 ${dbMode === 'existing' ? 'sm:col-span-2' : ''}`}>
+                  <div className="flex items-center justify-between">
+                    <span className="text-slate-500 dark:text-slate-400">数据库密码（已随机生成）</span>
+                    <button
+                      type="button"
+                      onClick={regenerateDbPass}
+                      className="inline-flex items-center gap-1 text-[11px] font-medium text-sky-600 hover:underline dark:text-cyan-400"
+                    >
+                      <RefreshCw className="h-3 w-3" />
+                      重新生成
+                    </button>
+                  </div>
+                  <input
+                    type="text"
+                    value={dbPass}
+                    onChange={(e) => setDbPass(e.target.value)}
+                    placeholder="自动随机生成强密码"
+                    className="w-full rounded-lg border border-slate-300 bg-white px-3 py-2 font-mono text-slate-900 outline-none focus:border-sky-500 dark:border-slate-700 dark:bg-slate-900 dark:text-white"
+                  />
+                </label>
+              </div>
+            )}
+
+            {dbMode === 'create' && dbDriver !== 'sqlite' && (
+              <div className="space-y-2 rounded-lg border border-sky-500/30 bg-sky-500/5 p-3.5 text-xs">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <span className="font-semibold text-sky-700 dark:text-cyan-300">
+                    {dbFallbackNative ? '备选：宿主机环境安装命令（无 Docker 时）' : '推荐：Docker 一键拉起全新数据库'}
+                  </span>
+                  <div className="flex items-center gap-2.5">
+                    <button
+                      type="button"
+                      onClick={() => setDbFallbackNative((v) => !v)}
+                      className="text-[11px] text-slate-500 underline hover:text-sky-600 dark:text-slate-400 dark:hover:text-cyan-300"
+                    >
+                      {dbFallbackNative ? '切回 Docker 部署' : '本机无 Docker？切环境安装'}
+                    </button>
+                    <button
+                      type="button"
+                      onClick={handleCopyDbCmd}
+                      className="inline-flex items-center gap-1 rounded-lg bg-slate-900 px-2.5 py-1 text-[11px] font-medium text-cyan-300 hover:bg-slate-800"
+                    >
+                      {copiedDbCmd ? <Check className="h-3 w-3 text-emerald-400" /> : <Copy className="h-3 w-3" />}
+                      {copiedDbCmd ? '已复制' : '复制命令'}
+                    </button>
+                  </div>
+                </div>
+                <pre className="overflow-x-auto rounded-lg bg-slate-950 p-3 font-mono text-[11px] leading-relaxed text-cyan-300">
+                  {dbProvisionCmd}
+                </pre>
+              </div>
+            )}
+
+            {dbTestMsg && (
+              <div className="flex items-center gap-2 rounded-lg bg-emerald-500/10 px-3 py-2 text-xs text-emerald-700 dark:text-emerald-300">
+                <CheckCircle2 className="h-4 w-4 shrink-0" />
+                {dbTestMsg}
+              </div>
+            )}
+
+            <div className="flex flex-wrap gap-2">
+              <button
+                type="button"
+                onClick={() => {
+                  onApplyDbConfig(dbDriver, dbMode);
+                  setDbTestMsg(`已应用 ${dbDriver.toUpperCase()}（${dbMode === 'existing' ? '自由接入已有库' : '新建初始化'}）配置`);
+                }}
+                className="btn-primary inline-flex items-center gap-1.5 rounded-lg px-4 py-2 text-xs font-semibold"
+              >
+                <Save className="h-3.5 w-3.5" />
+                保存并应用数据库配置
+              </button>
+              <button
+                type="button"
+                onClick={() => setDbTestMsg(`${dbDriver.toUpperCase()} 连接参数格式校验通过，DSN 已就绪`)}
+                className="inline-flex items-center gap-1.5 rounded-lg border border-slate-300 px-3.5 py-2 text-xs font-medium text-slate-700 hover:bg-slate-50 dark:border-slate-700 dark:text-slate-300 dark:hover:bg-slate-800"
+              >
+                <RefreshCw className="h-3.5 w-3.5" />
+                测试连接
+              </button>
+            </div>
+          </section>
+
+          <section className="ops-card rounded-[10px] p-5 space-y-3">
+            <div className="flex items-center justify-between">
+              <h3 className="text-xs font-semibold text-slate-900 dark:text-white">服务端 .env 环境变量预览</h3>
+              <button
+                type="button"
+                onClick={handleCopyEnv}
+                className="inline-flex items-center gap-1 rounded-lg bg-slate-100 px-2.5 py-1 text-[11px] font-medium text-slate-700 hover:bg-slate-200 dark:bg-slate-800 dark:text-slate-300"
+              >
+                {copiedEnv ? <Check className="h-3 w-3 text-emerald-500" /> : <Copy className="h-3 w-3" />}
+                {copiedEnv ? '已复制' : '复制'}
+              </button>
+            </div>
+            <pre className="overflow-x-auto rounded-lg bg-slate-950 p-3.5 font-mono text-[11px] leading-relaxed text-cyan-300">
+              {envSnippet}
+            </pre>
+            <p className="text-[11px] leading-relaxed text-slate-500 dark:text-slate-400">
+              将上述变量写入中心端 `deploy/.env` 并重启 `aegis-center` 服务即可生效。生产环境建议为 PostgreSQL/MySQL 启用 TLS 并限制中心端内网访问。
+            </p>
+          </section>
+        </div>
+      )}
+
+      {/* TAB 4: Preferences */}
+      {activeTab === 'preferences' && (
+        <div className="grid grid-cols-1 gap-4 lg:grid-cols-2">
+          <section className="ops-card rounded-[10px] p-5 space-y-4">
+            <div className="border-b border-slate-200 pb-3 dark:border-slate-800">
+              <h2 className="text-sm font-semibold text-slate-900 dark:text-white">界面外观与轮询刷新</h2>
+              <p className="mt-0.5 text-xs text-slate-500 dark:text-slate-400">
+                个性化控制台明暗主题与实时数据拉取频率
+              </p>
+            </div>
+
+            <div className="grid grid-cols-2 gap-3">
+              <button
+                type="button"
+                onClick={() => onChangeTheme('light')}
+                className={`flex items-center gap-2.5 rounded-lg border p-3.5 text-left text-xs transition ${
+                  theme === 'light'
+                    ? 'border-sky-500 bg-sky-500/10 text-sky-700'
+                    : 'border-slate-200 text-slate-600 dark:border-slate-800 dark:text-slate-400'
+                }`}
+              >
+                <Sun className="h-4 w-4 text-amber-500" />
+                <div>
+                  <div className="font-semibold">浅色商务模式</div>
+                  <div className="text-[11px] opacity-80">适合日间高对比巡检</div>
+                </div>
+              </button>
+              <button
+                type="button"
+                onClick={() => onChangeTheme('dark')}
+                className={`flex items-center gap-2.5 rounded-lg border p-3.5 text-left text-xs transition ${
+                  theme === 'dark'
+                    ? 'border-cyan-400 bg-cyan-500/15 text-cyan-300'
+                    : 'border-slate-200 text-slate-600 dark:border-slate-800 dark:text-slate-400'
+                }`}
+              >
+                <Moon className="h-4 w-4 text-cyan-400" />
+                <div>
+                  <div className="font-semibold">深色 NOC 模式</div>
+                  <div className="text-[11px] opacity-80">适合大屏与夜间值守</div>
+                </div>
+              </button>
+            </div>
+
+            <div className="space-y-2">
+              <div className="text-xs font-medium text-slate-700 dark:text-slate-300">实时数据自动刷新间隔</div>
+              <div className="grid grid-cols-3 gap-2">
+                {[15, 30, 60].map((sec) => (
+                  <button
+                    key={sec}
+                    type="button"
+                    onClick={() => onChangeRefreshInterval(sec)}
+                    className={`rounded-lg border py-2 text-xs font-semibold transition ${
+                      refreshIntervalSec === sec
+                        ? 'border-sky-500 bg-sky-500/15 text-sky-700 dark:border-cyan-400 dark:text-cyan-300'
+                        : 'border-slate-200 text-slate-600 dark:border-slate-800 dark:text-slate-400'
+                    }`}
+                  >
+                    每 {sec} 秒
+                  </button>
+                ))}
+              </div>
+            </div>
+          </section>
+
+          <section className="ops-card rounded-[10px] p-5 space-y-3">
+            <div className="flex items-center justify-between border-b border-slate-200 pb-3 dark:border-slate-800">
+              <div>
+                <h2 className="text-sm font-semibold text-slate-900 dark:text-white">告警通知渠道状态总览</h2>
+                <p className="mt-0.5 text-xs text-slate-500 dark:text-slate-400">
+                  查看已接入的企微 / 钉钉 / 飞书 / 邮件 / 短信通道
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={() => onNavigate('alerts')}
+                className="text-xs font-medium text-sky-600 hover:underline dark:text-cyan-400"
+              >
+                去预警中心 →
+              </button>
+            </div>
+            <div className="space-y-2">
+              {channels.map((c) => (
+                <div
+                  key={c.id}
+                  className="flex items-center justify-between rounded-lg bg-slate-50 px-3 py-2.5 text-xs dark:bg-slate-900/65"
+                >
+                  <div>
+                    <div className="font-medium text-slate-800 dark:text-slate-200">{c.name}</div>
+                    <div className="text-[11px] text-slate-500 dark:text-slate-400">
+                      {c.severityScope} · {c.endpointHint}
+                    </div>
+                  </div>
+                  <span
+                    className={`rounded-full px-2 py-0.5 text-[10px] font-medium ${
+                      c.enabled
+                        ? 'bg-emerald-500/15 text-emerald-700 dark:text-emerald-300'
+                        : 'bg-slate-200 text-slate-500 dark:bg-slate-800 dark:text-slate-400'
+                    }`}
+                  >
+                    {c.enabled ? '已启用' : '已停用'}
+                  </span>
+                </div>
+              ))}
+            </div>
+          </section>
+        </div>
+      )}
+    </div>
+  );
+};

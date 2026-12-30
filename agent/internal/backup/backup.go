@@ -1,0 +1,299 @@
+package backup
+
+import (
+	"bytes"
+	"crypto/hmac"
+	"crypto/sha256"
+	"encoding/hex"
+	"encoding/json"
+	"fmt"
+	"io"
+	"log"
+	"net/http"
+	"net/url"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"strings"
+	"time"
+)
+
+type JobCommand struct {
+	CommandID     string `json:"command_id"`
+	RunToken      string `json:"run_token"`
+	JobID         uint   `json:"job_id"`
+	Name          string `json:"name"`
+	BackupType    string `json:"backup_type"` // mysql, directory
+	Target        string `json:"target"`
+	LocalKeepDays int    `json:"local_keep_days"`
+	Bucket        string `json:"bucket"`
+	Endpoint      string `json:"endpoint"` // e.g. https://mybucket-1250000000.cos.ap-guangzhou.myqcloud.com
+	Region        string `json:"region"`
+	Prefix        string `json:"prefix"`
+	AccessKey     string `json:"access_key"`
+	SecretKey     string `json:"secret_key"`
+}
+
+type ReportPayload struct {
+	JobID           uint   `json:"job_id"`
+	Success         bool   `json:"success"`
+	ObjectKey       string `json:"object_key"`
+	SizeBytes       int64  `json:"size_bytes"`
+	SHA256          string `json:"sha256"`
+	DurationSeconds int    `json:"duration_seconds"`
+	ErrorMessage    string `json:"error_message"`
+}
+
+type Runner struct {
+	workDir      string
+	serverURL    string
+	nodeToken    string
+	httpClient   *http.Client // external object storage (COS/S3) client — uses system roots, isolated from center pin
+	centerClient *http.Client // center server client — shares --ca-cert / --cert-pin-sha256
+}
+
+func New(workDir, serverURL, nodeToken string) *Runner {
+	return &Runner{
+		workDir:      workDir,
+		serverURL:    serverURL,
+		nodeToken:    nodeToken,
+		httpClient:   &http.Client{Timeout: 10 * time.Minute},
+		centerClient: &http.Client{Timeout: 30 * time.Second},
+	}
+}
+
+func (r *Runner) SetCenterClient(c *http.Client) {
+	if c != nil {
+		r.centerClient = c
+	}
+}
+
+func (r *Runner) Execute(cmd JobCommand) error {
+	start := time.Now()
+	report := ReportPayload{JobID: cmd.JobID}
+
+	jobDir := filepath.Join(r.workDir, fmt.Sprintf("job_%d", cmd.JobID))
+	if err := os.MkdirAll(jobDir, 0o700); err != nil {
+		report.ErrorMessage = fmt.Sprintf("mkdir workdir: %v", err)
+		r.sendReport(report, start)
+		return fmt.Errorf("%s", report.ErrorMessage)
+	}
+
+	ts := start.Format("20060102_150405")
+	safeName := strings.ReplaceAll(strings.TrimSpace(cmd.Name), " ", "_")
+	archiveName := fmt.Sprintf("%s_%s.tar.gz", safeName, ts)
+	localPath := filepath.Join(jobDir, archiveName)
+
+	var err error
+	switch cmd.BackupType {
+	case "mysql":
+		err = r.dumpMySQL(cmd.Target, localPath)
+	default:
+		err = r.packDirectory(cmd.Target, localPath)
+	}
+	if err != nil {
+		report.ErrorMessage = fmt.Sprintf("package failed: %v", err)
+		r.sendReport(report, start)
+		return fmt.Errorf("%s", report.ErrorMessage)
+	}
+
+	info, err := os.Stat(localPath)
+	if err != nil {
+		report.ErrorMessage = fmt.Sprintf("stat archive: %v", err)
+		r.sendReport(report, start)
+		return fmt.Errorf("%s", report.ErrorMessage)
+	}
+	hashHex, err := fileSHA256(localPath)
+	if err != nil {
+		report.ErrorMessage = fmt.Sprintf("sha256: %v", err)
+		r.sendReport(report, start)
+		return fmt.Errorf("%s", report.ErrorMessage)
+	}
+
+	prefix := strings.Trim(cmd.Prefix, "/")
+	objectKey := archiveName
+	if prefix != "" {
+		objectKey = prefix + "/" + archiveName
+	}
+
+	// Write-only PUT to S3/Tencent COS is mandatory; missing credentials must FAIL (never report false success)
+	if strings.TrimSpace(cmd.Endpoint) == "" || strings.TrimSpace(cmd.AccessKey) == "" || strings.TrimSpace(cmd.SecretKey) == "" {
+		report.ErrorMessage = "missing object storage endpoint or write-only credentials; upload aborted and local copy retained"
+		r.sendReport(report, start)
+		return fmt.Errorf("%s", report.ErrorMessage)
+	}
+	if err := r.uploadS3SigV4(cmd, objectKey, localPath, hashHex); err != nil {
+		report.ErrorMessage = fmt.Sprintf("object storage upload failed: %v", err)
+		r.sendReport(report, start)
+		return fmt.Errorf("%s", report.ErrorMessage)
+	}
+
+	r.cleanupLocal(jobDir, cmd.LocalKeepDays)
+
+	report.Success = true
+	report.ObjectKey = objectKey
+	report.SizeBytes = info.Size()
+	report.SHA256 = hashHex
+	r.sendReport(report, start)
+	return nil
+}
+
+func (r *Runner) dumpMySQL(dbName, outPath string) error {
+	sqlPath := strings.TrimSuffix(outPath, ".tar.gz") + ".sql"
+	dumpCmd := exec.Command("mysqldump", "--single-transaction", "--quick", dbName)
+	f, err := os.Create(sqlPath)
+	if err != nil {
+		return err
+	}
+	dumpCmd.Stdout = f
+	var stderr bytes.Buffer
+	dumpCmd.Stderr = &stderr
+	if err := dumpCmd.Run(); err != nil {
+		_ = f.Close()
+		_ = os.Remove(sqlPath)
+		return fmt.Errorf("%v: %s", err, strings.TrimSpace(stderr.String()))
+	}
+	_ = f.Close()
+	defer os.Remove(sqlPath)
+	return exec.Command("tar", "-czf", outPath, "-C", filepath.Dir(sqlPath), filepath.Base(sqlPath)).Run()
+}
+
+func (r *Runner) packDirectory(targetDir, outPath string) error {
+	out, err := exec.Command("tar", "-czf", outPath, targetDir).CombinedOutput()
+	if err != nil {
+		return fmt.Errorf("%v: %s", err, strings.TrimSpace(string(out)))
+	}
+	return nil
+}
+
+// uploadS3SigV4 performs an AWS SigV4 / Tencent COS compatible write-only PutObject.
+func (r *Runner) uploadS3SigV4(cmd JobCommand, objectKey, filePath, payloadHash string) error {
+	f, err := os.Open(filePath)
+	if err != nil {
+		return err
+	}
+	defer f.Close()
+	info, err := f.Stat()
+	if err != nil {
+		return err
+	}
+
+	endpoint := strings.TrimRight(cmd.Endpoint, "/")
+	u, err := url.Parse(endpoint + "/" + strings.TrimLeft(objectKey, "/"))
+	if err != nil {
+		return err
+	}
+
+	now := time.Now().UTC()
+	amzDate := now.Format("20060102T150405Z")
+	dateStamp := now.Format("20060102")
+	region := cmd.Region
+	if region == "" {
+		region = "ap-guangzhou"
+	}
+
+	req, err := http.NewRequest(http.MethodPut, u.String(), f)
+	if err != nil {
+		return err
+	}
+	req.ContentLength = info.Size()
+	req.Header.Set("Host", u.Host)
+	req.Header.Set("x-amz-content-sha256", payloadHash)
+	req.Header.Set("x-amz-date", amzDate)
+
+	canonicalHeaders := fmt.Sprintf("host:%s\nx-amz-content-sha256:%s\nx-amz-date:%s\n", u.Host, payloadHash, amzDate)
+	signedHeaders := "host;x-amz-content-sha256;x-amz-date"
+	canonicalRequest := fmt.Sprintf("PUT\n%s\n\n%s\n%s\n%s", u.EscapedPath(), canonicalHeaders, signedHeaders, payloadHash)
+
+	scope := fmt.Sprintf("%s/%s/s3/aws4_request", dateStamp, region)
+	stringToSign := fmt.Sprintf("AWS4-HMAC-SHA256\n%s\n%s\n%s", amzDate, scope, sha256HexString(canonicalRequest))
+
+	kDate := hmacSHA256([]byte("AWS4"+cmd.SecretKey), dateStamp)
+	kRegion := hmacSHA256(kDate, region)
+	kService := hmacSHA256(kRegion, "s3")
+	kSigning := hmacSHA256(kService, "aws4_request")
+	signature := hex.EncodeToString(hmacSHA256(kSigning, stringToSign))
+
+	authHeader := fmt.Sprintf("AWS4-HMAC-SHA256 Credential=%s/%s, SignedHeaders=%s, Signature=%s",
+		cmd.AccessKey, scope, signedHeaders, signature)
+	req.Header.Set("Authorization", authHeader)
+
+	cli := r.centerClient
+	if cli == nil {
+		cli = r.httpClient
+	}
+	resp, err := cli.Do(req)
+	if err != nil {
+		return err
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode >= 300 {
+		b, _ := io.ReadAll(io.LimitReader(resp.Body, 512))
+		return fmt.Errorf("PUT status %d: %s", resp.StatusCode, string(b))
+	}
+	return nil
+}
+
+func (r *Runner) cleanupLocal(jobDir string, keepDays int) {
+	if keepDays <= 0 {
+		keepDays = 2
+	}
+	cutoff := time.Now().AddDate(0, 0, -keepDays)
+	entries, err := os.ReadDir(jobDir)
+	if err != nil {
+		return
+	}
+	for _, e := range entries {
+		if e.IsDir() {
+			continue
+		}
+		if info, err := e.Info(); err == nil && info.ModTime().Before(cutoff) {
+			_ = os.Remove(filepath.Join(jobDir, e.Name()))
+		}
+	}
+}
+
+func (r *Runner) sendReport(report ReportPayload, start time.Time) {
+	report.DurationSeconds = int(time.Since(start).Seconds())
+	body, _ := json.Marshal(report)
+	req, err := http.NewRequest(http.MethodPost, r.serverURL+"/api/agent/backup-report", bytes.NewReader(body))
+	if err != nil {
+		return
+	}
+	req.Header.Set("Content-Type", "application/json")
+	req.Header.Set("X-Node-Token", r.nodeToken)
+	cli := r.centerClient
+	if cli == nil {
+		cli = r.httpClient
+	}
+	resp, err := cli.Do(req)
+	if err != nil {
+		log.Printf("[BACKUP] failed to report result: %v", err)
+		return
+	}
+	_ = resp.Body.Close()
+}
+
+func fileSHA256(path string) (string, error) {
+	f, err := os.Open(path)
+	if err != nil {
+		return "", err
+	}
+	defer f.Close()
+	h := sha256.New()
+	if _, err := io.Copy(h, f); err != nil {
+		return "", err
+	}
+	return hex.EncodeToString(h.Sum(nil)), nil
+}
+
+func sha256HexString(s string) string {
+	b := sha256.Sum256([]byte(s))
+	return hex.EncodeToString(b[:])
+}
+
+func hmacSHA256(key []byte, msg string) []byte {
+	mac := hmac.New(sha256.New, key)
+	mac.Write([]byte(msg))
+	return mac.Sum(nil)
+}

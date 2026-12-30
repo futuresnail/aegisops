@@ -1,0 +1,664 @@
+import React, { useEffect, useState } from 'react';
+import {
+  Check,
+  ChevronDown,
+  ChevronUp,
+  Copy,
+  Cpu,
+  HardDrive,
+  MemoryStick,
+  Plus,
+  Server,
+  Terminal,
+  X,
+} from 'lucide-react';
+import type { EChartsCoreOption } from 'echarts/core';
+import { EChartBox } from '../components/EChartBox';
+import { ServerNode, ThemeMode } from '../types';
+
+interface NodeActionResult {
+  ok: boolean;
+  installCmd?: string;
+  expiresAt?: string;
+  error?: string;
+}
+
+interface ProtectedPortRule {
+  protocol: 'tcp' | 'udp' | 'both';
+  all_ports?: boolean;
+  ranges?: Array<{ start: number; end: number }>;
+}
+
+interface NodesPageProps {
+  theme: ThemeMode;
+  nodes: ServerNode[];
+  initialSelectedId?: number;
+  onAddNode: (node: ServerNode) => Promise<NodeActionResult> | NodeActionResult | void;
+  onRotateNodeToken?: (nodeId: number) => Promise<NodeActionResult>;
+  onRevokeNodeToken?: (nodeId: number) => Promise<{ ok: boolean; error?: string }>;
+  onUpdateProtectedPorts?: (nodeId: number, rules: ProtectedPortRule[]) => Promise<{ ok: boolean; error?: string }>;
+}
+
+export const NodesPage: React.FC<NodesPageProps> = ({
+  theme,
+  nodes,
+  initialSelectedId,
+  onAddNode,
+  onRotateNodeToken,
+  onRevokeNodeToken,
+  onUpdateProtectedPorts,
+}) => {
+  const [providerFilter, setProviderFilter] = useState<'全部' | '腾讯云' | '小厂商'>('全部');
+  const [selectedId, setSelectedId] = useState<number>(initialSelectedId ?? nodes[0]?.id ?? 0);
+
+  useEffect(() => {
+    if (initialSelectedId !== undefined) {
+      setSelectedId(initialSelectedId);
+      setProviderFilter('全部');
+    }
+  }, [initialSelectedId]);
+  const [showAddModal, setShowAddModal] = useState(false);
+  const [copied, setCopied] = useState(false);
+  const [creating, setCreating] = useState(false);
+  const [issuedCmd, setIssuedCmd] = useState<string | null>(null);
+  const [issuedExpiresAt, setIssuedExpiresAt] = useState<string | null>(null);
+  const [createError, setCreateError] = useState<string | null>(null);
+  const [newName, setNewName] = useState('');
+  const [newProvider, setNewProvider] = useState<'腾讯云' | '小厂商'>('腾讯云');
+  const [newRegion, setNewRegion] = useState('广州四区');
+  const [newIp, setNewIp] = useState('');
+  const [newRole, setNewRole] = useState('业务应用节点');
+  const [ppProto, setPpProto] = useState<'tcp' | 'udp' | 'both'>('udp');
+  const [ppPortText, setPpPortText] = useState('51820');
+  const [ppSaving, setPpSaving] = useState(false);
+
+  const parseProtectedPorts = (raw?: string): ProtectedPortRule[] => {
+    if (!raw) return [];
+    try {
+      const arr = JSON.parse(raw);
+      return Array.isArray(arr) ? arr : [];
+    } catch {
+      return [];
+    }
+  };
+
+  const handleAddProtectedPort = async (node: ServerNode) => {
+    if (!onUpdateProtectedPorts || ppSaving) return;
+    const parts = ppPortText.trim().split('-').map((s) => Number(s.trim()));
+    const start = parts[0];
+    const end = parts.length > 1 ? parts[1] : start;
+    if (!Number.isInteger(start) || !Number.isInteger(end) || start < 1 || end > 65535 || start > end) return;
+    const existing = parseProtectedPorts(node.protectedPortsJson);
+    const next: ProtectedPortRule[] = [...existing, { protocol: ppProto, ranges: [{ start, end }] }];
+    setPpSaving(true);
+    try {
+      await onUpdateProtectedPorts(node.id, next);
+    } finally {
+      setPpSaving(false);
+    }
+  };
+
+  const handleRemoveProtectedPort = async (node: ServerNode, idx: number) => {
+    if (!onUpdateProtectedPorts || ppSaving) return;
+    const existing = parseProtectedPorts(node.protectedPortsJson);
+    const next = existing.filter((_, i) => i !== idx);
+    setPpSaving(true);
+    try {
+      await onUpdateProtectedPorts(node.id, next);
+    } finally {
+      setPpSaving(false);
+    }
+  };
+
+  const isDark = theme === 'dark';
+  const filtered = nodes.filter((n) => providerFilter === '全部' || n.provider === providerFilter);
+  const selectedNode = filtered.find((n) => n.id === selectedId) ?? filtered[0] ?? null;
+
+  const handleCopy = async (text: string) => {
+    try {
+      await navigator.clipboard.writeText(text);
+      setCopied(true);
+      setTimeout(() => setCopied(false), 1800);
+    } catch {
+      setCopied(false);
+    }
+  };
+
+  const handleCreate = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!newName.trim() || !newIp.trim() || creating) return;
+    setCreating(true);
+    setCreateError(null);
+    setIssuedCmd(null);
+    setIssuedExpiresAt(null);
+    const created: ServerNode = {
+      id: Date.now(),
+      name: newName.trim(),
+      provider: newProvider,
+      region: newRegion.trim() || '默认区域',
+      roleTag: newRole.trim() || '通用服务器',
+      publicIp: newIp.trim(),
+      privateIp: '待上报',
+      sshPort: 22,
+      gitSshPort: 0,
+      osInfo: '等待 Agent 首次心跳上报',
+      agentVersion: '待接入',
+      status: 'pending',
+      cpuUsage: 0,
+      memUsage: 0,
+      diskUsage: 0,
+      load1: 0,
+      netInKBps: 0,
+      netOutKBps: 0,
+      uptimeDays: 0,
+      services: [],
+      cpuHistory: [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0],
+      memHistory: [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0],
+    };
+    try {
+      const result = await onAddNode(created);
+      if (result && result.ok && result.installCmd) {
+        setIssuedCmd(result.installCmd);
+        setIssuedExpiresAt(result.expiresAt ?? null);
+        setNewName('');
+        setNewIp('');
+      } else {
+        setCreateError(result?.error || '后端未返回真实安装命令，请检查权限与服务连接后重试。');
+      }
+    } catch (err) {
+      setCreateError(err instanceof Error ? err.message : '创建节点失败');
+    } finally {
+      setCreating(false);
+    }
+  };
+
+  const buildDetailOption = (node: ServerNode): EChartsCoreOption => ({
+    backgroundColor: 'transparent',
+    tooltip: {
+      trigger: 'axis',
+      backgroundColor: isDark ? '#0F172A' : '#FFFFFF',
+      borderColor: isDark ? '#334155' : '#CBD5E1',
+      textStyle: { color: isDark ? '#F1F5F9' : '#0F172A', fontSize: 12 },
+    },
+    grid: { left: 36, right: 10, top: 18, bottom: 22 },
+    xAxis: {
+      type: 'category',
+      data: ['-55m', '-50m', '-45m', '-40m', '-35m', '-30m', '-25m', '-20m', '-15m', '-10m', '-5m', '现在'],
+      axisLine: { lineStyle: { color: isDark ? '#1E293B' : '#E2E8F0' } },
+      axisLabel: { color: '#64748B', fontSize: 10 },
+    },
+    yAxis: {
+      type: 'value',
+      max: 100,
+      splitLine: { lineStyle: { color: isDark ? '#1E293B' : '#E2E8F0', type: 'dashed' } },
+      axisLabel: { color: '#64748B', fontSize: 10, formatter: '{value}%' },
+    },
+    series: [
+      {
+        name: 'CPU',
+        type: 'line',
+        smooth: true,
+        showSymbol: false,
+        lineStyle: { color: '#0EA5E9', width: 2 },
+        data: node.cpuHistory,
+      },
+      {
+        name: '内存',
+        type: 'line',
+        smooth: true,
+        showSymbol: false,
+        lineStyle: { color: '#6366F1', width: 2 },
+        data: node.memHistory,
+      },
+    ],
+  });
+
+  const statusBadge = (status: ServerNode['status']) => {
+    if (status === 'warning')
+      return { text: '高水位预警', cls: 'bg-amber-500/15 text-amber-700 dark:text-amber-300', dot: 'bg-amber-500' };
+    if (status === 'pending')
+      return { text: '待接入 Agent', cls: 'bg-slate-500/15 text-slate-600 dark:text-slate-300', dot: 'bg-slate-400' };
+    if (status === 'offline')
+      return { text: '已离线', cls: 'bg-rose-500/15 text-rose-700 dark:text-rose-300', dot: 'bg-rose-500' };
+    return { text: '运行正常', cls: 'bg-emerald-500/15 text-emerald-700 dark:text-emerald-300', dot: 'bg-emerald-500' };
+  };
+
+  return (
+    <div className="space-y-4">
+      {/* Toolbar */}
+      <div className="flex flex-wrap items-center justify-between gap-3">
+        <div className="flex items-center gap-1 rounded-lg border border-slate-200 bg-white p-1 dark:border-slate-800 dark:bg-slate-900/70">
+          {(['全部', '腾讯云', '小厂商'] as const).map((tab) => (
+            <button
+              key={tab}
+              onClick={() => setProviderFilter(tab)}
+              className={`rounded-[10px] px-3 py-1.5 text-xs font-medium transition ${
+                providerFilter === tab
+                  ? 'bg-sky-500/15 text-sky-700 dark:bg-cyan-500/20 dark:text-cyan-300'
+                  : 'text-slate-500 hover:text-slate-800 dark:text-slate-400 dark:hover:text-slate-200'
+              }`}
+            >
+              {tab}
+            </button>
+          ))}
+        </div>
+
+        <button
+          onClick={() => setShowAddModal(true)}
+          className="inline-flex items-center gap-1.5 whitespace-nowrap rounded-lg bg-sky-600 px-3.5 py-2 text-xs font-semibold text-white shadow-sm transition hover:bg-sky-500 dark:bg-cyan-500 dark:text-slate-950 dark:hover:bg-cyan-400"
+        >
+          <Plus className="h-4 w-4" />
+          纳管新服务器
+        </button>
+      </div>
+
+      <div className="grid grid-cols-1 items-start gap-4 xl:grid-cols-3">
+        {/* Node List */}
+        <div className="space-y-3 xl:col-span-2">
+          {filtered.map((node) => {
+            const isSelected = selectedNode?.id === node.id;
+            const badge = statusBadge(node.status);
+            return (
+              <div
+                key={node.id}
+                onClick={() => setSelectedId(node.id)}
+                className={`ops-card cursor-pointer rounded-[10px] p-4 transition-all ${
+                  isSelected
+                    ? 'border-l-4 border-l-sky-500 ring-1 ring-sky-500/30 dark:border-l-cyan-400 dark:ring-cyan-500/30'
+                    : 'ops-card-hover'
+                }`}
+              >
+                <div className="flex items-start justify-between gap-3">
+                  <div className="flex min-w-0 items-start gap-3">
+                    <div
+                      className={`mt-0.5 flex h-9 w-9 shrink-0 items-center justify-center rounded-lg ${
+                        node.status === 'warning'
+                          ? 'bg-amber-500/15 text-amber-600 dark:text-amber-400'
+                          : node.status === 'pending'
+                            ? 'bg-slate-500/15 text-slate-500'
+                            : 'bg-sky-500/15 text-sky-600 dark:text-cyan-400'
+                      }`}
+                    >
+                      <Server className="h-4 w-4" />
+                    </div>
+                    <div className="min-w-0">
+                      <div className="flex flex-wrap items-center gap-1.5">
+                        <span className="break-all font-mono text-sm font-semibold text-slate-900 dark:text-white">
+                          {node.name}
+                        </span>
+                        <span
+                          className={`rounded-lg px-1.5 py-0.5 text-[11px] font-medium ${
+                            node.provider === '腾讯云'
+                              ? 'bg-sky-500/15 text-sky-700 dark:text-sky-300'
+                              : 'bg-violet-500/15 text-violet-700 dark:text-violet-300'
+                          }`}
+                        >
+                          {node.provider} · {node.region}
+                        </span>
+                        <span className={`inline-flex items-center gap-1 rounded-full px-2 py-0.5 text-[11px] font-medium ${badge.cls}`}>
+                          <span className={`h-1.5 w-1.5 rounded-full ${badge.dot}`} />
+                          {badge.text}
+                        </span>
+                      </div>
+                      <p className="mt-1 break-words text-xs text-slate-500 dark:text-slate-400">
+                        {node.roleTag} · <span className="font-mono text-slate-700 dark:text-slate-300">{node.publicIp}</span>
+                      </p>
+                    </div>
+                  </div>
+                  <div className="shrink-0 text-right text-xs text-slate-500 dark:text-slate-400 tabular-nums">
+                    <div>Load {node.load1}</div>
+                    <div className="mt-0.5 flex items-center justify-end gap-1 xl:hidden">
+                      {isSelected ? <ChevronUp className="h-4 w-4" /> : <ChevronDown className="h-4 w-4" />}
+                    </div>
+                  </div>
+                </div>
+
+                {/* Resource Bars */}
+                <div className="mt-3.5 grid grid-cols-3 gap-2.5">
+                  <MetricBar icon={<Cpu className="h-3 w-3" />} label="CPU" value={node.cpuUsage} />
+                  <MetricBar icon={<MemoryStick className="h-3 w-3" />} label="内存" value={node.memUsage} />
+                  <MetricBar icon={<HardDrive className="h-3 w-3" />} label="磁盘" value={node.diskUsage} />
+                </div>
+
+                {/* Services */}
+                {node.services.length > 0 && (
+                  <div className="mt-3 flex flex-wrap gap-1.5">
+                    {node.services.map((svc, idx) => (
+                      <span
+                        key={idx}
+                        className={`inline-flex items-center gap-1 rounded-[10px] border px-2 py-0.5 text-[11px] ${
+                          svc.exposure === 'public'
+                            ? 'border-emerald-500/30 bg-emerald-500/10 text-emerald-700 dark:text-emerald-300'
+                            : svc.exposure === 'restricted'
+                              ? 'border-sky-500/30 bg-sky-500/10 text-sky-700 dark:text-cyan-300'
+                              : 'border-slate-200 bg-slate-100 text-slate-600 dark:border-slate-700 dark:bg-slate-800/70 dark:text-slate-300'
+                        }`}
+                      >
+                        <span className="h-1.5 w-1.5 rounded-full bg-emerald-500" />
+                        {svc.name}:{svc.port}
+                      </span>
+                    ))}
+                  </div>
+                )}
+
+                {/* Mobile & Tablet Inline Detail Drawer (no scrolling to bottom!) */}
+                {isSelected && (
+                  <div className="mt-4 border-t border-slate-200 pt-3.5 dark:border-slate-800 xl:hidden">
+                    <NodeDetailContent node={node} option={buildDetailOption(node)} />
+                  </div>
+                )}
+              </div>
+            );
+          })}
+        </div>
+
+        {/* Desktop Sticky Detail Panel */}
+        <div className="ops-card sticky top-0 hidden rounded-[10px] p-5 xl:block">
+          {selectedNode ? (
+            <>
+              <NodeDetailContent node={selectedNode} option={buildDetailOption(selectedNode)} />
+              {(onRotateNodeToken || onRevokeNodeToken) && (
+                <div className="mt-4 flex flex-wrap gap-2 border-t border-slate-200 pt-3 dark:border-slate-800">
+                  {onRotateNodeToken && (
+                    <button
+                      type="button"
+                      onClick={async () => {
+                        const res = await onRotateNodeToken(selectedNode.id);
+                        setCreateError(res.ok ? null : res.error || '轮换凭据失败');
+                        setIssuedCmd(res.ok && res.installCmd ? res.installCmd : null);
+                        setIssuedExpiresAt(res.expiresAt ?? null);
+                        setShowAddModal(true);
+                      }}
+                      className="rounded-lg border border-sky-500/35 bg-sky-500/10 px-2.5 py-1.5 text-[11px] font-medium text-sky-700 hover:bg-sky-500/20 dark:text-cyan-300"
+                    >
+                      轮换节点凭据
+                    </button>
+                  )}
+                  {onRevokeNodeToken && (
+                    <button
+                      type="button"
+                      onClick={() => void onRevokeNodeToken(selectedNode.id)}
+                      className="rounded-lg border border-rose-500/35 bg-rose-500/10 px-2.5 py-1.5 text-[11px] font-medium text-rose-700 hover:bg-rose-500/20 dark:text-rose-300"
+                    >
+                      吊销节点凭据
+                    </button>
+                  )}
+                </div>
+              )}
+
+              {/* Explicit Protected Ports Management (IPv4 INPUT iptables scope) */}
+              {onUpdateProtectedPorts && (
+                <div className="mt-4 rounded-lg border border-slate-200 bg-slate-50/80 p-3 dark:border-slate-800 dark:bg-slate-950/60">
+                  <div className="flex flex-wrap items-center justify-between gap-1">
+                    <span className="text-xs font-semibold text-slate-800 dark:text-slate-100">
+                      受保护端口配置 (Protected Ports)
+                    </span>
+                    <span className="rounded bg-amber-500/15 px-1.5 py-0.5 text-[10px] font-medium text-amber-700 dark:text-amber-300">
+                      仅接管 IPv4 INPUT (iptables)
+                    </span>
+                  </div>
+                  <p className="mt-1 text-[11px] text-slate-500 dark:text-slate-400">
+                    除默认 SSH/Git 端口外，自定义 TCP/UDP 授权仅对此处登记的受保护端口生效；IPv6、纯 nftables 与 Docker FORWARD 链不在当前自动接管范围。
+                  </p>
+                  <div className="mt-2 flex flex-wrap gap-1.5">
+                    {parseProtectedPorts(selectedNode.protectedPortsJson).length === 0 ? (
+                      <span className="text-[11px] text-slate-400">暂未配置额外受保护端口（仅保护 SSH {selectedNode.sshPort}）</span>
+                    ) : (
+                      parseProtectedPorts(selectedNode.protectedPortsJson).map((r, idx) => (
+                        <span
+                          key={idx}
+                          className="inline-flex items-center gap-1 rounded-md border border-sky-500/30 bg-sky-500/10 px-2 py-0.5 font-mono text-[11px] text-sky-700 dark:text-cyan-300"
+                        >
+                          {r.protocol.toUpperCase()}{' '}
+                          {r.all_ports
+                            ? '1-65535'
+                            : (r.ranges || []).map((rg) => (rg.start === rg.end ? `${rg.start}` : `${rg.start}-${rg.end}`)).join(',')}
+                          <button
+                            type="button"
+                            disabled={ppSaving}
+                            onClick={() => void handleRemoveProtectedPort(selectedNode, idx)}
+                            className="ml-0.5 text-slate-400 hover:text-rose-500"
+                            title="移除该受保护端口"
+                          >
+                            <X className="h-3 w-3" />
+                          </button>
+                        </span>
+                      ))
+                    )}
+                  </div>
+                  <div className="mt-2.5 flex items-center gap-1.5">
+                    <select
+                      value={ppProto}
+                      onChange={(e) => setPpProto(e.target.value as 'tcp' | 'udp' | 'both')}
+                      className="rounded-md border border-slate-300 bg-white px-2 py-1 text-[11px] text-slate-900 dark:border-slate-700 dark:bg-slate-900 dark:text-white"
+                    >
+                      <option value="udp">UDP</option>
+                      <option value="tcp">TCP</option>
+                      <option value="both">TCP+UDP</option>
+                    </select>
+                    <input
+                      value={ppPortText}
+                      onChange={(e) => setPpPortText(e.target.value)}
+                      placeholder="端口或段，如 51820 或 3000-3010"
+                      className="min-w-0 flex-1 rounded-md border border-slate-300 bg-white px-2 py-1 font-mono text-[11px] text-slate-900 dark:border-slate-700 dark:bg-slate-900 dark:text-white"
+                    />
+                    <button
+                      type="button"
+                      disabled={ppSaving}
+                      onClick={() => void handleAddProtectedPort(selectedNode)}
+                      className="rounded-md bg-sky-600 px-2.5 py-1 text-[11px] font-medium text-white hover:bg-sky-500 disabled:opacity-60 dark:bg-cyan-500 dark:text-slate-950"
+                    >
+                      添加并下发
+                    </button>
+                  </div>
+                </div>
+              )}
+            </>
+          ) : (
+            <div className="py-12 text-center text-xs text-slate-500">点击左侧主机查看实时监控详情</div>
+          )}
+        </div>
+      </div>
+
+      {/* Add Node Modal */}
+      {showAddModal && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/65 p-4 backdrop-blur-sm">
+          <div className="ops-card w-full max-w-lg rounded-[10px] p-5 md:p-6">
+            <div className="flex items-center justify-between border-b border-slate-200 pb-3 dark:border-slate-800">
+              <div className="flex items-center gap-2">
+                <Terminal className="h-4 w-4 text-sky-500 dark:text-cyan-400" />
+                <h3 className="text-sm font-semibold text-slate-900 dark:text-white">纳管新服务器</h3>
+              </div>
+              <button onClick={() => setShowAddModal(false)} className="text-slate-400 hover:text-slate-700 dark:hover:text-white">
+                <X className="h-4 w-4" />
+              </button>
+            </div>
+
+            <form onSubmit={handleCreate} className="mt-4 space-y-3">
+              <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+                <div>
+                  <label className="mb-1 block text-xs text-slate-500 dark:text-slate-400">主机名称</label>
+                  <input
+                    value={newName}
+                    onChange={(e) => setNewName(e.target.value)}
+                    placeholder="如 vendor-bj-app-03"
+                    required
+                    className="w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-xs text-slate-900 outline-none focus:border-sky-500 dark:border-slate-700 dark:bg-slate-900 dark:text-white"
+                  />
+                </div>
+                <div>
+                  <label className="mb-1 block text-xs text-slate-500 dark:text-slate-400">所属云厂商</label>
+                  <select
+                    value={newProvider}
+                    onChange={(e) => setNewProvider(e.target.value as '腾讯云' | '小厂商')}
+                    className="w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-xs text-slate-900 outline-none focus:border-sky-500 dark:border-slate-700 dark:bg-slate-900 dark:text-white"
+                  >
+                    <option value="腾讯云">腾讯云</option>
+                    <option value="小厂商">小厂商</option>
+                  </select>
+                </div>
+              </div>
+              <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+                <div>
+                  <label className="mb-1 block text-xs text-slate-500 dark:text-slate-400">公网 IP</label>
+                  <input
+                    value={newIp}
+                    onChange={(e) => setNewIp(e.target.value)}
+                    placeholder="如 154.82.119.50"
+                    required
+                    className="w-full rounded-lg border border-slate-300 bg-white px-3 py-2 font-mono text-xs text-slate-900 outline-none focus:border-sky-500 dark:border-slate-700 dark:bg-slate-900 dark:text-white"
+                  />
+                </div>
+                <div>
+                  <label className="mb-1 block text-xs text-slate-500 dark:text-slate-400">地域 / 机房</label>
+                  <input
+                    value={newRegion}
+                    onChange={(e) => setNewRegion(e.target.value)}
+                    className="w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-xs text-slate-900 outline-none focus:border-sky-500 dark:border-slate-700 dark:bg-slate-900 dark:text-white"
+                  />
+                </div>
+              </div>
+              <div>
+                <label className="mb-1 block text-xs text-slate-500 dark:text-slate-400">角色标签</label>
+                <input
+                  value={newRole}
+                  onChange={(e) => setNewRole(e.target.value)}
+                  className="w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-xs text-slate-900 outline-none focus:border-sky-500 dark:border-slate-700 dark:bg-slate-900 dark:text-white"
+                />
+              </div>
+
+              {createError && (
+                <div className="rounded-lg border border-rose-500/35 bg-rose-500/10 p-3 text-xs text-rose-700 dark:text-rose-300">
+                  {createError}
+                </div>
+              )}
+
+              {issuedCmd ? (
+                <div className="rounded-lg border border-emerald-500/35 bg-emerald-500/10 p-3">
+                  <div className="mb-1.5 flex items-center justify-between text-[11px] font-medium text-emerald-800 dark:text-emerald-300">
+                    <span>
+                      一次性 Agent 注册安装命令（单次核销，{issuedExpiresAt ? `有效期至 ${issuedExpiresAt}` : '15 分钟内有效'}）
+                    </span>
+                    <button
+                      type="button"
+                      onClick={() => handleCopy(issuedCmd)}
+                      className="inline-flex items-center gap-1 text-sky-600 dark:text-cyan-400"
+                    >
+                      {copied ? <Check className="h-3.5 w-3.5" /> : <Copy className="h-3.5 w-3.5" />}
+                      {copied ? '已复制' : '复制'}
+                    </button>
+                  </div>
+                  <pre className="overflow-x-auto font-mono text-[11px] text-emerald-900 dark:text-emerald-200">{issuedCmd}</pre>
+                </div>
+              ) : (
+                <div className="rounded-lg border border-slate-200 bg-slate-50 p-3 text-[11px] leading-relaxed text-slate-600 dark:border-slate-800 dark:bg-slate-950 dark:text-slate-400">
+                  提交后由中心端实时签发 <strong>15 分钟一次性注册命令</strong>（核销后自动换发权限为 <code className="font-mono">0600</code> 的长期节点凭据，绝不写入 systemd 单元正文或进程参数）。创建失败不会生成占位命令。
+                </div>
+              )}
+
+              <div className="flex justify-end gap-2 pt-2">
+                <button
+                  type="button"
+                  onClick={() => {
+                    setShowAddModal(false);
+                    setIssuedCmd(null);
+                    setCreateError(null);
+                  }}
+                  className="rounded-lg border border-slate-300 px-4 py-2 text-xs text-slate-700 hover:bg-slate-100 dark:border-slate-700 dark:text-slate-300 dark:hover:bg-slate-800"
+                >
+                  {issuedCmd ? '关闭' : '取消'}
+                </button>
+                <button
+                  type="submit"
+                  disabled={creating}
+                  className="rounded-lg bg-sky-600 px-4 py-2 text-xs font-semibold text-white hover:bg-sky-500 disabled:opacity-50 dark:bg-cyan-500 dark:text-slate-950 dark:hover:bg-cyan-400"
+                >
+                  {creating ? '签发中...' : issuedCmd ? '继续添加节点' : '创建并签发一次性命令'}
+                </button>
+              </div>
+            </form>
+          </div>
+        </div>
+      )}
+    </div>
+  );
+};
+
+const NodeDetailContent: React.FC<{ node: ServerNode; option: EChartsCoreOption }> = ({ node, option }) => (
+  <>
+    <div className="flex items-center justify-between border-b border-slate-200 pb-3 dark:border-slate-800">
+      <div className="min-w-0">
+        <h3 className="truncate font-mono text-sm font-semibold text-slate-900 dark:text-white">{node.name}</h3>
+        <p className="truncate text-xs text-slate-500 dark:text-slate-400">{node.osInfo}</p>
+      </div>
+      <span className="shrink-0 rounded-[10px] bg-slate-100 px-2 py-1 font-mono text-[11px] text-sky-700 dark:bg-slate-800 dark:text-cyan-300">
+        Agent {node.agentVersion}
+      </span>
+    </div>
+
+    <div className="mt-3 space-y-2 text-xs">
+      <div className="flex justify-between gap-2">
+        <span className="text-slate-500 dark:text-slate-400">公网 / 内网 IP</span>
+        <span className="font-mono text-slate-800 dark:text-slate-200">{node.publicIp} / {node.privateIp}</span>
+      </div>
+      <div className="flex justify-between gap-2">
+        <span className="text-slate-500 dark:text-slate-400">控制通道 / RTT</span>
+        <span className="font-mono text-slate-800 dark:text-slate-200 tabular-nums">
+          {node.controlChannel === 'ws'
+            ? `WSS 已连接${node.rttMs ? ` (${node.rttMs}ms)` : ''}`
+            : node.controlChannel === 'https_poll'
+              ? 'HTTPS 长轮询降级'
+              : '控制通道离线'}
+          {node.reconnectCount ? ` · 重连 ${node.reconnectCount} 次` : ''}
+        </span>
+      </div>
+      <div className="flex justify-between gap-2">
+        <span className="text-slate-500 dark:text-slate-400">最近指标采样</span>
+        <span className="font-mono text-slate-800 dark:text-slate-200 tabular-nums">
+          {node.lastMetricAt || '尚未收到采样'}
+        </span>
+      </div>
+      <div className="flex justify-between gap-2">
+        <span className="text-slate-500 dark:text-slate-400">实时带宽 (入/出)</span>
+        <span className="font-mono text-slate-800 dark:text-slate-200 tabular-nums">
+          {node.netInKBps} / {node.netOutKBps} KB/s
+        </span>
+      </div>
+      <div className="flex justify-between gap-2">
+        <span className="text-slate-500 dark:text-slate-400">持续运行</span>
+        <span className="font-mono text-slate-800 dark:text-slate-200 tabular-nums">{node.uptimeDays} 天</span>
+      </div>
+      <div className="flex justify-between gap-2">
+        <span className="text-slate-500 dark:text-slate-400">防火墙边界</span>
+        <span className="text-emerald-600 dark:text-emerald-300">OPS_GUARD (SSH DROP)</span>
+      </div>
+    </div>
+
+    <div className="mt-4">
+      <div className="mb-1 text-xs font-medium text-slate-700 dark:text-slate-300">近 1 小时 CPU &amp; 内存趋势</div>
+      <EChartBox option={option} height={180} />
+    </div>
+  </>
+);
+
+const MetricBar: React.FC<{ icon: React.ReactNode; label: string; value: number }> = ({
+  icon,
+  label,
+  value,
+}) => {
+  const color = value >= 80 ? 'bg-rose-500' : value >= 65 ? 'bg-amber-500' : 'bg-sky-500 dark:bg-cyan-400';
+  return (
+    <div className="rounded-lg bg-slate-100/80 p-2 dark:bg-slate-900/70">
+      <div className="flex items-center justify-between text-[11px]">
+        <span className="flex items-center gap-1 text-slate-500 dark:text-slate-400">
+          {icon}
+          {label}
+        </span>
+        <span className="font-mono font-semibold text-slate-800 dark:text-slate-200 tabular-nums">{value}%</span>
+      </div>
+      <div className="mt-1.5 h-1.5 w-full overflow-hidden rounded-full bg-slate-200 dark:bg-slate-800">
+        <div className={`h-full rounded-full transition-all ${color}`} style={{ width: `${Math.min(value, 100)}%` }} />
+      </div>
+    </div>
+  );
+};
