@@ -150,6 +150,11 @@ func (s *Server) handleUpdateSMSConfig(c *gin.Context) {
 		return
 	}
 
+	if req.Enabled && strings.TrimSpace(user.BoundPhone) == "" {
+		c.JSON(http.StatusBadRequest, gin.H{"error": "请先在「系统设置 → 身份认证与 2FA」中绑定您的安全手机号，再开启短信网关开关（可先关闭开关保存密钥并测试发送），避免下次登录无法接收短信验证码"})
+		return
+	}
+
 	var existing model.SMSGatewayConfig
 	err := s.db.First(&existing, 1).Error
 	isNew := err == gorm.ErrRecordNotFound
