@@ -533,12 +533,25 @@ func seedDefaults(db *gorm.DB, adminUser, adminPass, adminPhone, adminEmail stri
 		db.Create(&AccessPolicy{
 			UserID:    admin.ID,
 			NodeIDs:   "*",
-			Services:  "ssh,git,jenkins",
+			Services:  "*",
 			Protocols: "tcp,udp",
 			PortsSpec: "1-65535",
-			MaxHours:  24,
+			MaxHours:  8760,
 			Enabled:   true,
 		})
 		log.Printf("[INIT] Default admin created: username=%s (enable 2FA after first login)", adminUser)
+	} else {
+		// Upgrade legacy default admin AccessPolicy (24h / ssh,git,jenkins) to support up to 1 year (8760h) and all business service groups.
+		var admins []User
+		if err := db.Where("role = ?", "admin").Find(&admins).Error; err == nil {
+			for _, a := range admins {
+				db.Model(&AccessPolicy{}).
+					Where("user_id = ? AND max_hours <= ?", a.ID, 24).
+					Update("max_hours", 8760)
+				db.Model(&AccessPolicy{}).
+					Where("user_id = ? AND services = ?", a.ID, "ssh,git,jenkins").
+					Update("services", "*")
+			}
+		}
 	}
 }

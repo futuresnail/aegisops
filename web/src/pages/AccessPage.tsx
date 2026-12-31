@@ -541,21 +541,32 @@ AGENT_PROTECTED_PORTS=${portPairs}
                 </div>
               )}
 
-              <div className="flex items-center justify-between text-xs">
-                <span className="text-slate-500 dark:text-slate-400">有效时长</span>
-                <div className="flex gap-1.5">
-                  {[2, 4, 12, 24].map((h) => (
+              <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
+                <span className="shrink-0 text-slate-500 dark:text-slate-400">有效时长</span>
+                <div className="flex flex-wrap justify-end gap-1.5">
+                  {([
+                    { h: 2, label: '2h' },
+                    { h: 4, label: '4h' },
+                    { h: 12, label: '12h' },
+                    { h: 24, label: '24h' },
+                    { h: 168, label: '7天' },
+                    { h: 360, label: '15天' },
+                    { h: 720, label: '30天' },
+                    { h: 2160, label: '3个月' },
+                    { h: 4320, label: '6个月' },
+                    { h: 8760, label: '1年' },
+                  ] as const).map((opt) => (
                     <button
                       type="button"
-                      key={h}
-                      onClick={() => setHours(h)}
-                      className={`rounded-[10px] px-2.5 py-1 font-medium transition ${
-                        hours === h
+                      key={opt.h}
+                      onClick={() => setHours(opt.h)}
+                      className={`rounded-[10px] px-2.5 py-1 text-[11px] font-medium transition ${
+                        hours === opt.h
                           ? 'bg-indigo-500/20 text-indigo-700 ring-1 ring-indigo-500/40 dark:text-indigo-200'
                           : 'bg-slate-100 text-slate-600 dark:bg-slate-800 dark:text-slate-400'
                       }`}
                     >
-                      {h}h
+                      {opt.label}
                     </button>
                   ))}
                 </div>
@@ -992,6 +1003,12 @@ AGENT_PROTECTED_PORTS=${portPairs}
                   <option value={4}>有效期 4 小时</option>
                   <option value={12}>有效期 12 小时</option>
                   <option value={24}>有效期 24 小时</option>
+                  <option value={168}>有效期 7 天</option>
+                  <option value={360}>有效期 15 天</option>
+                  <option value={720}>有效期 30 天</option>
+                  <option value={2160}>有效期 3 个月</option>
+                  <option value={4320}>有效期 6 个月</option>
+                  <option value={8760}>有效期 1 年</option>
                 </select>
               )}
 

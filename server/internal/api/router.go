@@ -1658,7 +1658,7 @@ func (s *Server) handleRetryDelivery(c *gin.Context) {
 func (s *Server) handleGrantCurrentIP(c *gin.Context) {
 	user := c.MustGet("user").(*model.User)
 	var req struct {
-		Hours    int            `json:"hours" binding:"required,min=1,max=24"`
+		Hours    int            `json:"hours" binding:"required,min=1,max=8760"`
 		Services string         `json:"services"`
 		Rules    []acl.PortRule `json:"rules"`
 		NodeIDs  string         `json:"node_ids" binding:"required"` // "*" or "1,2"

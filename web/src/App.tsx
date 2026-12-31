@@ -2237,21 +2237,32 @@ export default function App() {
                 </div>
               )}
 
-              <div className="flex items-center justify-between">
-                <span className="text-slate-500 dark:text-slate-400">有效时长</span>
-                <div className="flex gap-1.5">
-                  {[2, 4, 12, 24].map((h) => (
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <span className="shrink-0 text-slate-500 dark:text-slate-400">有效时长</span>
+                <div className="flex flex-wrap justify-end gap-1.5">
+                  {([
+                    { h: 2, label: '2h' },
+                    { h: 4, label: '4h' },
+                    { h: 12, label: '12h' },
+                    { h: 24, label: '24h' },
+                    { h: 168, label: '7天' },
+                    { h: 360, label: '15天' },
+                    { h: 720, label: '30天' },
+                    { h: 2160, label: '3个月' },
+                    { h: 4320, label: '6个月' },
+                    { h: 8760, label: '1年' },
+                  ] as const).map((opt) => (
                     <button
                       type="button"
-                      key={h}
-                      onClick={() => setQuickHours(h)}
-                      className={`rounded-[10px] px-3 py-1.5 font-medium transition ${
-                        quickHours === h
+                      key={opt.h}
+                      onClick={() => setQuickHours(opt.h)}
+                      className={`rounded-[10px] px-2.5 py-1 text-[11px] font-medium transition ${
+                        quickHours === opt.h
                           ? 'bg-indigo-500/20 text-indigo-700 ring-1 ring-indigo-500/40 dark:text-indigo-200'
                           : 'bg-slate-100 text-slate-600 dark:bg-slate-800 dark:text-slate-400'
                       }`}
                     >
-                      {h}h
+                      {opt.label}
                     </button>
                   ))}
                 </div>
