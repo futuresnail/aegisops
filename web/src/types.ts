@@ -28,6 +28,7 @@ export interface ServerNode {
   privateIp: string;
   sshPort: number;
   gitSshPort: number;
+  firewallMode?: 'monitor' | 'full';
   protectedPortsJson?: string;
   nginxSites?: NginxSiteItem[];
   osInfo: string;

@@ -685,6 +685,7 @@ export function mapNode(raw: Record<string, unknown>): ServerNode {
     privateIp: String(raw.private_ip ?? ''),
     sshPort: Number(raw.ssh_port ?? 22),
     gitSshPort: Number(raw.git_ssh_port ?? 2222),
+    firewallMode: String(raw.firewall_mode ?? 'monitor') === 'full' ? 'full' : 'monitor',
     protectedPortsJson: String(raw.protected_ports_json ?? ''),
     nginxSites,
     osInfo: String(raw.os_info ?? '等待 Agent 上报'),

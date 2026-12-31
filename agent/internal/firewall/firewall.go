@@ -47,6 +47,7 @@ type ACLSnapshot struct {
 	Version        int64           `json:"version"`
 	SSHPort        int             `json:"ssh_port"`
 	GitSSHPort     int             `json:"git_ssh_port"`
+	FirewallMode   string          `json:"firewall_mode,omitempty"` // "" (legacy flag), "monitor", "full"
 	ProtectedPorts []gate.PortRule `json:"protected_ports,omitempty"`
 	Rules          []gate.Rule     `json:"rules"`
 	SavedAt        int64           `json:"saved_at"`
@@ -217,7 +218,32 @@ func (m *Manager) ApplySnapshot(snap ACLSnapshot) ApplyResult {
 		}
 	}
 
-	if !m.enabled {
+	effectiveEnabled := m.enabled
+	if snap.FirewallMode == "full" {
+		effectiveEnabled = true
+	} else if snap.FirewallMode == "monitor" {
+		effectiveEnabled = false
+	}
+
+	if !effectiveEnabled {
+		// If explicitly switched back to monitor mode on Linux, cleanly detach OPS_GUARD from INPUT
+		if snap.FirewallMode == "monitor" {
+			targetOS := runtime.GOOS
+			if m.osOverride != "" {
+				targetOS = m.osOverride
+			}
+			if targetOS == "linux" {
+				if _, err := m.exec.LookPath("iptables"); err == nil {
+					for i := 0; i < 4; i++ {
+						if err := m.exec.Run("-D", "INPUT", "-j", chainName); err != nil {
+							break
+						}
+					}
+					_ = m.exec.Run("-F", chainName)
+					_ = m.exec.Run("-X", chainName)
+				}
+			}
+		}
 		if stagedTmpPath != "" {
 			if err := commitSnapshotTemp(stagedTmpPath, m.snapshotPath); err != nil {
 				cleanupStagedTmp()
@@ -233,7 +259,7 @@ func (m *Manager) ApplySnapshot(snap ACLSnapshot) ApplyResult {
 		m.appliedDigest = curDigest
 		return ApplyResult{
 			Status:     "monitor_only",
-			Message:    "Agent 处于安全仅监控模式 (--firewall=false)，规则已缓存至本地门禁但未修改宿主机 iptables",
+			Message:    "节点当前处于只读监控模式，规则已缓存至本地门禁，宿主机 iptables 未接管",
 			DurationMs: time.Since(start).Milliseconds(),
 		}
 	}
@@ -264,7 +290,17 @@ func (m *Manager) ApplySnapshot(snap ACLSnapshot) ApplyResult {
 		sshPort = 22
 	}
 
-	cmds, appliedSummary, uncoveredSummary, err := m.buildStagingCommands(sshPort, snap.GitSSHPort, snap.ProtectedPorts, activeRules)
+	var (
+		cmds             [][]string
+		appliedSummary   string
+		uncoveredSummary string
+		err              error
+	)
+	if snap.FirewallMode == "full" {
+		cmds, appliedSummary = m.buildFullTakeoverCommands(activeRules)
+	} else {
+		cmds, appliedSummary, uncoveredSummary, err = m.buildStagingCommands(sshPort, snap.GitSSHPort, snap.ProtectedPorts, activeRules)
+	}
 	if err != nil {
 		cleanupStagedTmp()
 		// Pre-check rejected (e.g. zero intersection with protected ports) BEFORE touching iptables!
@@ -601,17 +637,85 @@ func (m *Manager) buildStagingCommands(sshPort, gitSSHPort int, protectedPorts [
 	return cmds, strings.Join(appliedParts, ", "), strings.Join(uncovered, ", "), nil
 }
 
+// buildFullTakeoverCommands builds strict full-takeover iptables rules for OPS_GUARD:
+// - Allows loopback, ESTABLISHED/RELATED, emergency IPs, and all authorized allowlist IPs (per their port rules or full access).
+// - Keeps TCP 80/443 returning to Nginx so Nginx 444 site gate handles web domains and reports block logs.
+// - Drops ALL other inbound TCP & UDP ports (e.g. 8888 Baota, 22 SSH, 3306 MySQL, 3000 Gitea, 6379 Redis) by default.
+func (m *Manager) buildFullTakeoverCommands(rules []gate.Rule) ([][]string, string) {
+	cmds := [][]string{
+		{"-A", stagingChain, "-i", "lo", "-j", "RETURN"},
+		{"-A", stagingChain, "-m", "conntrack", "--ctstate", "ESTABLISHED,RELATED", "-j", "RETURN"},
+	}
+
+	fullAllowIPs := map[string]bool{}
+	for _, ip := range m.emergencyIPs {
+		if norm := normalizeSingleIPv4(ip); norm != "" {
+			fullAllowIPs[norm] = true
+		}
+	}
+
+	var appliedParts []string
+	for _, r := range rules {
+		norm := normalizeSingleIPv4(r.IP)
+		if norm == "" {
+			continue
+		}
+		if len(r.PortRules) == 0 {
+			fullAllowIPs[norm] = true
+			continue
+		}
+		hasAll := false
+		for _, pr := range r.PortRules {
+			if pr.AllPorts {
+				hasAll = true
+				break
+			}
+		}
+		if hasAll {
+			fullAllowIPs[norm] = true
+			continue
+		}
+		for _, pr := range r.PortRules {
+			for _, proto := range expandProto(pr.Protocol) {
+				for _, rng := range pr.Ranges {
+					if rng.Start >= 1 && rng.End <= 65535 && rng.Start <= rng.End {
+						cmds = append(cmds, []string{"-A", stagingChain, "-p", proto, "--dport", formatIptablesPort(rng.Start, rng.End), "-s", norm, "-j", "ACCEPT"})
+						appliedParts = append(appliedParts, fmt.Sprintf("%s %s/%s", norm, proto, formatIptablesPort(rng.Start, rng.End)))
+					}
+				}
+			}
+		}
+	}
+
+	for _, ip := range sortedKeys(fullAllowIPs) {
+		cmds = append(cmds, []string{"-A", stagingChain, "-s", ip, "-j", "ACCEPT"})
+		appliedParts = append(appliedParts, fmt.Sprintf("%s all", ip))
+	}
+
+	// Keep 80/443 returning to Nginx so Nginx 444 site stealth gate handles web domains & reports blocked IPs
+	cmds = append(cmds, []string{"-A", stagingChain, "-p", "tcp", "--dport", "80", "-j", "RETURN"})
+	cmds = append(cmds, []string{"-A", stagingChain, "-p", "tcp", "--dport", "443", "-j", "RETURN"})
+
+	// Default DROP all other inbound TCP and UDP traffic (blocks 8888, 22, 3306, 3000, 6379, etc.)
+	cmds = append(cmds, []string{"-A", stagingChain, "-p", "tcp", "-j", "DROP"})
+	cmds = append(cmds, []string{"-A", stagingChain, "-p", "udp", "-j", "DROP"})
+	cmds = append(cmds, []string{"-A", stagingChain, "-j", "RETURN"})
+	return cmds, strings.Join(appliedParts, ", ")
+}
+
 func fullSnapshotDigest(snap ACLSnapshot, activeRules []gate.Rule) string {
 	payload := struct {
 		Version        int64           `json:"version"`
 		SSHPort        int             `json:"ssh_port"`
 		GitSSHPort     int             `json:"git_ssh_port"`
+		FirewallMode   string          `json:"firewall_mode,omitempty"`
 		ProtectedPorts []gate.PortRule `json:"protected_ports,omitempty"`
 		Rules          []gate.Rule     `json:"rules"`
 	}{
 		Version:        snap.Version,
 		SSHPort:        snap.SSHPort,
 		GitSSHPort:     snap.GitSSHPort,
+		FirewallMode:   snap.FirewallMode,
 		ProtectedPorts: snap.ProtectedPorts,
 		Rules:          activeRules,
 	}

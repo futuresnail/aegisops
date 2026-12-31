@@ -45,6 +45,7 @@ type ACLSyncPayload struct {
 	Version        int64           `json:"version"`
 	SSHPort        int             `json:"ssh_port"`
 	GitSSHPort     int             `json:"git_ssh_port"`
+	FirewallMode   string          `json:"firewall_mode,omitempty"`
 	ProtectedPorts []gate.PortRule `json:"protected_ports,omitempty"`
 	Rules          []gate.Rule     `json:"rules"`
 }
@@ -503,7 +504,7 @@ func exchangeRegisterToken(cfg *config.Config, tlsCfg *tls.Config, regToken stri
 	payload, _ := json.Marshal(map[string]string{
 		"register_token": regToken,
 		"os_info":        fmt.Sprintf("%s/%s", runtime.GOOS, runtime.GOARCH),
-		"agent_version":  "v0.1.2",
+		"agent_version":  "v0.1.3",
 	})
 	req, err := http.NewRequest(http.MethodPost, cfg.ServerURL+"/api/agent/register", bytes.NewReader(payload))
 	if err != nil {
@@ -695,6 +696,7 @@ func main() {
 				Version:        payload.Version,
 				SSHPort:        payload.SSHPort,
 				GitSSHPort:     payload.GitSSHPort,
+				FirewallMode:   payload.FirewallMode,
 				ProtectedPorts: payload.ProtectedPorts,
 				Rules:          payload.Rules,
 			})

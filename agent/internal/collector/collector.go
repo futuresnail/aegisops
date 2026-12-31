@@ -88,7 +88,7 @@ func (c *Collector) Collect() MetricsPayload {
 	return MetricsPayload{
 		Hostname:       strings.TrimSpace(hostname),
 		OSInfo:         runtime.GOOS + "/" + runtime.GOARCH,
-		AgentVersion:   "v0.1.2",
+		AgentVersion:   "v0.1.3",
 		CPUUsage:       round1(cpuPct),
 		MemUsage:       round1(readMemUsage()),
 		DiskUsage:      round1(readDiskUsage()),

@@ -485,11 +485,16 @@ func pushACLToNode(db *gorm.DB, hub *ws.Hub, node *model.Node, grants []model.Ac
 		}
 	}
 
+	fwMode := strings.TrimSpace(node.FirewallMode)
+	if fwMode == "" {
+		fwMode = "monitor"
+	}
 	payload := ws.ACLSyncPayload{
 		CommandID:      cmdID,
 		Version:        version,
 		SSHPort:        node.SSHPort,
 		GitSSHPort:     node.GitSSHPort,
+		FirewallMode:   fwMode,
 		ProtectedPorts: protectedPorts,
 		Rules:          rules,
 		UpdatedAt:      now.Unix(),

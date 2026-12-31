@@ -864,18 +864,21 @@ AGENT_PROTECTED_PORTS=${portPairs}
                       <Server className="h-3.5 w-3.5 text-slate-400" />
                       授权目标服务器
                     </label>
-                    <select
-                      value={inviteScope}
-                      onChange={(e) => setInviteScope(e.target.value)}
-                      className="w-full rounded-lg border border-slate-300 bg-white px-3 py-2.5 text-xs text-slate-900 outline-none focus:border-sky-500 dark:border-slate-700 dark:bg-slate-900 dark:text-white"
-                    >
-                      <option value="*">全部受管服务器 (*)</option>
-                      {nodes.map((n) => (
-                        <option key={n.id} value={String(n.id)}>
-                          {n.name} ({n.publicIp})
-                        </option>
-                      ))}
-                    </select>
+                    <div className="relative">
+                      <select
+                        value={inviteScope}
+                        onChange={(e) => setInviteScope(e.target.value)}
+                        className="w-full appearance-none rounded-lg border border-slate-300 bg-white py-2.5 pl-3 pr-8 text-xs text-slate-900 outline-none focus:border-sky-500 dark:border-slate-700 dark:bg-slate-900 dark:text-white"
+                      >
+                        <option value="*">全部受管服务器 (*)</option>
+                        {nodes.map((n) => (
+                          <option key={n.id} value={String(n.id)}>
+                            {n.name} ({n.publicIp})
+                          </option>
+                        ))}
+                      </select>
+                      <ChevronDown className="pointer-events-none absolute right-2.5 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-slate-400" />
+                    </div>
                   </div>
 
                   <div className="grid grid-cols-2 gap-3">
@@ -883,62 +886,87 @@ AGENT_PROTECTED_PORTS=${portPairs}
                       <label className="mb-1.5 block text-xs font-medium text-slate-700 dark:text-slate-300">
                         {inviteType === 'long_term' ? '单次放行时长' : 'IP 放行时长'}
                       </label>
-                      <select
-                        value={inviteGrantHours}
-                        onChange={(e) => setInviteGrantHours(Number(e.target.value))}
-                        className="w-full rounded-lg border border-slate-300 bg-white px-2.5 py-2.5 text-xs text-slate-900 outline-none focus:border-sky-500 dark:border-slate-700 dark:bg-slate-900 dark:text-white"
-                      >
-                        <option value={2}>2 小时</option>
-                        <option value={4}>4 小时</option>
-                        <option value={12}>12 小时</option>
-                        <option value={24}>24 小时</option>
-                        <option value={168}>7 天</option>
-                        <option value={360}>15 天</option>
-                        <option value={720}>30 天</option>
-                        <option value={2160}>3 个月</option>
-                        <option value={4320}>6 个月</option>
-                        <option value={8760}>1 年</option>
-                      </select>
+                      <div className="relative">
+                        <select
+                          value={inviteGrantHours}
+                          onChange={(e) => setInviteGrantHours(Number(e.target.value))}
+                          className="w-full appearance-none rounded-lg border border-slate-300 bg-white py-2.5 pl-3 pr-8 text-xs text-slate-900 outline-none focus:border-sky-500 dark:border-slate-700 dark:bg-slate-900 dark:text-white"
+                        >
+                          <option value={2}>2 小时</option>
+                          <option value={4}>4 小时</option>
+                          <option value={12}>12 小时</option>
+                          <option value={24}>24 小时</option>
+                          <option value={168}>7 天</option>
+                          <option value={360}>15 天</option>
+                          <option value={720}>30 天</option>
+                          <option value={2160}>3 个月</option>
+                          <option value={4320}>6 个月</option>
+                          <option value={8760}>1 年</option>
+                        </select>
+                        <ChevronDown className="pointer-events-none absolute right-2.5 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-slate-400" />
+                      </div>
                     </div>
                     <div>
                       <label className="mb-1.5 block text-xs font-medium text-slate-700 dark:text-slate-300">
                         {inviteType === 'long_term' ? '通道有效期' : '链接有效期'}
                       </label>
-                      {inviteType === 'long_term' ? (
-                        <select
-                          value={inviteLinkDays}
-                          onChange={(e) => setInviteLinkDays(Number(e.target.value))}
-                          className="w-full rounded-lg border border-slate-300 bg-white px-2.5 py-2.5 text-xs text-slate-900 outline-none focus:border-sky-500 dark:border-slate-700 dark:bg-slate-900 dark:text-white"
-                        >
-                          <option value={7}>7 天</option>
-                          <option value={30}>30 天</option>
-                          <option value={90}>90 天（3 个月）</option>
-                          <option value={180}>180 天（半年）</option>
-                          <option value={365}>365 天（1 年）</option>
-                        </select>
-                      ) : (
-                        <select
-                          value={inviteLinkMinutes}
-                          onChange={(e) => setInviteLinkMinutes(Number(e.target.value))}
-                          className="w-full rounded-lg border border-slate-300 bg-white px-2.5 py-2.5 text-xs text-slate-900 outline-none focus:border-sky-500 dark:border-slate-700 dark:bg-slate-900 dark:text-white"
-                        >
-                          <option value={15}>15 分钟</option>
-                          <option value={30}>30 分钟</option>
-                          <option value={60}>1 小时</option>
-                          <option value={1440}>24 小时</option>
-                        </select>
-                      )}
+                      <div className="relative">
+                        {inviteType === 'long_term' ? (
+                          <select
+                            value={inviteLinkDays}
+                            onChange={(e) => setInviteLinkDays(Number(e.target.value))}
+                            className="w-full appearance-none rounded-lg border border-slate-300 bg-white py-2.5 pl-3 pr-8 text-xs text-slate-900 outline-none focus:border-sky-500 dark:border-slate-700 dark:bg-slate-900 dark:text-white"
+                          >
+                            <option value={7}>7 天</option>
+                            <option value={30}>30 天</option>
+                            <option value={90}>90 天（3 个月）</option>
+                            <option value={180}>180 天（半年）</option>
+                            <option value={365}>365 天（1 年）</option>
+                          </select>
+                        ) : (
+                          <select
+                            value={inviteLinkMinutes}
+                            onChange={(e) => setInviteLinkMinutes(Number(e.target.value))}
+                            className="w-full appearance-none rounded-lg border border-slate-300 bg-white py-2.5 pl-3 pr-8 text-xs text-slate-900 outline-none focus:border-sky-500 dark:border-slate-700 dark:bg-slate-900 dark:text-white"
+                          >
+                            <option value={15}>15 分钟</option>
+                            <option value={30}>30 分钟</option>
+                            <option value={60}>1 小时</option>
+                            <option value={1440}>24 小时</option>
+                          </select>
+                        )}
+                        <ChevronDown className="pointer-events-none absolute right-2.5 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-slate-400" />
+                      </div>
                     </div>
                   </div>
                 </div>
 
                 <div className="space-y-3 border-t border-slate-200/80 pt-3.5 dark:border-slate-800">
-                  <div className="rounded-lg bg-white/90 px-3 py-2 text-[11px] leading-relaxed text-slate-600 ring-1 ring-slate-200/80 dark:bg-slate-950/70 dark:text-slate-300 dark:ring-slate-800">
-                    即将为 <strong className="text-slate-900 dark:text-white">{inviteeName.trim() || '受邀成员'}</strong> 签发
-                    <strong className="mx-1 text-sky-700 dark:text-cyan-300">
-                      {inviteType === 'long_term' ? `长期多 IP 通道（${inviteLinkDays} 天）` : '一次性核销邀请'}
-                    </strong>
-                    ，范围：<strong>{resolveScopeLabel(inviteScope)}</strong>，每次放行 <strong>{formatDurationLabel(inviteGrantHours)}</strong>。
+                  <div className="grid grid-cols-2 gap-x-4 gap-y-1.5 rounded-lg bg-white/95 px-3.5 py-2.5 text-[11px] ring-1 ring-slate-200/80 dark:bg-slate-950/75 dark:ring-slate-800">
+                    <div className="flex items-center justify-between gap-2">
+                      <span className="shrink-0 text-slate-400">受邀人</span>
+                      <span className="truncate font-semibold text-slate-900 dark:text-white">
+                        {inviteeName.trim() || '待填写'}
+                      </span>
+                    </div>
+                    <div className="flex items-center justify-between gap-2">
+                      <span className="shrink-0 text-slate-400">单次放行</span>
+                      <span className="shrink-0 font-mono font-semibold text-sky-700 dark:text-cyan-300">
+                        {formatDurationLabel(inviteGrantHours)}
+                      </span>
+                    </div>
+                    <div className="flex items-center justify-between gap-2">
+                      <span className="shrink-0 text-slate-400">通道模式</span>
+                      <span className="truncate font-medium text-slate-700 dark:text-slate-200">
+                        {inviteType === 'long_term' ? `长期多 IP (${inviteLinkDays}天)` : `一次性 (${inviteLinkMinutes}分)`}
+                      </span>
+                    </div>
+                    <div className="flex items-center justify-between gap-2">
+                      <span className="shrink-0 text-slate-400">目标范围</span>
+                      <span className="truncate font-medium text-slate-700 dark:text-slate-200" title={resolveScopeLabel(inviteScope)}>
+                        {resolveScopeLabel(inviteScope)}
+                      </span>
+                    </div>
                   </div>
 
                   <button

@@ -1527,6 +1527,30 @@ export default function App() {
                 }}
                 onRotateNodeToken={handleRotateNodeToken}
                 onRevokeNodeToken={handleRevokeNodeToken}
+                onUpdateFirewallMode={async (nodeId, mode) => {
+                  if (isLiveMode) {
+                    try {
+                      await apiFetch(`/api/nodes/${nodeId}/firewall-mode`, {
+                        method: 'PUT',
+                        body: JSON.stringify({ firewall_mode: mode }),
+                      });
+                      await refreshLiveClusterData();
+                      showToast(
+                        mode === 'full'
+                          ? '已切换为「全部接管控制」并实时下发宿主机防火墙策略（除 80/443 外其余非放行端口默认拦截）'
+                          : '已切换回「只读监控模式」，宿主机 iptables 策略已解除接管',
+                      );
+                      return { ok: true };
+                    } catch (err) {
+                      const msg = err instanceof Error ? err.message : '切换防火墙模式失败';
+                      showToast(msg);
+                      return { ok: false, error: msg };
+                    }
+                  }
+                  setNodes((prev) => prev.map((n) => (n.id === nodeId ? { ...n, firewallMode: mode } : n)));
+                  showToast(`演示模式：已切换为 ${mode === 'full' ? '全部接管' : '只读监控'}`);
+                  return { ok: true };
+                }}
                 onUpdateProtectedPorts={async (nodeId, rules) => {
                   if (isLiveMode) {
                     try {

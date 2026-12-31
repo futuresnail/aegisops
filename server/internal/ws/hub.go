@@ -37,6 +37,7 @@ type ACLSyncPayload struct {
 	Version        int64          `json:"version"`
 	SSHPort        int            `json:"ssh_port"`
 	GitSSHPort     int            `json:"git_ssh_port"`
+	FirewallMode   string         `json:"firewall_mode,omitempty"` // monitor | full
 	ProtectedPorts []acl.PortRule `json:"protected_ports,omitempty"` // explicit per-node protected ports
 	Rules          []ACLRule      `json:"rules"`
 	UpdatedAt      int64          `json:"updated_at"`

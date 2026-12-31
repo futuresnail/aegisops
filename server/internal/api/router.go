@@ -151,6 +151,7 @@ func (s *Server) Router() *gin.Engine {
 		authGroup.POST("/nodes/:id/rotate-token", s.requireAdmin(), s.handleRotateNodeToken)
 		authGroup.POST("/nodes/:id/revoke-token", s.requireAdmin(), s.handleRevokeNodeToken)
 		authGroup.PUT("/nodes/:id/protected-ports", s.requireAdmin(), s.handleUpdateNodeProtectedPorts)
+		authGroup.PUT("/nodes/:id/firewall-mode", s.requireAdmin(), s.handleUpdateNodeFirewallMode)
 		authGroup.DELETE("/nodes/:id", s.requireAdmin(), s.handleDeleteNode)
 		authGroup.GET("/nodes/:id/metrics", s.handleNodeMetrics)
 
@@ -1615,6 +1616,58 @@ func (s *Server) handleUpdateNodeProtectedPorts(c *gin.Context) {
 	})
 	ver, queued, _ := scheduler.SyncTargetNodesACL(s.db, s.hub, 0, fmt.Sprintf("%d", node.ID))
 	c.JSON(http.StatusOK, gin.H{"node_id": node.ID, "protected_ports": norm, "policy_version": ver, "queued": queued > 0})
+}
+
+func (s *Server) handleUpdateNodeFirewallMode(c *gin.Context) {
+	id, _ := strconv.Atoi(c.Param("id"))
+	var node model.Node
+	if err := s.db.First(&node, id).Error; err != nil {
+		c.JSON(http.StatusNotFound, gin.H{"error": "节点不存在"})
+		return
+	}
+	var req struct {
+		FirewallMode string `json:"firewall_mode" binding:"required"`
+	}
+	if err := c.ShouldBindJSON(&req); err != nil {
+		c.JSON(http.StatusBadRequest, gin.H{"error": "请指定防火墙模式（monitor 或 full）"})
+		return
+	}
+	mode := strings.TrimSpace(req.FirewallMode)
+	if mode != "monitor" && mode != "full" {
+		c.JSON(http.StatusBadRequest, gin.H{"error": "仅支持切换「只读监控 (monitor)」或「全部接管 (full)」模式"})
+		return
+	}
+	if mode == "full" {
+		var activeCount int64
+		s.db.Model(&model.AccessGrant{}).Where("status = ?", "active").Count(&activeCount)
+		if activeCount == 0 {
+			c.JSON(http.StatusBadRequest, gin.H{"error": "请先在「访问授权中心」放行您当前的公网 IP，再切换至「全部接管」模式，以防锁死 SSH 和宝塔面板"})
+			return
+		}
+	}
+	user := c.MustGet("user").(*model.User)
+	if err := s.db.Model(&node).Update("firewall_mode", mode).Error; err != nil {
+		c.JSON(http.StatusInternalServerError, gin.H{"error": "保存节点防火墙模式失败"})
+		return
+	}
+	modeLabel := "只读监控"
+	if mode == "full" {
+		modeLabel = "全部接管控制（除 80/443 站点门禁外其余端口默认封禁）"
+	}
+	s.db.Create(&model.AuditLog{
+		Actor:    user.Username,
+		Action:   "update_firewall_mode",
+		Target:   node.Name,
+		ClientIP: s.clientIP(c),
+		Detail:   fmt.Sprintf("切换节点 %s 防火墙模式为：%s", node.Name, modeLabel),
+	})
+	ver, queued, _ := scheduler.SyncTargetNodesACL(s.db, s.hub, 0, fmt.Sprintf("%d", node.ID))
+	c.JSON(http.StatusOK, gin.H{
+		"node_id":        node.ID,
+		"firewall_mode":  mode,
+		"policy_version": ver,
+		"queued":         queued > 0,
+	})
 }
 
 func (s *Server) handleListDeliveries(c *gin.Context) {

@@ -114,6 +114,7 @@ interface NodesPageProps {
   ) => Promise<{ ok: boolean; output: string; cwd: string; exit_code: number; channel?: string; error?: string }>;
   onRotateNodeToken?: (nodeId: number) => Promise<NodeActionResult>;
   onRevokeNodeToken?: (nodeId: number) => Promise<{ ok: boolean; error?: string }>;
+  onUpdateFirewallMode?: (nodeId: number, mode: 'monitor' | 'full') => Promise<{ ok: boolean; error?: string }>;
   onUpdateProtectedPorts?: (nodeId: number, rules: ProtectedPortRule[]) => Promise<{ ok: boolean; error?: string }>;
   onRefreshNodes?: () => Promise<void> | void;
 }
@@ -121,7 +122,7 @@ interface NodesPageProps {
 export const NodesPage: React.FC<NodesPageProps> = ({
   theme,
   isLiveMode = false,
-  centerVersion = 'v0.1.2',
+  centerVersion = 'v0.1.3',
   nodes,
   initialSelectedId,
   onAddNode,
@@ -133,9 +134,11 @@ export const NodesPage: React.FC<NodesPageProps> = ({
   onExecTerminal,
   onRotateNodeToken,
   onRevokeNodeToken,
+  onUpdateFirewallMode,
   onUpdateProtectedPorts,
   onRefreshNodes,
 }) => {
+  const [fwModeBusy, setFwModeBusy] = useState(false);
   const [providerFilter, setProviderFilter] = useState<'全部' | CloudProvider>('全部');
   const [selectedId, setSelectedId] = useState<number>(initialSelectedId ?? nodes[0]?.id ?? 0);
 
@@ -945,6 +948,85 @@ export const NodesPage: React.FC<NodesPageProps> = ({
                   )}
                 </div>
               )}
+
+              {/* Host Firewall Takeover Mode: Read-Only Monitor vs Full Control */}
+              {onUpdateFirewallMode && (() => {
+                const curMode: 'monitor' | 'full' = selectedNode.firewallMode === 'full' ? 'full' : 'monitor';
+                const isOldAgent = Boolean(
+                  selectedNode.controlChannel === 'ws' && centerVersion && selectedNode.agentVersion && selectedNode.agentVersion !== centerVersion,
+                );
+                return (
+                  <div className="mt-4 rounded-lg border border-slate-200 bg-slate-50/80 p-3 dark:border-slate-800 dark:bg-slate-950/60">
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <div className="min-w-0">
+                        <div className="flex items-center gap-1.5 text-xs font-semibold text-slate-800 dark:text-slate-100">
+                          <Shield className={`h-3.5 w-3.5 shrink-0 ${curMode === 'full' ? 'text-emerald-500' : 'text-slate-400'}`} />
+                          <span>宿主机防火墙接管模式</span>
+                          <span
+                            className={`rounded px-1.5 py-0.5 text-[10px] font-semibold ${
+                              curMode === 'full'
+                                ? 'bg-emerald-500/15 text-emerald-700 dark:text-emerald-300'
+                                : 'bg-slate-500/15 text-slate-600 dark:text-slate-300'
+                            }`}
+                          >
+                            {curMode === 'full' ? '全部接管生效中' : '只读监控'}
+                          </span>
+                        </div>
+                        <p className="mt-1 text-[11px] leading-relaxed text-slate-500 dark:text-slate-400">
+                          {curMode === 'full'
+                            ? '已由海滩云卫全面接管宿主机防火墙：除 80/443 交由下方 Nginx 444 站点门禁外，8888 宝塔 / 22 SSH / 3306 / 全部非白名单端口一律默认拦截。'
+                            : '当前仅采集监控与 Nginx 站点门禁，不接管宿主机 iptables；切换为「全部接管」后，所有非 80/443 端口（如 8888 宝塔、SSH、MySQL）均统一由白名单控制。'}
+                        </p>
+                      </div>
+                      <div className="inline-flex shrink-0 rounded-lg border border-slate-200 bg-white p-0.5 text-[11px] font-semibold dark:border-slate-700 dark:bg-slate-900">
+                        <button
+                          type="button"
+                          disabled={fwModeBusy || curMode === 'monitor'}
+                          onClick={async () => {
+                            setFwModeBusy(true);
+                            try {
+                              await onUpdateFirewallMode(selectedNode.id, 'monitor');
+                            } finally {
+                              setFwModeBusy(false);
+                            }
+                          }}
+                          className={`rounded-md px-2.5 py-1 transition ${
+                            curMode === 'monitor'
+                              ? 'bg-slate-800 text-white shadow-xs dark:bg-slate-700'
+                              : 'text-slate-500 hover:text-slate-800 dark:text-slate-400 dark:hover:text-white'
+                          }`}
+                        >
+                          只读监控
+                        </button>
+                        <button
+                          type="button"
+                          disabled={fwModeBusy || curMode === 'full'}
+                          onClick={async () => {
+                            setFwModeBusy(true);
+                            try {
+                              await onUpdateFirewallMode(selectedNode.id, 'full');
+                            } finally {
+                              setFwModeBusy(false);
+                            }
+                          }}
+                          className={`rounded-md px-2.5 py-1 transition ${
+                            curMode === 'full'
+                              ? 'bg-emerald-600 text-white shadow-xs'
+                              : 'text-slate-500 hover:text-emerald-700 dark:text-slate-400 dark:hover:text-emerald-300'
+                          }`}
+                        >
+                          全部接管
+                        </button>
+                      </div>
+                    </div>
+                    {isOldAgent && curMode === 'full' && (
+                      <div className="mt-2 rounded-md border border-amber-500/30 bg-amber-500/10 px-2.5 py-1.5 text-[11px] text-amber-700 dark:text-amber-300">
+                        提示：该节点 Agent 当前为 {selectedNode.agentVersion}，请先点击下方「WSS 升级 Agent」升级至 {centerVersion} 以启用全部接管内核策略。
+                      </div>
+                    )}
+                  </div>
+                );
+              })()}
 
               {/* Collapsible One-Click Website Access Protection (Auto-discovered Nginx sites) */}
               {onToggleNginxGate && (() => {
