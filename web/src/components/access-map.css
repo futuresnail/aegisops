@@ -337,6 +337,45 @@
   filter: drop-shadow(0 0 4px #5ddfff);
 }
 
+.ht-overview .geo-deny-mark {
+  filter: drop-shadow(0 0 3px rgba(225, 29, 72, 0.55));
+}
+
+.dark .ht-overview .geo-deny-mark {
+  filter: drop-shadow(0 0 5px rgba(251, 113, 133, 0.8));
+}
+
+.ht-overview .geo-deny-pill {
+  font-size: 11px;
+  font-weight: 600;
+  padding: 2px 8px;
+  border-radius: 999px;
+  background: rgba(225, 29, 72, 0.14);
+  color: #e11d48;
+}
+
+.dark .ht-overview .geo-deny-pill {
+  background: rgba(244, 63, 94, 0.2);
+  color: #fda4af;
+}
+
+.ht-overview .geo-key-allow {
+  color: #0284c7;
+}
+
+.dark .ht-overview .geo-key-allow {
+  color: #54baff;
+}
+
+.ht-overview .geo-key-deny {
+  color: #e11d48;
+  font-weight: 500;
+}
+
+.dark .ht-overview .geo-key-deny {
+  color: #fb7185;
+}
+
 .ht-overview .pulse {
   transform-origin: center;
   transform-box: fill-box;
@@ -364,52 +403,151 @@
   padding: 14px 16px 8px;
   display: flex;
   flex-direction: column;
+  max-height: 350px;
+}
+
+.ht-overview .geo-log-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  margin-bottom: 8px;
 }
 
 .ht-overview .geo-log h2 {
-  margin-bottom: 6px;
+  margin: 0;
 }
 
-.ht-overview .geo-log h2 small {
-  margin-left: auto;
-  font-weight: 400;
-  font-size: 11px;
+.ht-overview .geo-filter {
+  display: inline-flex;
+  gap: 2px;
+  padding: 2px;
+  border-radius: 7px;
   background: var(--ov-tint);
-  padding: 2px 7px;
-  border-radius: 8px;
-  color: var(--ov-mut);
+  border: 1px solid var(--ov-line);
 }
 
-.ht-overview .geo-log button {
-  justify-content: space-between;
+.ht-overview .geo-filter button {
+  width: auto;
+  flex: none;
+  border: none;
+  padding: 2px 8px;
+  border-radius: 5px;
+  font-size: 11px;
+  color: var(--ov-mut);
+  background: transparent;
+}
+
+.ht-overview .geo-filter button[aria-pressed='true'] {
+  background: var(--ov-card);
+  color: var(--ov-accent);
+  font-weight: 600;
+  box-shadow: 0 1px 2px rgba(15, 23, 42, 0.08);
+}
+
+.ht-overview .geo-log-list {
+  display: flex;
+  flex-direction: column;
   flex: 1;
+  overflow-y: auto;
+}
+
+.ht-overview .geo-log-list button {
+  justify-content: space-between;
   width: 100%;
-  padding: 5px 5px;
+  padding: 7px 6px;
   border-top: 1px solid var(--ov-line);
   font-size: 12.5px;
   transition: background 0.15s ease, color 0.15s ease;
 }
 
-.ht-overview .geo-log button:hover,
-.ht-overview .geo-log button[aria-pressed='true'] {
+.ht-overview .geo-log-list button:hover,
+.ht-overview .geo-log-list button[aria-pressed='true'] {
   background: rgba(26, 188, 236, 0.08);
   color: var(--ov-accent);
 }
 
-.ht-overview .geo-log button span:first-child {
+.ht-overview .geo-log-list button.geo-row-deny {
+  background: rgba(225, 29, 72, 0.055);
+}
+
+.dark .ht-overview .geo-log-list button.geo-row-deny {
+  background: rgba(244, 63, 94, 0.085);
+}
+
+.ht-overview .geo-log-list button.geo-row-deny:hover,
+.ht-overview .geo-log-list button.geo-row-deny[aria-pressed='true'] {
+  background: rgba(225, 29, 72, 0.13);
+}
+
+.ht-overview .geo-log-list button.geo-row-deny b,
+.ht-overview .geo-log-list button.geo-row-deny svg {
+  color: #e11d48;
+}
+
+.dark .ht-overview .geo-log-list button.geo-row-deny b,
+.dark .ht-overview .geo-log-list button.geo-row-deny svg {
+  color: #fb7185;
+}
+
+.ht-overview .geo-row-ip {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+}
+
+.ht-overview .geo-row-ip em {
+  font-style: normal;
+  font-size: 10px;
+  font-weight: 600;
+  padding: 1px 6px;
+  border-radius: 999px;
+}
+
+.ht-overview .geo-row-ip .badge-allow {
+  background: rgba(16, 185, 129, 0.14);
+  color: #059669;
+}
+
+.dark .ht-overview .geo-row-ip .badge-allow {
+  background: rgba(16, 185, 129, 0.18);
+  color: #34d399;
+}
+
+.ht-overview .geo-row-ip .badge-deny {
+  background: rgba(225, 29, 72, 0.15);
+  color: #e11d48;
+}
+
+.dark .ht-overview .geo-row-ip .badge-deny {
+  background: rgba(244, 63, 94, 0.22);
+  color: #fda4af;
+}
+
+.ht-overview .geo-row-route {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  white-space: nowrap;
+  font-size: 12px;
+}
+
+.ht-overview .geo-log-list button > span:first-child {
+  display: flex;
   flex-direction: column;
   gap: 2px;
   align-items: flex-start;
+  min-width: 0;
 }
 
 .ht-overview .geo-log b {
-  font: 500 13px ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+  font: 500 12.5px ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
 }
 
 .ht-overview .geo-log small,
 .ht-overview .geo-log p {
   color: var(--ov-mut);
-  font-size: 12px;
+  font-size: 11.5px;
 }
 
 .ht-overview .geo-log p {
@@ -418,7 +556,7 @@
   text-align: center;
 }
 
-.ht-overview .geo-log button svg {
+.ht-overview .geo-log-list button svg {
   color: var(--ov-accent);
 }
 

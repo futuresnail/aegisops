@@ -138,6 +138,7 @@ func (s *Server) Router() *gin.Engine {
 		authGroup.PUT("/auth/otp-channel", s.handleUpdateOTPChannel)
 		authGroup.PUT("/auth/contact", s.handleUpdateContact)
 		authGroup.GET("/overview", s.handleOverview)
+		authGroup.GET("/overview/access-flows", s.handleOverviewAccessFlows)
 
 		authGroup.GET("/nodes", s.handleListNodes)
 		authGroup.GET("/nodes/self-host", s.handleGetSelfHostStatus)

@@ -468,6 +468,25 @@ export interface NodeMetricPoint {
 
 export type NodeMetricRange = '1h' | '24h' | '7d' | '30d';
 
+export interface AccessFlowDTO {
+  source: string;
+  source_lon: number;
+  source_lat: number;
+  domestic: boolean;
+  target: string;
+  target_node: string;
+  ip: string;
+  unique_ips: number;
+  count: number;
+  service: string;
+  action: 'allow' | 'deny';
+  last_seen_at: string;
+}
+
+export async function fetchOverviewAccessFlows(): Promise<AccessFlowDTO[]> {
+  return apiFetch<AccessFlowDTO[]>('/api/overview/access-flows');
+}
+
 export async function fetchNodeMetrics(nodeId: number, range: NodeMetricRange = '1h'): Promise<NodeMetricPoint[]> {
   const rows = await apiFetch<NodeMetricPoint[]>(`/api/nodes/${nodeId}/metrics?range=${encodeURIComponent(range)}`);
   return [...(rows ?? [])].reverse();

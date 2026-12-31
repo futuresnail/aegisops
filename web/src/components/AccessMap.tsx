@@ -1,9 +1,9 @@
-import { useState, useEffect, useRef } from 'react';
-import { Globe, Pause, Play, ArrowRight, Radio } from 'lucide-react';
+import { useState, useEffect, useMemo, useRef } from 'react';
+import { Globe, Pause, Play, ArrowRight, Radio, ShieldAlert, ShieldCheck } from 'lucide-react';
 import type { ServerNode, ThemeMode } from '../types';
 import './access-map.css';
 
-const cities: Record<string, number[]> = {
+const cities: Record<string, [number, number]> = {
   广州: [113.26, 23.13],
   上海: [121.47, 31.23],
   深圳: [114.06, 22.54],
@@ -16,49 +16,71 @@ const cities: Record<string, number[]> = {
   西安: [108.94, 34.34],
   重庆: [106.55, 29.56],
   青岛: [120.38, 36.07],
+  天津: [117.2, 39.08],
+  石家庄: [114.51, 38.04],
   伦敦: [-0.12, 51.5],
   纽约: [-74, 40.7],
   新加坡: [103.8, 1.35],
   悉尼: [151.2, -33.87],
   旧金山: [-122.4, 37.77],
+  洛杉矶: [-118.24, 34.05],
+  东京: [139.69, 35.69],
+  法兰克福: [8.68, 50.11],
   圣保罗: [-46.6, -23.55],
 };
 
-const domesticCities = new Set('广州 上海 深圳 香港 北京 成都 杭州 武汉 南京 西安 重庆 青岛'.split(' '));
+const domesticCities = new Set('广州 上海 深圳 香港 北京 成都 杭州 武汉 南京 西安 重庆 青岛 天津 石家庄'.split(' '));
 
-export type AccessRoute = [source: string, target: string, ip: string, service: string];
+export interface AccessFlowRecord {
+  source: string;
+  sourceLon?: number;
+  sourceLat?: number;
+  domestic?: boolean;
+  target: string;
+  ip: string;
+  service: string;
+  action: 'allow' | 'deny';
+  count: number;
+  uniqueIps?: number;
+}
 
-const demo: AccessRoute[] = [
-  ['伦敦', '广州', '192.0.2.18', 'HTTPS'],
-  ['纽约', '上海', '198.51.100.26', 'SSH'],
-  ['悉尼', '香港', '203.0.113.42', 'HTTPS'],
-  ['旧金山', '深圳', '192.0.2.67', 'Git'],
-  ['圣保罗', '广州', '198.51.100.91', 'HTTPS'],
-  ['新加坡', '上海', '203.0.113.7', 'HTTPS'],
-  ['北京', '广州', '192.0.2.29', 'HTTPS'],
-  ['成都', '上海', '203.0.113.35', 'Git'],
-  ['西安', '香港', '198.51.100.5', 'SSH'],
-  ['武汉', '深圳', '192.0.2.83', 'HTTPS'],
-  ['青岛', '广州', '203.0.113.21', 'HTTPS'],
-  ['重庆', '上海', '198.51.100.65', 'HTTPS'],
+const demoFlows: AccessFlowRecord[] = [
+  { source: '旧金山', target: '广州', ip: '198.51.100.67', service: 'Git 444', action: 'deny', count: 1480, uniqueIps: 26 },
+  { source: '纽约', target: '上海', ip: '198.51.100.26', service: 'SSH 拦截', action: 'deny', count: 326, uniqueIps: 9 },
+  { source: '伦敦', target: '广州', ip: '192.0.2.18', service: 'HTTPS', action: 'allow', count: 84, uniqueIps: 3 },
+  { source: '新加坡', target: '上海', ip: '203.0.113.7', service: 'HTTPS', action: 'allow', count: 42, uniqueIps: 2 },
+  { source: '北京', target: '广州', ip: '192.0.2.29', service: 'Git', action: 'allow', count: 215, uniqueIps: 5 },
+  { source: '成都', target: '上海', ip: '203.0.113.35', service: 'SSH 拦截', action: 'deny', count: 96, uniqueIps: 4 },
+  { source: '西安', target: '香港', ip: '198.51.100.5', service: 'SSH', action: 'allow', count: 18, uniqueIps: 1 },
+  { source: '武汉', target: '深圳', ip: '192.0.2.83', service: 'HTTPS', action: 'allow', count: 64, uniqueIps: 2 },
+  { source: '青岛', target: '广州', ip: '203.0.113.21', service: '444 拦截', action: 'deny', count: 520, uniqueIps: 11 },
 ];
 
-const domesticDemo = demo.filter(([src]) => domesticCities.has(src));
+const domesticDemoFlows = demoFlows.filter((f) => domesticCities.has(f.source));
+
+function formatHitCount(n: number): string {
+  if (n >= 10000) return `${(n / 10000).toFixed(1)}w`;
+  if (n >= 1000) return `${(n / 1000).toFixed(1)}k`;
+  return String(n);
+}
 
 interface AccessMapProps {
   nodes: ServerNode[];
   live: boolean;
   theme: ThemeMode;
   openHost: (id: number) => void;
-  records?: AccessRoute[];
+  records?: AccessFlowRecord[];
 }
 
 export function AccessMap({ nodes, live, theme, openHost, records = [] }: AccessMapProps) {
   const isDark = theme === 'dark';
   const [manual, setCn] = useState<boolean | null>(null);
+  const [actionFilter, setActionFilter] = useState<'all' | 'allow' | 'deny'>('all');
   const mixedPreview = new URLSearchParams(location.search).get('traffic') === 'mixed';
-  const incoming = live ? records : mixedPreview ? demo : domesticDemo;
-  const allDomestic = incoming.length > 0 && incoming.every(([src]) => domesticCities.has(src));
+  const incoming = live ? records : mixedPreview ? demoFlows : domesticDemoFlows;
+  const allDomestic =
+    incoming.length > 0 &&
+    incoming.every((r) => (typeof r.domestic === 'boolean' ? r.domestic : domesticCities.has(r.source)));
   const cn = manual ?? allDomestic;
   const [paused, setPaused] = useState(() => matchMedia('(prefers-reduced-motion: reduce)').matches);
   const [pick, setPick] = useState(-1);
@@ -69,32 +91,65 @@ export function AccessMap({ nodes, live, theme, openHost, records = [] }: Access
     else svg.current?.unpauseAnimations();
   }, [paused, cn]);
 
-  const groups = new Map<string, ServerNode[]>();
-  for (const n of nodes) {
-    const city = Object.keys(cities).find((c) => n.region.includes(c));
-    if (city) groups.set(city, [...(groups.get(city) || []), n]);
-  }
+  const groups = useMemo(() => {
+    const map = new Map<string, ServerNode[]>();
+    for (const n of nodes) {
+      const city = Object.keys(cities).find((c) => n.region.includes(c) || n.name.includes(c)) || '广州';
+      map.set(city, [...(map.get(city) || []), n]);
+    }
+    return map;
+  }, [nodes]);
 
-  const project = (name: string) => {
-    const [x, y] = cities[name];
-    return cn ? [(x - 103) * 10 + 400, (54 - y) * 11 + 10] : [((x + 180) * 800) / 360, (86 - y) * 2.75];
+  const projectLonLat = (lon: number, lat: number): [number, number] => {
+    return cn ? [(lon - 103) * 10 + 400, (54 - lat) * 11 + 10] : [((lon + 180) * 800) / 360, (86 - lat) * 2.75];
+  };
+
+  const projectCity = (name: string, fallbackLon?: number, fallbackLat?: number): [number, number] | null => {
+    if (Object.prototype.hasOwnProperty.call(cities, name)) {
+      const [lon, lat] = cities[name];
+      return projectLonLat(lon, lat);
+    }
+    if (typeof fallbackLon === 'number' && typeof fallbackLat === 'number' && (fallbackLon !== 0 || fallbackLat !== 0)) {
+      return projectLonLat(fallbackLon, fallbackLat);
+    }
+    return null;
   };
 
   const height = cn ? 560 : 400;
-  const candidates = !live && manual === false ? demo : incoming;
-  const routes = candidates
-    .filter(
-      ([src, dest]) =>
-        Object.prototype.hasOwnProperty.call(cities, src) &&
-        groups.has(dest) &&
-        (!cn || (domesticCities.has(src) && domesticCities.has(dest))),
-    )
-    .slice(0, 6);
+  const candidates = !live && manual === false ? demoFlows : incoming;
+
+  // Automatic region aggregation: merge multiple hits from the same (source -> target, action) into ONE flow
+  const routes = useMemo(() => {
+    const merged = new Map<string, AccessFlowRecord>();
+    for (const item of candidates) {
+      if (actionFilter !== 'all' && item.action !== actionFilter) continue;
+      const isDomSrc = typeof item.domestic === 'boolean' ? item.domestic : domesticCities.has(item.source);
+      if (cn && (!isDomSrc || !domesticCities.has(item.target))) continue;
+      if (!groups.has(item.target)) continue;
+      if (!projectCity(item.source, item.sourceLon, item.sourceLat)) continue;
+
+      const key = `${item.source}|${item.target}|${item.action}`;
+      const existing = merged.get(key);
+      if (existing) {
+        existing.count += item.count || 1;
+        existing.uniqueIps = (existing.uniqueIps || 1) + (item.uniqueIps || 1);
+      } else {
+        merged.set(key, { ...item, count: Math.max(1, item.count || 1), uniqueIps: Math.max(1, item.uniqueIps || 1) });
+      }
+    }
+    return [...merged.values()]
+      .sort((a, b) => b.count - a.count)
+      .slice(0, 10);
+  }, [candidates, actionFilter, cn, groups]);
 
   const visible = [...groups.keys()].filter((n) => {
-    const [x, y] = project(n);
+    const pt = projectCity(n);
+    if (!pt) return false;
+    const [x, y] = pt;
     return x >= 0 && x <= 800 && y >= 0 && y <= height;
   });
+
+  const denyTotal = routes.filter((r) => r.action === 'deny').reduce((acc, r) => acc + r.count, 0);
 
   return (
     <section className={'geo ' + (paused ? 'still' : '')}>
@@ -103,6 +158,11 @@ export function AccessMap({ nodes, live, theme, openHost, records = [] }: Access
           <h2>
             <Globe size={18} />
             访问分布
+            {denyTotal > 0 && (
+              <span className="geo-deny-pill">
+                拦截 {formatHitCount(denyTotal)}
+              </span>
+            )}
           </h2>
           <div className="ht-tabs">
             {['世界', '中国'].map((name, i) => (
@@ -126,7 +186,7 @@ export function AccessMap({ nodes, live, theme, openHost, records = [] }: Access
           preserveAspectRatio="xMidYMid meet"
           className="geo-svg"
           role="img"
-          aria-label="服务器城市和访问方向"
+          aria-label="服务器城市与放行/拦截访问流量分布"
         >
           {/* Pre-mount both World & China base maps so switching viewBox + markers happens in the exact same paint frame */}
           <image
@@ -142,115 +202,170 @@ export function AccessMap({ nodes, live, theme, openHost, records = [] }: Access
             style={{ display: cn ? 'none' : 'inline' }}
           />
           <g key={cn ? 'cn-layer' : 'world-layer'}>
-            {routes.map(([src, dest], i) => {
-            const [x, y] = project(src);
-            const [a, b] = project(dest);
-            const bend = Math.min(150, Math.hypot(a - x, b - y) * 0.34);
-            const path =
-              'M' +
-              x +
-              ' ' +
-              y +
-              ' Q' +
-              ((x + a) / 2 + (y - b) * 0.25) +
-              ' ' +
-              Math.max(-55, (y + b) / 2 - bend) +
-              ' ' +
-              a +
-              ' ' +
-              b;
-            const color = isDark
-              ? i === pick
-                ? '#ffe193'
-                : i % 2
-                  ? '#54baff'
-                  : '#44f3df'
-              : i === pick
-                ? '#d97706'
-                : i % 2
-                  ? '#0284c7'
-                  : '#0d9488';
-            return (
-              <g key={src + i} opacity={pick === -1 || pick === i ? 1 : 0.25}>
-                <path d={path} stroke={color} strokeWidth={i === pick ? 2.2 : 1.4} opacity={isDark ? '.78' : '.85'} fill="none" />
-                {i === pick && (
-                  <text
-                    x={x}
-                    y={y - 12}
-                    textAnchor="middle"
-                    fill={color}
-                    fontSize="16"
-                    fontWeight="600"
-                    stroke={isDark ? '#091e36' : '#f8fbff'}
-                    strokeWidth="4"
-                    paintOrder="stroke"
-                  >
-                    {src}
-                  </text>
-                )}
-                <circle cx={x} cy={y} r="3" fill={color} />
-                <circle cx={x} cy={y} r="7" stroke={color} fill="none" opacity=".5" />
-                <g fill={color} className="geo-arrow">
-                  <path d="M8 0L-6 -4L-3 0L-6 4Z" />
-                  <animateMotion
-                    path={path}
-                    dur={3 + i * 0.36 + 's'}
-                    begin={-(i + 1) * 0.64 + 's'}
-                    repeatCount="indefinite"
-                    rotate="auto"
-                  />
-                </g>
-              </g>
-            );
-          })}
+            {routes.map((flow, i) => {
+              const srcPt = projectCity(flow.source, flow.sourceLon, flow.sourceLat);
+              const dstPt = projectCity(flow.target);
+              if (!srcPt || !dstPt) return null;
+              const [x, y] = srcPt;
+              const [a, b] = dstPt;
+              const bend = Math.min(150, Math.hypot(a - x, b - y) * 0.34);
+              const path =
+                'M' +
+                x +
+                ' ' +
+                y +
+                ' Q' +
+                ((x + a) / 2 + (y - b) * 0.25) +
+                ' ' +
+                Math.max(-55, (y + b) / 2 - bend) +
+                ' ' +
+                a +
+                ' ' +
+                b;
 
-          {visible.map((name, i) => {
-            const [x, y] = project(name);
-            const offset: Record<string, number[]> = {
-              广州: [-69, 22],
-              深圳: [65, 4],
-              香港: [5, 57],
-              上海: [52, -30],
-            };
-            const [dx, dy] = offset[name] || [-34, -24];
-            const list = groups.get(name)!;
-            const hasWarn = list.some((n) => n.status !== 'online');
-            const color = isDark ? (hasWarn ? '#ffc069' : '#59edff') : hasWarn ? '#d97706' : '#0284c7';
-            const badgeBg = isDark ? '#092339' : '#ffffff';
-            const badgeText = isDark ? color : hasWarn ? '#b45309' : '#0369a1';
-            return (
-              <g
-                key={name}
-                transform={'translate(' + x + ' ' + y + ')'}
-                className="geo-city"
-                onClick={() => openHost(list[0].id)}
-              >
-                <title>{list.map((n) => n.name).join('、')}</title>
-                <circle r="14" fill={color} className="pulse" style={{ animationDelay: -i * 0.6 + 's' }} />
-                <circle r="4" fill={color} stroke="#fff" strokeWidth="1.5" />
-                <path d={'M0 0 L' + dx + ' ' + dy} stroke={color} opacity=".75" fill="none" />
-                <rect
-                  x={dx - 31}
-                  y={dy - 12}
-                  width="62"
-                  height="24"
-                  fill={badgeBg}
-                  rx="6"
-                  stroke={color}
-                  strokeOpacity={isDark ? '.55' : '.65'}
-                />
-                <text x={dx} y={dy + 5} fill={badgeText} textAnchor="middle" fontSize="14">
-                  {name} {list.length}
-                </text>
-              </g>
-            );
-          })}
+              const isDeny = flow.action === 'deny';
+              const color = isDeny
+                ? isDark
+                  ? i === pick
+                    ? '#fda4af'
+                    : '#fb7185'
+                  : i === pick
+                    ? '#be123c'
+                    : '#e11d48'
+                : isDark
+                  ? i === pick
+                    ? '#ffe193'
+                    : i % 2
+                      ? '#54baff'
+                      : '#44f3df'
+                  : i === pick
+                    ? '#d97706'
+                    : i % 2
+                      ? '#0284c7'
+                      : '#0d9488';
+
+              // Logarithmic stroke thickness & particle density represent aggregated region traffic volume
+              const baseStroke = Math.min(3.6, 1.35 + Math.log10(Math.max(1, flow.count)) * 0.72);
+              const strokeWidth = i === pick ? baseStroke + 0.9 : baseStroke;
+              const particleCount = flow.count >= 100 ? 3 : flow.count >= 10 ? 2 : 1;
+              const durSec = Math.max(2.1, 3.4 - Math.log10(Math.max(1, flow.count)) * 0.32);
+
+              return (
+                <g key={`${flow.source}-${flow.target}-${flow.action}-${i}`} opacity={pick === -1 || pick === i ? 1 : 0.22}>
+                  <path
+                    d={path}
+                    stroke={color}
+                    strokeWidth={strokeWidth}
+                    strokeDasharray={isDeny ? '6 4' : undefined}
+                    opacity={isDark ? (isDeny ? '.88' : '.78') : '.88'}
+                    fill="none"
+                  />
+                  {i === pick && (
+                    <text
+                      x={x}
+                      y={y - 12}
+                      textAnchor="middle"
+                      fill={color}
+                      fontSize="15"
+                      fontWeight="600"
+                      stroke={isDark ? '#091e36' : '#f8fbff'}
+                      strokeWidth="4"
+                      paintOrder="stroke"
+                    >
+                      {flow.source} ({isDeny ? '拦截' : '放行'} {formatHitCount(flow.count)})
+                    </text>
+                  )}
+                  <circle cx={x} cy={y} r={isDeny ? 3.5 : 3} fill={color} />
+                  <circle cx={x} cy={y} r={flow.count >= 100 ? 9 : 7} stroke={color} fill="none" opacity=".55" />
+
+                  {/* Moving flow markers: red X for denied/blocked traffic, arrow for allowed traffic */}
+                  {Array.from({ length: particleCount }).map((_, pIdx) => {
+                    const beginOffset = -((pIdx + 0.3) * (durSec / particleCount) + i * 0.41);
+                    return isDeny ? (
+                      <g key={pIdx} className="geo-deny-mark">
+                        <circle r="6" fill={isDark ? '#4c0519' : '#ffe4e6'} stroke={color} strokeWidth="1.3" />
+                        <path
+                          d="M-3.4 -3.4 L3.4 3.4 M3.4 -3.4 L-3.4 3.4"
+                          stroke={color}
+                          strokeWidth="1.9"
+                          strokeLinecap="round"
+                        />
+                        <animateMotion
+                          path={path}
+                          dur={`${durSec.toFixed(2)}s`}
+                          begin={`${beginOffset.toFixed(2)}s`}
+                          repeatCount="indefinite"
+                          rotate="0"
+                        />
+                      </g>
+                    ) : (
+                      <g key={pIdx} fill={color} className="geo-arrow">
+                        <path d="M8 0L-6 -4L-3 0L-6 4Z" />
+                        <animateMotion
+                          path={path}
+                          dur={`${durSec.toFixed(2)}s`}
+                          begin={`${beginOffset.toFixed(2)}s`}
+                          repeatCount="indefinite"
+                          rotate="auto"
+                        />
+                      </g>
+                    );
+                  })}
+                </g>
+              );
+            })}
+
+            {visible.map((name, i) => {
+              const pt = projectCity(name);
+              if (!pt) return null;
+              const [x, y] = pt;
+              const offset: Record<string, number[]> = {
+                广州: [-69, 22],
+                深圳: [65, 4],
+                香港: [5, 57],
+                上海: [52, -30],
+              };
+              const [dx, dy] = offset[name] || [-34, -24];
+              const list = groups.get(name)!;
+              const hasWarn = list.some((n) => n.status !== 'online');
+              const color = isDark ? (hasWarn ? '#ffc069' : '#59edff') : hasWarn ? '#d97706' : '#0284c7';
+              const badgeBg = isDark ? '#092339' : '#ffffff';
+              const badgeText = isDark ? color : hasWarn ? '#b45309' : '#0369a1';
+              return (
+                <g
+                  key={name}
+                  transform={'translate(' + x + ' ' + y + ')'}
+                  className="geo-city"
+                  onClick={() => openHost(list[0].id)}
+                >
+                  <title>{list.map((n) => n.name).join('、')}</title>
+                  <circle r="14" fill={color} className="pulse" style={{ animationDelay: -i * 0.6 + 's' }} />
+                  <circle r="4" fill={color} stroke="#fff" strokeWidth="1.5" />
+                  <path d={'M0 0 L' + dx + ' ' + dy} stroke={color} opacity=".75" fill="none" />
+                  <rect
+                    x={dx - 31}
+                    y={dy - 12}
+                    width="62"
+                    height="24"
+                    fill={badgeBg}
+                    rx="6"
+                    stroke={color}
+                    strokeOpacity={isDark ? '.55' : '.65'}
+                  />
+                  <text x={dx} y={dy + 5} fill={badgeText} textAnchor="middle" fontSize="14">
+                    {name} {list.length}
+                  </text>
+                </g>
+              );
+            })}
           </g>
         </svg>
 
         <div className="geo-key">
           <span>● 主机城市 {visible.length}</span>
           <span>● 异常节点</span>
+          <span className="geo-key-allow">➤ 放行（线粗=流量）</span>
+          <span className="geo-key-deny">✕ 拒绝拦截（区域汇聚）</span>
           {!live && (
             <button onClick={() => setPaused(!paused)}>
               {paused ? <Play size={13} /> : <Pause size={13} />}
@@ -261,26 +376,68 @@ export function AccessMap({ nodes, live, theme, openHost, records = [] }: Access
       </div>
 
       <div className="geo-log">
-        <h2>
-          <Radio size={18} /> IP 访问记录 <small>{live ? (records.length ? '访问来源' : '待接入') : '模拟回放'}</small>
-        </h2>
-        {routes.length ? (
-          routes.map(([src, dest, ip, service], i) => (
-            <button key={ip + i} aria-pressed={pick === i} onClick={() => setPick(pick === i ? -1 : i)}>
-              <span>
-                <b>{ip}</b>
-                <small>{service}</small>
-              </span>
-              <span>
-                {src}
-                <ArrowRight size={14} />
-                {dest}
-              </span>
-            </button>
-          ))
-        ) : (
-          <p>暂无含来源城市及目标主机的访问记录</p>
-        )}
+        <div className="geo-log-head">
+          <h2>
+            <Radio size={18} /> IP 访问记录
+          </h2>
+          <div className="geo-filter">
+            {([
+              { id: 'all', label: '全部' },
+              { id: 'allow', label: '放行' },
+              { id: 'deny', label: '拒绝' },
+            ] as const).map((tab) => (
+              <button
+                key={tab.id}
+                type="button"
+                aria-pressed={actionFilter === tab.id}
+                onClick={() => {
+                  setActionFilter(tab.id);
+                  setPick(-1);
+                }}
+              >
+                {tab.label}
+              </button>
+            ))}
+          </div>
+        </div>
+
+        <div className="geo-log-list">
+          {routes.length ? (
+            routes.map((flow, i) => {
+              const isDeny = flow.action === 'deny';
+              return (
+                <button
+                  key={`${flow.source}-${flow.target}-${flow.action}-${i}`}
+                  className={isDeny ? 'geo-row-deny' : 'geo-row-allow'}
+                  aria-pressed={pick === i}
+                  onClick={() => setPick(pick === i ? -1 : i)}
+                >
+                  <span>
+                    <div className="geo-row-ip">
+                      {isDeny ? <ShieldAlert size={13} /> : <ShieldCheck size={13} />}
+                      <b>{flow.ip}</b>
+                      <em className={isDeny ? 'badge-deny' : 'badge-allow'}>
+                        {isDeny ? '拒绝' : '放行'}
+                      </em>
+                    </div>
+                    <small>
+                      {flow.service}
+                      {flow.count > 1 ? ` · 汇聚 ${formatHitCount(flow.count)} 次` : ''}
+                      {flow.uniqueIps && flow.uniqueIps > 1 ? ` (${flow.uniqueIps} IP)` : ''}
+                    </small>
+                  </span>
+                  <span className="geo-row-route">
+                    {flow.source}
+                    <ArrowRight size={13} />
+                    {flow.target}
+                  </span>
+                </button>
+              );
+            })
+          ) : (
+            <p>暂无含来源区域及目标主机的访问或拦截记录</p>
+          )}
+        </div>
       </div>
     </section>
   );

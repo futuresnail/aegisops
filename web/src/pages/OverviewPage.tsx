@@ -17,8 +17,9 @@ import {
   Terminal,
   X,
 } from 'lucide-react';
-import { AccessMap } from '../components/AccessMap';
+import { AccessFlowRecord, AccessMap } from '../components/AccessMap';
 import { EChartBox } from '../components/EChartBox';
+import { fetchOverviewAccessFlows } from '../lib/apiClient';
 import type { DNSChangeItem, ManagedDomainItem } from '../lib/dnsEngine';
 import type { AccessGrant, AlertEvent, BackupJob, NavKey, ServerNode, ThemeMode } from '../types';
 
@@ -191,6 +192,43 @@ export function OverviewPage({
   const [event, setEvent] = useState<number>();
   const [network, setNetwork] = useState(false);
   const [now, setNow] = useState(Date.now);
+  const [accessFlows, setAccessFlows] = useState<AccessFlowRecord[]>([]);
+
+  useEffect(() => {
+    if (!live) {
+      setAccessFlows([]);
+      return;
+    }
+    let cancelled = false;
+    const loadFlows = () => {
+      fetchOverviewAccessFlows()
+        .then((rows) => {
+          if (!cancelled) {
+            setAccessFlows(
+              (rows || []).map((r) => ({
+                source: r.source,
+                sourceLon: r.source_lon,
+                sourceLat: r.source_lat,
+                domestic: r.domestic,
+                target: r.target,
+                ip: r.ip,
+                service: r.service,
+                action: r.action,
+                count: r.count,
+                uniqueIps: r.unique_ips,
+              })),
+            );
+          }
+        })
+        .catch(() => {});
+    };
+    loadFlows();
+    const t = setInterval(loadFlows, 20000);
+    return () => {
+      cancelled = true;
+      clearInterval(t);
+    };
+  }, [live]);
 
   useEffect(() => {
     const timer = setInterval(() => setNow(Date.now()), 30000);
@@ -296,8 +334,8 @@ export function OverviewPage({
         </div>
       </section>
 
-      {/* 2. Compact World / China Access Map & IP Log */}
-      <AccessMap nodes={nodes} live={live} theme={theme} openHost={openHost} />
+      {/* 2. Compact World / China Access Map & IP Log (Aggregated Allow + Deny Flows) */}
+      <AccessMap nodes={nodes} live={live} theme={theme} openHost={openHost} records={accessFlows} />
 
       {/* 3. Trend + Pending Alerts */}
       <div className="ht-grid">
