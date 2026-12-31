@@ -269,12 +269,28 @@ export const SystemUpgradePanel: React.FC<SystemUpgradePanelProps> = ({ isLiveMo
 
         {/* Dispatch Controls */}
         <div className="mt-3 grid grid-cols-1 gap-2.5 sm:grid-cols-2 lg:grid-cols-4">
-          <input
-            value={targetVersion}
-            onChange={(e) => setTargetVersion(e.target.value)}
-            placeholder="目标版本号（如 v1.4.0）"
-            className="rounded-lg border border-slate-300 bg-white px-3 py-2 font-mono text-xs text-slate-900 outline-none focus:border-sky-500 dark:border-slate-700 dark:bg-slate-900 dark:text-white"
-          />
+          <div className="flex items-center gap-2">
+            {(() => {
+              const allIds = (overview?.nodes || []).map((n) => n.id);
+              const allSelected = allIds.length > 0 && allIds.every((id) => selectedNodeIds.includes(id));
+              return (
+                <button
+                  type="button"
+                  disabled={allIds.length === 0}
+                  onClick={() => setSelectedNodeIds(allSelected ? [] : allIds)}
+                  className="shrink-0 whitespace-nowrap rounded-lg border border-slate-300 bg-white px-2.5 py-2 text-xs font-medium text-slate-700 transition hover:bg-slate-100 disabled:opacity-50 dark:border-slate-700 dark:bg-slate-900 dark:text-slate-200 dark:hover:bg-slate-800"
+                >
+                  {allSelected ? '取消全选' : '全选'}
+                </button>
+              );
+            })()}
+            <input
+              value={targetVersion}
+              onChange={(e) => setTargetVersion(e.target.value)}
+              placeholder="目标版本号（如 v0.1.5）"
+              className="min-w-0 flex-1 rounded-lg border border-slate-300 bg-white px-3 py-2 font-mono text-xs text-slate-900 outline-none focus:border-sky-500 dark:border-slate-700 dark:bg-slate-900 dark:text-white"
+            />
+          </div>
           <input
             value={shaAmd64}
             onChange={(e) => setShaAmd64(e.target.value)}
