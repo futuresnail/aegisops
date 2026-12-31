@@ -115,19 +115,30 @@ func (s *Server) handleSaveEmailConfig(c *gin.Context) {
 func (s *Server) buildDailySummary() report.DailySummaryData {
 	now := time.Now()
 	var nodes []model.Node
-	s.db.Find(&nodes)
+	s.db.Order("id asc").Find(&nodes)
 	var online int
 	var sumCPU, sumMem float64
+	nodeRows := make([]report.DailyNodeRow, 0, len(nodes))
 	for _, n := range nodes {
 		if n.Status == "online" || n.Status == "warning" {
 			online++
+			sumCPU += n.CPUUsage
+			sumMem += n.MemUsage
 		}
-		sumCPU += n.CPUUsage
-		sumMem += n.MemUsage
+		nodeRows = append(nodeRows, report.DailyNodeRow{
+			Name:         n.Name,
+			PublicIP:     n.PublicIP,
+			Provider:     n.Provider,
+			Status:       n.Status,
+			CPUUsage:     n.CPUUsage,
+			MemUsage:     n.MemUsage,
+			DiskUsage:    n.DiskUsage,
+			AgentVersion: n.AgentVersion,
+		})
 	}
-	if len(nodes) > 0 {
-		sumCPU /= float64(len(nodes))
-		sumMem /= float64(len(nodes))
+	if online > 0 {
+		sumCPU /= float64(online)
+		sumMem /= float64(online)
 	}
 
 	var activeGrants, totalBackups, healthyBackups, totalDomains, expiringTLS, firingAlerts int64
@@ -140,18 +151,29 @@ func (s *Server) buildDailySummary() report.DailySummaryData {
 
 	var highlights []string
 	if firingAlerts > 0 {
-		highlights = append(highlights, fmt.Sprintf("%d firing alerts require operator review.", firingAlerts))
+		highlights = append(highlights, fmt.Sprintf("当前有 %d 条待处理安全或资源告警，请登录控制台核查。", firingAlerts))
 	}
 	if healthyBackups < totalBackups {
-		highlights = append(highlights, fmt.Sprintf("%d backup jobs reported anomaly or overdue status.", totalBackups-healthyBackups))
+		highlights = append(highlights, fmt.Sprintf("有 %d 项备份任务存在异常或超时，请检查对象存储写入状态。", totalBackups-healthyBackups))
 	}
 	if expiringTLS > 0 {
-		highlights = append(highlights, fmt.Sprintf("%d domains have expiring or expired TLS certificates.", expiringTLS))
+		highlights = append(highlights, fmt.Sprintf("有 %d 个托管域名 SSL 证书即将到期或已过期，请及时续签。", expiringTLS))
+	}
+	if len(nodes) > online {
+		highlights = append(highlights, fmt.Sprintf("有 %d 台已登记节点当前离线，请检查主机连通性或 Agent 状态。", len(nodes)-online))
+	}
+
+	siteName := "AegisOps 海滩云卫"
+	var brand model.SiteBranding
+	if err := s.db.First(&brand).Error; err == nil && strings.TrimSpace(brand.SiteName) != "" {
+		siteName = strings.TrimSpace(brand.SiteName)
 	}
 
 	return report.DailySummaryData{
 		ReportDate:     now.Format("2006-01-02"),
 		GeneratedAt:    now.Format("2006-01-02 15:04:05"),
+		SiteName:       siteName,
+		ConsoleURL:     s.cfg.PublicBaseURL,
 		TotalNodes:     len(nodes),
 		OnlineNodes:    online,
 		AvgCPU:         sumCPU,
@@ -163,6 +185,7 @@ func (s *Server) buildDailySummary() report.DailySummaryData {
 		ExpiringTLS:    int(expiringTLS),
 		FiringAlerts:   int(firingAlerts),
 		Highlights:     highlights,
+		Nodes:          nodeRows,
 	}
 }
 
@@ -231,6 +254,11 @@ func (s *Server) handleTestEmailConfig(c *gin.Context) {
 		return
 	}
 
+	siteName := "AegisOps 海滩云卫"
+	var brand model.SiteBranding
+	if err := s.db.First(&brand).Error; err == nil && strings.TrimSpace(brand.SiteName) != "" {
+		siteName = strings.TrimSpace(brand.SiteName)
+	}
 	if err := report.SendPDFEmail(report.SMTPSettings{
 		Host:       host,
 		Port:       port,
@@ -238,7 +266,7 @@ func (s *Server) handleTestEmailConfig(c *gin.Context) {
 		Pass:       pass,
 		UseTLS:     useTLS,
 		Recipients: rcpts,
-	}, "[AegisOps] 邮箱通道连通性测试", "这是一封测试邮件，说明您的 SMTP 邮箱与每日 PDF 报告投递配置正常。", "", nil); err != nil {
+	}, fmt.Sprintf("[%s] 邮箱通道连通性测试", siteName), report.RenderTestEmailHTML(siteName, s.cfg.PublicBaseURL), "", nil); err != nil {
 		c.JSON(http.StatusBadGateway, gin.H{"error": err.Error()})
 		return
 	}
@@ -268,8 +296,8 @@ func (s *Server) handleSendDailyReportNow(c *gin.Context) {
 		Pass:       pass,
 		UseTLS:     cfg.UseTLS,
 		Recipients: rcpts,
-	}, fmt.Sprintf("[AegisOps] 每日运维与安全健康报告 (%s)", summary.ReportDate),
-		fmt.Sprintf("您好，附件为 %s 的多云服务器运维、访问授权、对象存储只写备份与域名证书健康日报 PDF。", summary.ReportDate),
+	}, fmt.Sprintf("[%s] 每日运维与安全巡检日报 (%s)", summary.SiteName, summary.ReportDate),
+		report.RenderDailyReportHTML(summary),
 		filename, pdfBytes)
 
 	now := time.Now()

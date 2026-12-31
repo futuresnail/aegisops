@@ -3,6 +3,7 @@ package scheduler
 import (
 	"fmt"
 	"log"
+	"os"
 	"strings"
 	"time"
 
@@ -167,19 +168,30 @@ func (s *Scheduler) checkDailyEmailReport() {
 	}
 
 	var nodes []model.Node
-	s.db.Find(&nodes)
+	s.db.Order("id asc").Find(&nodes)
 	var online int
 	var sumCPU, sumMem float64
+	nodeRows := make([]report.DailyNodeRow, 0, len(nodes))
 	for _, n := range nodes {
 		if n.Status == "online" || n.Status == "warning" {
 			online++
+			sumCPU += n.CPUUsage
+			sumMem += n.MemUsage
 		}
-		sumCPU += n.CPUUsage
-		sumMem += n.MemUsage
+		nodeRows = append(nodeRows, report.DailyNodeRow{
+			Name:         n.Name,
+			PublicIP:     n.PublicIP,
+			Provider:     n.Provider,
+			Status:       n.Status,
+			CPUUsage:     n.CPUUsage,
+			MemUsage:     n.MemUsage,
+			DiskUsage:    n.DiskUsage,
+			AgentVersion: n.AgentVersion,
+		})
 	}
-	if len(nodes) > 0 {
-		sumCPU /= float64(len(nodes))
-		sumMem /= float64(len(nodes))
+	if online > 0 {
+		sumCPU /= float64(online)
+		sumMem /= float64(online)
 	}
 	var activeGrants, totalBackups, healthyBackups, totalDomains, expiringTLS, firingAlerts int64
 	s.db.Model(&model.AccessGrant{}).Where("status = ?", "active").Count(&activeGrants)
@@ -189,9 +201,31 @@ func (s *Scheduler) checkDailyEmailReport() {
 	s.db.Model(&model.ManagedDomain{}).Where("tls_status IN ?", []string{"expiring", "expired"}).Count(&expiringTLS)
 	s.db.Model(&model.AlertEvent{}).Where("status = ?", "firing").Count(&firingAlerts)
 
-	pdfBytes := report.GenerateDailyPDF(report.DailySummaryData{
+	var highlights []string
+	if firingAlerts > 0 {
+		highlights = append(highlights, fmt.Sprintf("当前有 %d 条待处理安全或资源告警，请登录控制台核查。", firingAlerts))
+	}
+	if healthyBackups < totalBackups {
+		highlights = append(highlights, fmt.Sprintf("有 %d 项备份任务存在异常或超时，请检查对象存储写入状态。", totalBackups-healthyBackups))
+	}
+	if expiringTLS > 0 {
+		highlights = append(highlights, fmt.Sprintf("有 %d 个托管域名 SSL 证书即将到期或已过期，请及时续签。", expiringTLS))
+	}
+	if len(nodes) > online {
+		highlights = append(highlights, fmt.Sprintf("有 %d 台已登记节点当前离线，请检查主机连通性或 Agent 状态。", len(nodes)-online))
+	}
+
+	siteName := "AegisOps 海滩云卫"
+	var brand model.SiteBranding
+	if err := s.db.First(&brand).Error; err == nil && strings.TrimSpace(brand.SiteName) != "" {
+		siteName = strings.TrimSpace(brand.SiteName)
+	}
+
+	summary := report.DailySummaryData{
 		ReportDate:     today,
 		GeneratedAt:    now.Format("2006-01-02 15:04:05"),
+		SiteName:       siteName,
+		ConsoleURL:     strings.TrimSpace(os.Getenv("OPS_PUBLIC_URL")),
 		TotalNodes:     len(nodes),
 		OnlineNodes:    online,
 		AvgCPU:         sumCPU,
@@ -202,7 +236,10 @@ func (s *Scheduler) checkDailyEmailReport() {
 		TotalDomains:   int(totalDomains),
 		ExpiringTLS:    int(expiringTLS),
 		FiringAlerts:   int(firingAlerts),
-	})
+		Highlights:     highlights,
+		Nodes:          nodeRows,
+	}
+	pdfBytes := report.GenerateDailyPDF(summary)
 	filename := fmt.Sprintf("AegisOps-Daily-Report-%s.pdf", today)
 	var rcpts []string
 	for _, r := range strings.Split(cfg.Recipients, ",") {
@@ -218,8 +255,8 @@ func (s *Scheduler) checkDailyEmailReport() {
 		Pass:       pass,
 		UseTLS:     cfg.UseTLS,
 		Recipients: rcpts,
-	}, fmt.Sprintf("[AegisOps] 每日运维与安全健康报告 (%s)", today),
-		fmt.Sprintf("附件为 %s 的多云服务器健康、访问授权、备份与域名证书每日 PDF 报告。", today),
+	}, fmt.Sprintf("[%s] 每日运维与安全巡检日报 (%s)", siteName, today),
+		report.RenderDailyReportHTML(summary),
 		filename, pdfBytes)
 
 	entry := model.DailyReportLog{
