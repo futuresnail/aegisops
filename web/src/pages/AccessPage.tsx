@@ -12,8 +12,10 @@ import {
   Plus,
   RefreshCw,
   Send,
+  Server,
   Shield,
   ShieldCheck,
+  Smartphone,
   Trash2,
   UserPlus,
   X,
@@ -60,6 +62,8 @@ interface AccessPageProps {
     grantHours: number,
     linkMinutes: number,
     nodeScope: string,
+    inviteType?: 'one_time' | 'long_term',
+    linkDays?: number,
   ) => void;
   onRevokeInvite: (inviteId: number) => void;
   onRevokeGrant: (id: number) => void;
@@ -96,12 +100,14 @@ export const AccessPage: React.FC<AccessPageProps> = ({
   const [selfSubmitting, setSelfSubmitting] = useState(false);
   const [justSynced, setJustSynced] = useState(false);
 
-  // Tab 2: Invite link for others (supports per-app selection + custom app creation)
+  // Tab 2: Invite link for others (supports one-time & long-term multi-IP 2FA channels)
+  const [inviteType, setInviteType] = useState<'one_time' | 'long_term'>('long_term');
   const [inviteeName, setInviteeName] = useState('');
   const [inviteeEmail, setInviteeEmail] = useState('');
   const [inviteServices, setInviteServices] = useState<string[]>(['git']);
-  const [inviteGrantHours, setInviteGrantHours] = useState(4);
+  const [inviteGrantHours, setInviteGrantHours] = useState(24);
   const [inviteLinkMinutes, setInviteLinkMinutes] = useState(30);
+  const [inviteLinkDays, setInviteLinkDays] = useState(90);
   const [inviteScope, setInviteScope] = useState('*');
   const [showAddApp, setShowAddApp] = useState(false);
   const [newAppId, setNewAppId] = useState('');
@@ -207,6 +213,8 @@ export const AccessPage: React.FC<AccessPageProps> = ({
       inviteGrantHours,
       inviteLinkMinutes,
       inviteScope,
+      inviteType,
+      inviteLinkDays,
     );
     setInviteeName('');
     setInviteeEmail('');
@@ -233,7 +241,10 @@ export const AccessPage: React.FC<AccessPageProps> = ({
 
   const copyInvitePackage = async (inv: AccessInvite) => {
     const url = buildInviteUrl(inv.code);
-    const text = `【${siteName} 访问授权邀请】\n受邀人：${inv.inviteeName}\n授权节点：${resolveScopeLabel(inv.nodeScope)}\n允许服务：${inv.services.join(' / ').toUpperCase()}\n放行时长：${formatDurationLabel(inv.grantHours)}\n自助核销链接：${url}\n6 位核销口令：${inv.passcode}\n（该链接仅限单次核销，请使用需要访问服务器的电脑打开）`;
+    const isLong = inv.inviteType === 'long_term';
+    const text = isLong
+      ? `【${siteName} 长期多 IP 个人授权通道】\n受邀人：${inv.inviteeName}\n授权节点：${resolveScopeLabel(inv.nodeScope)}\n允许服务：${inv.services.join(' / ').toUpperCase()}\n单次放行时长：${formatDurationLabel(inv.grantHours)}\n专属通道链接：${url}\n首次 2FA 激活码：${inv.passcode}\n（首次打开请绑定您的手机 2FA 验证器，此后更换网络随时通过 2FA 动态口令自助放行新 IP 并可自主撤销旧 IP）`
+      : `【${siteName} 一次性访问授权邀请】\n受邀人：${inv.inviteeName}\n授权节点：${resolveScopeLabel(inv.nodeScope)}\n允许服务：${inv.services.join(' / ').toUpperCase()}\n放行时长：${formatDurationLabel(inv.grantHours)}\n自助核销链接：${url}\n6 位核销口令：${inv.passcode}\n（该链接仅限单次核销，请使用需要访问服务器的电脑打开）`;
     try {
       await navigator.clipboard.writeText(text);
       setCopiedInviteId(inv.id);
@@ -624,28 +635,27 @@ AGENT_PROTECTED_PORTS=${portPairs}
           </div>
         )}
 
-        {/* Mode B: Send One-Time Invite Link to Others */}
+        {/* Mode B: Executive Access Invitation Workspace (One-Time & Long-Term Multi-IP 2FA) */}
         {actionTab === 'invite' && (
-          <div className="mt-5 space-y-4">
-            <div>
-              <div className="flex flex-wrap items-center justify-between gap-2">
-                <div>
-                  <h2 className="text-lg font-bold text-slate-900 dark:text-white">
-                    按应用发放「一次性授权邀请链接」
-                  </h2>
-                  <p className="mt-1 text-xs leading-relaxed text-slate-600 dark:text-slate-300">
-                    可<strong>仅勾选某一个内部应用</strong>（如只开放 Git、Grafana 或后台），填写对方邮箱自动通过 SMTP 网关发信，核销后仅放行所选应用，同机其他应用依然彻底隐身。
-                  </p>
-                </div>
-                <button
-                  type="button"
-                  onClick={() => setShowAddApp((v) => !v)}
-                  className="inline-flex shrink-0 items-center gap-1 rounded-lg border border-sky-500/40 bg-sky-500/10 px-3 py-1.5 text-xs font-semibold text-sky-700 hover:bg-sky-500/20 dark:text-cyan-300"
-                >
-                  <Plus className="h-3.5 w-3.5" />
-                  {showAddApp ? '收起新增应用' : '新增受保护应用'}
-                </button>
+          <div className="mt-5 space-y-5">
+            {/* Header + Add Custom App */}
+            <div className="flex flex-wrap items-start justify-between gap-3">
+              <div>
+                <h2 className="text-lg font-bold tracking-tight text-slate-900 dark:text-white">
+                  发放零信任访问授权通道
+                </h2>
+                <p className="mt-1 text-xs leading-relaxed text-slate-500 dark:text-slate-400">
+                  支持按应用最小权限签发：可选择<strong>长期多 IP 个人通道（绑定受邀人 2FA，换网随时自助切换 IP）</strong>或<strong>一次性临时核销链接</strong>，填写邮箱将自动投递带品牌签名的正式邀请邮件。
+                </p>
               </div>
+              <button
+                type="button"
+                onClick={() => setShowAddApp((v) => !v)}
+                className="inline-flex shrink-0 items-center gap-1.5 rounded-lg border border-sky-500/35 bg-sky-500/10 px-3 py-1.5 text-xs font-semibold text-sky-700 transition hover:bg-sky-500/20 dark:text-cyan-300"
+              >
+                <Plus className="h-3.5 w-3.5" />
+                {showAddApp ? '收起新增应用' : '新增受保护应用'}
+              </button>
             </div>
 
             {showAddApp && (
@@ -684,193 +694,371 @@ AGENT_PROTECTED_PORTS=${portPairs}
               </form>
             )}
 
+            {/* Mode Selector Cards */}
+            <div className="grid grid-cols-1 gap-3 md:grid-cols-2">
+              <button
+                type="button"
+                onClick={() => setInviteType('long_term')}
+                className={`group flex items-start gap-3.5 rounded-xl border p-4 text-left transition ${
+                  inviteType === 'long_term'
+                    ? 'border-sky-500 bg-gradient-to-br from-sky-500/10 via-indigo-500/5 to-transparent shadow-sm ring-1 ring-sky-500/30 dark:border-cyan-400 dark:from-cyan-500/15'
+                    : 'border-slate-200 bg-white/80 hover:border-slate-300 dark:border-slate-800 dark:bg-slate-950/60 dark:hover:border-slate-700'
+                }`}
+              >
+                <span
+                  className={`flex h-10 w-10 shrink-0 items-center justify-center rounded-xl ${
+                    inviteType === 'long_term'
+                      ? 'bg-sky-500 text-white shadow-sm'
+                      : 'bg-slate-100 text-slate-500 dark:bg-slate-800 dark:text-slate-400'
+                  }`}
+                >
+                  <Smartphone className="h-5 w-5" />
+                </span>
+                <div className="min-w-0 flex-1">
+                  <div className="flex items-center gap-2">
+                    <span className="text-sm font-bold text-slate-900 dark:text-white">长期多 IP 个人通道（推荐）</span>
+                    <span className="rounded-full bg-sky-500/15 px-2 py-0.5 text-[10px] font-semibold text-sky-700 dark:text-cyan-300">
+                      个人 2FA 自助换 IP
+                    </span>
+                  </div>
+                  <p className="mt-1 text-[11px] leading-relaxed text-slate-500 dark:text-slate-400">
+                    受邀人首次绑定个人手机 2FA 验证器，此后居家/出差 IP 变动时，随时打开专属链接验证 2FA 即可放行新 IP，并可自主决定是否撤销旧 IP。
+                  </p>
+                </div>
+              </button>
+
+              <button
+                type="button"
+                onClick={() => setInviteType('one_time')}
+                className={`group flex items-start gap-3.5 rounded-xl border p-4 text-left transition ${
+                  inviteType === 'one_time'
+                    ? 'border-sky-500 bg-gradient-to-br from-sky-500/10 via-indigo-500/5 to-transparent shadow-sm ring-1 ring-sky-500/30 dark:border-cyan-400 dark:from-cyan-500/15'
+                    : 'border-slate-200 bg-white/80 hover:border-slate-300 dark:border-slate-800 dark:bg-slate-950/60 dark:hover:border-slate-700'
+                }`}
+              >
+                <span
+                  className={`flex h-10 w-10 shrink-0 items-center justify-center rounded-xl ${
+                    inviteType === 'one_time'
+                      ? 'bg-indigo-500 text-white shadow-sm'
+                      : 'bg-slate-100 text-slate-500 dark:bg-slate-800 dark:text-slate-400'
+                  }`}
+                >
+                  <Link2 className="h-5 w-5" />
+                </span>
+                <div className="min-w-0 flex-1">
+                  <div className="flex items-center gap-2">
+                    <span className="text-sm font-bold text-slate-900 dark:text-white">一次性临时核销链接</span>
+                    <span className="rounded-full bg-amber-500/15 px-2 py-0.5 text-[10px] font-semibold text-amber-700 dark:text-amber-300">
+                      阅后即焚
+                    </span>
+                  </div>
+                  <p className="mt-1 text-[11px] leading-relaxed text-slate-500 dark:text-slate-400">
+                    适合短期外协或临时故障排查，使用 6 位口令单次核销放行当前公网 IP，核销完成后链接立即失效，到期自动回收权限。
+                  </p>
+                </div>
+              </button>
+            </div>
+
+            {/* Structured Two-Column Configuration Form */}
             <form
               onSubmit={handleCreateInvite}
-              className="space-y-3 rounded-[10px] border border-slate-200 bg-white/95 p-4 dark:border-slate-800 dark:bg-slate-950/80"
+              className="grid grid-cols-1 gap-4 lg:grid-cols-12"
             >
-              {/* Per-App Selection Bar */}
-              <div className="flex flex-wrap items-center gap-2 border-b border-slate-200/80 pb-3 dark:border-slate-800/80">
-                <span className="text-xs font-medium text-slate-500 dark:text-slate-400">授权应用（支持单选）：</span>
-                {protectedApps.map((app) => {
-                  const selected = inviteServices.includes(app.id);
-                  return (
-                    <span
-                      key={app.id}
-                      className={`inline-flex items-center gap-1 rounded-lg border px-2.5 py-1 text-xs font-medium transition ${
-                        selected
-                          ? 'border-sky-500 bg-sky-500/15 text-sky-700 dark:border-cyan-400 dark:text-cyan-300'
-                          : 'border-slate-200 bg-slate-50 text-slate-600 hover:border-slate-300 dark:border-slate-800 dark:bg-slate-900 dark:text-slate-400'
-                      }`}
-                    >
-                      <button
-                        type="button"
-                        onClick={() => toggleSvcList(inviteServices, setInviteServices, app.id)}
-                        className="inline-flex items-center gap-1.5"
-                      >
-                        <span>{app.label}</span>
-                        {app.domain && <span className="hidden font-mono text-[10px] opacity-70 sm:inline">({app.domain})</span>}
-                      </button>
-                      {!app.builtin && (
-                        <button
-                          type="button"
-                          title="移除该自定义应用"
-                          onClick={() => {
-                            onRemoveProtectedApp(app.id);
-                            setInviteServices((prev) => {
-                              const next = prev.filter((s) => s !== app.id);
-                              return next.length > 0 ? next : ['git'];
-                            });
-                          }}
-                          className="ml-0.5 text-slate-400 hover:text-rose-500"
-                        >
-                          <X className="h-3 w-3" />
-                        </button>
-                      )}
+              {/* Left Column: Invitee Info + Protected Apps */}
+              <div className="space-y-4 rounded-xl border border-slate-200 bg-white/95 p-5 dark:border-slate-800 dark:bg-slate-950/80 lg:col-span-7">
+                <div>
+                  <div className="text-xs font-semibold uppercase tracking-wider text-slate-400">
+                    01 · 受邀人信息与投递方式
+                  </div>
+                  <div className="mt-3 grid grid-cols-1 gap-3 sm:grid-cols-2">
+                    <div>
+                      <label className="mb-1.5 block text-xs font-medium text-slate-700 dark:text-slate-300">
+                        受邀人姓名 / 标识 <span className="text-rose-500">*</span>
+                      </label>
+                      <input
+                        value={inviteeName}
+                        onChange={(e) => setInviteeName(e.target.value)}
+                        placeholder="例如：张三 · 后端研发"
+                        required
+                        className="w-full rounded-lg border border-slate-300 bg-white px-3.5 py-2.5 text-xs text-slate-900 outline-none transition focus:border-sky-500 focus:ring-2 focus:ring-sky-500/15 dark:border-slate-700 dark:bg-slate-900 dark:text-white"
+                      />
+                    </div>
+                    <div>
+                      <label className="mb-1.5 block text-xs font-medium text-slate-700 dark:text-slate-300">
+                        受邀人邮箱（选填，填写后自动发信）
+                      </label>
+                      <div className="relative">
+                        <Mail className="pointer-events-none absolute left-3 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-slate-400" />
+                        <input
+                          type="email"
+                          value={inviteeEmail}
+                          onChange={(e) => setInviteeEmail(e.target.value)}
+                          placeholder="name@company.com"
+                          className="w-full rounded-lg border border-slate-300 bg-white py-2.5 pl-9 pr-3.5 text-xs text-slate-900 outline-none transition focus:border-sky-500 focus:ring-2 focus:ring-sky-500/15 dark:border-slate-700 dark:bg-slate-900 dark:text-white"
+                        />
+                      </div>
+                    </div>
+                  </div>
+                </div>
+
+                <div className="border-t border-slate-200/80 pt-4 dark:border-slate-800/80">
+                  <div className="flex items-center justify-between">
+                    <span className="text-xs font-semibold uppercase tracking-wider text-slate-400">
+                      02 · 授权访问应用（可单选或多选）
                     </span>
-                  );
-                })}
+                    <span className="text-[11px] text-slate-400">已选 {inviteServices.length} 项</span>
+                  </div>
+                  <div className="mt-3 flex flex-wrap gap-2">
+                    {protectedApps.map((app) => {
+                      const selected = inviteServices.includes(app.id);
+                      return (
+                        <span
+                          key={app.id}
+                          className={`inline-flex items-center gap-1 rounded-lg border px-3 py-1.5 text-xs font-medium transition ${
+                            selected
+                              ? 'border-sky-500 bg-sky-500/15 text-sky-700 shadow-xs dark:border-cyan-400 dark:text-cyan-300'
+                              : 'border-slate-200 bg-slate-50 text-slate-600 hover:border-slate-300 dark:border-slate-800 dark:bg-slate-900 dark:text-slate-400'
+                          }`}
+                        >
+                          <button
+                            type="button"
+                            onClick={() => toggleSvcList(inviteServices, setInviteServices, app.id)}
+                            className="inline-flex items-center gap-1.5"
+                          >
+                            {selected && <Check className="h-3 w-3" />}
+                            <span>{app.label}</span>
+                            {app.domain && <span className="hidden font-mono text-[10px] opacity-70 sm:inline">({app.domain})</span>}
+                          </button>
+                          {!app.builtin && (
+                            <button
+                              type="button"
+                              title="移除该自定义应用"
+                              onClick={() => {
+                                onRemoveProtectedApp(app.id);
+                                setInviteServices((prev) => {
+                                  const next = prev.filter((s) => s !== app.id);
+                                  return next.length > 0 ? next : ['git'];
+                                });
+                              }}
+                              className="ml-0.5 text-slate-400 hover:text-rose-500"
+                            >
+                              <X className="h-3 w-3" />
+                            </button>
+                          )}
+                        </span>
+                      );
+                    })}
+                  </div>
+                </div>
               </div>
 
-              <div className="grid grid-cols-1 gap-3 md:grid-cols-2 lg:grid-cols-5">
-                <input
-                  value={inviteeName}
-                  onChange={(e) => setInviteeName(e.target.value)}
-                  placeholder="受邀人姓名（如 张三 / 研发协同）"
-                  required
-                  className="rounded-lg border border-slate-300 bg-white px-3 py-2 text-xs text-slate-900 outline-none focus:border-sky-500 dark:border-slate-700 dark:bg-slate-900 dark:text-white"
-                />
+              {/* Right Column: Target Node + Duration + Live Summary & Submit */}
+              <div className="flex flex-col justify-between space-y-4 rounded-xl border border-slate-200 bg-slate-50/80 p-5 dark:border-slate-800 dark:bg-slate-900/60 lg:col-span-5">
+                <div className="space-y-3.5">
+                  <div className="text-xs font-semibold uppercase tracking-wider text-slate-400">
+                    03 · 节点范围与有效期策略
+                  </div>
 
-                <div className="relative">
-                  <Mail className="pointer-events-none absolute left-2.5 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-slate-400" />
-                  <input
-                    type="email"
-                    value={inviteeEmail}
-                    onChange={(e) => setInviteeEmail(e.target.value)}
-                    placeholder="受邀人邮箱（自动发送正式邀请邮件）"
-                    className="w-full rounded-lg border border-slate-300 bg-white py-2 pl-8 pr-3 text-xs text-slate-900 outline-none focus:border-sky-500 dark:border-slate-700 dark:bg-slate-900 dark:text-white"
-                  />
+                  <div>
+                    <label className="mb-1.5 flex items-center gap-1.5 text-xs font-medium text-slate-700 dark:text-slate-300">
+                      <Server className="h-3.5 w-3.5 text-slate-400" />
+                      授权目标服务器
+                    </label>
+                    <select
+                      value={inviteScope}
+                      onChange={(e) => setInviteScope(e.target.value)}
+                      className="w-full rounded-lg border border-slate-300 bg-white px-3 py-2.5 text-xs text-slate-900 outline-none focus:border-sky-500 dark:border-slate-700 dark:bg-slate-900 dark:text-white"
+                    >
+                      <option value="*">全部受管服务器 (*)</option>
+                      {nodes.map((n) => (
+                        <option key={n.id} value={String(n.id)}>
+                          {n.name} ({n.publicIp})
+                        </option>
+                      ))}
+                    </select>
+                  </div>
+
+                  <div className="grid grid-cols-2 gap-3">
+                    <div>
+                      <label className="mb-1.5 block text-xs font-medium text-slate-700 dark:text-slate-300">
+                        {inviteType === 'long_term' ? '单次放行时长' : 'IP 放行时长'}
+                      </label>
+                      <select
+                        value={inviteGrantHours}
+                        onChange={(e) => setInviteGrantHours(Number(e.target.value))}
+                        className="w-full rounded-lg border border-slate-300 bg-white px-2.5 py-2.5 text-xs text-slate-900 outline-none focus:border-sky-500 dark:border-slate-700 dark:bg-slate-900 dark:text-white"
+                      >
+                        <option value={2}>2 小时</option>
+                        <option value={4}>4 小时</option>
+                        <option value={12}>12 小时</option>
+                        <option value={24}>24 小时</option>
+                        <option value={168}>7 天</option>
+                        <option value={360}>15 天</option>
+                        <option value={720}>30 天</option>
+                        <option value={2160}>3 个月</option>
+                        <option value={4320}>6 个月</option>
+                        <option value={8760}>1 年</option>
+                      </select>
+                    </div>
+                    <div>
+                      <label className="mb-1.5 block text-xs font-medium text-slate-700 dark:text-slate-300">
+                        {inviteType === 'long_term' ? '通道有效期' : '链接有效期'}
+                      </label>
+                      {inviteType === 'long_term' ? (
+                        <select
+                          value={inviteLinkDays}
+                          onChange={(e) => setInviteLinkDays(Number(e.target.value))}
+                          className="w-full rounded-lg border border-slate-300 bg-white px-2.5 py-2.5 text-xs text-slate-900 outline-none focus:border-sky-500 dark:border-slate-700 dark:bg-slate-900 dark:text-white"
+                        >
+                          <option value={7}>7 天</option>
+                          <option value={30}>30 天</option>
+                          <option value={90}>90 天（3 个月）</option>
+                          <option value={180}>180 天（半年）</option>
+                          <option value={365}>365 天（1 年）</option>
+                        </select>
+                      ) : (
+                        <select
+                          value={inviteLinkMinutes}
+                          onChange={(e) => setInviteLinkMinutes(Number(e.target.value))}
+                          className="w-full rounded-lg border border-slate-300 bg-white px-2.5 py-2.5 text-xs text-slate-900 outline-none focus:border-sky-500 dark:border-slate-700 dark:bg-slate-900 dark:text-white"
+                        >
+                          <option value={15}>15 分钟</option>
+                          <option value={30}>30 分钟</option>
+                          <option value={60}>1 小时</option>
+                          <option value={1440}>24 小时</option>
+                        </select>
+                      )}
+                    </div>
+                  </div>
                 </div>
 
-                <select
-                  value={inviteScope}
-                  onChange={(e) => setInviteScope(e.target.value)}
-                  className="rounded-lg border border-slate-300 bg-white px-3 py-2 text-xs text-slate-900 outline-none focus:border-sky-500 dark:border-slate-700 dark:bg-slate-900 dark:text-white"
-                >
-                  <option value="*">全部受管服务器 (*)</option>
-                  {nodes.map((n) => (
-                    <option key={n.id} value={String(n.id)}>
-                      {n.name} ({n.publicIp})
-                    </option>
-                  ))}
-                </select>
+                <div className="space-y-3 border-t border-slate-200/80 pt-3.5 dark:border-slate-800">
+                  <div className="rounded-lg bg-white/90 px-3 py-2 text-[11px] leading-relaxed text-slate-600 ring-1 ring-slate-200/80 dark:bg-slate-950/70 dark:text-slate-300 dark:ring-slate-800">
+                    即将为 <strong className="text-slate-900 dark:text-white">{inviteeName.trim() || '受邀成员'}</strong> 签发
+                    <strong className="mx-1 text-sky-700 dark:text-cyan-300">
+                      {inviteType === 'long_term' ? `长期多 IP 通道（${inviteLinkDays} 天）` : '一次性核销邀请'}
+                    </strong>
+                    ，范围：<strong>{resolveScopeLabel(inviteScope)}</strong>，每次放行 <strong>{formatDurationLabel(inviteGrantHours)}</strong>。
+                  </div>
 
-                <div className="grid grid-cols-2 gap-2">
-                  <select
-                    value={inviteGrantHours}
-                    onChange={(e) => setInviteGrantHours(Number(e.target.value))}
-                    className="rounded-lg border border-slate-300 bg-white px-2 py-2 text-xs text-slate-900 outline-none dark:border-slate-700 dark:bg-slate-900 dark:text-white"
+                  <button
+                    type="submit"
+                    className="btn-primary flex w-full items-center justify-center gap-2 rounded-xl px-4 py-2.5 text-xs font-semibold shadow-sm"
                   >
-                    <option value={2}>放行 2 小时</option>
-                    <option value={4}>放行 4 小时</option>
-                    <option value={12}>放行 12 小时</option>
-                    <option value={24}>放行 24 小时</option>
-                    <option value={168}>放行 7 天</option>
-                    <option value={360}>放行 15 天</option>
-                    <option value={720}>放行 30 天</option>
-                    <option value={2160}>放行 3 个月</option>
-                    <option value={4320}>放行 6 个月</option>
-                    <option value={8760}>放行 1 年</option>
-                  </select>
-                  <select
-                    value={inviteLinkMinutes}
-                    onChange={(e) => setInviteLinkMinutes(Number(e.target.value))}
-                    className="rounded-lg border border-slate-300 bg-white px-2 py-2 text-xs text-slate-900 outline-none dark:border-slate-700 dark:bg-slate-900 dark:text-white"
-                  >
-                    <option value={15}>链接有效 15 分钟</option>
-                    <option value={30}>链接有效 30 分钟</option>
-                    <option value={60}>链接有效 1 小时</option>
-                    <option value={1440}>链接有效 24 小时</option>
-                  </select>
+                    {inviteeEmail.trim() ? <Mail className="h-4 w-4" /> : <Send className="h-4 w-4" />}
+                    {inviteeEmail.trim()
+                      ? inviteType === 'long_term'
+                        ? '签发长期通道并邮件发送'
+                        : '生成一次性邀请并邮件发送'
+                      : inviteType === 'long_term'
+                        ? '签发长期多 IP 个人通道'
+                        : '生成一次性邀请链接'}
+                  </button>
                 </div>
-
-                <button
-                  type="submit"
-                  className="btn-primary inline-flex items-center justify-center gap-1.5 whitespace-nowrap rounded-lg px-4 py-2 text-xs font-semibold"
-                >
-                  {inviteeEmail.trim() ? <Mail className="h-3.5 w-3.5" /> : <Send className="h-3.5 w-3.5" />}
-                  {inviteeEmail.trim() ? '生成并邮件发送' : '生成邀请链接'}
-                </button>
               </div>
             </form>
 
-            {/* Issued Invite Links List */}
+            {/* Issued Invite Channels & Links List */}
             {invites.length > 0 && (
-              <div className="space-y-2">
-                <div className="text-xs font-semibold text-slate-700 dark:text-slate-300">
-                  已生成的授权邀请链接 ({invites.length})
+              <div className="space-y-2.5">
+                <div className="flex items-center justify-between text-xs font-semibold text-slate-700 dark:text-slate-300">
+                  <span>已签发的授权通道与邀请记录 ({invites.length})</span>
                 </div>
-                {invites.map((inv) => (
-                  <div
-                    key={inv.id}
-                    className="flex flex-col justify-between gap-3 rounded-lg border border-slate-200 bg-white/95 p-3.5 dark:border-slate-800 dark:bg-slate-950/75 sm:flex-row sm:items-center"
-                  >
-                    <div className="min-w-0 space-y-1 text-xs">
-                      <div className="flex flex-wrap items-center gap-2">
-                        <span className="font-semibold text-slate-900 dark:text-white">{inv.inviteeName}</span>
-                        <span
-                          className={`rounded-full px-2 py-0.5 text-[10px] font-semibold ${
-                            inv.status === 'pending'
-                              ? 'bg-amber-500/15 text-amber-700 dark:text-amber-300'
-                              : inv.status === 'used'
-                                ? 'bg-emerald-500/15 text-emerald-700 dark:text-emerald-300'
-                                : 'bg-slate-500/15 text-slate-500'
-                          }`}
-                        >
-                          {inv.status === 'pending' ? '待对方确认' : inv.status === 'used' ? `已核销 (${inv.usedByIp})` : '已作废'}
-                        </span>
-                        <span className="font-mono text-[11px] text-slate-500">
-                          口令：<strong className="text-sky-700 dark:text-cyan-300">{inv.passcode}</strong>
-                        </span>
-                        {inv.inviteeEmail && (
-                          <span className="inline-flex items-center gap-1 rounded-full bg-sky-500/10 px-2 py-0.5 text-[10px] font-medium text-sky-700 dark:text-cyan-300">
-                            <Mail className="h-3 w-3" />
-                            {inv.emailSent ? `已发送至 ${inv.inviteeEmail}` : inv.inviteeEmail}
+                {invites.map((inv) => {
+                  const isLong = inv.inviteType === 'long_term';
+                  const isActiveChannel = inv.status !== 'revoked' && (isLong || inv.status === 'pending');
+                  return (
+                    <div
+                      key={inv.id}
+                      className="flex flex-col justify-between gap-3 rounded-xl border border-slate-200 bg-white/95 p-4 transition hover:border-slate-300 dark:border-slate-800 dark:bg-slate-950/75 dark:hover:border-slate-700 sm:flex-row sm:items-center"
+                    >
+                      <div className="min-w-0 space-y-1.5 text-xs">
+                        <div className="flex flex-wrap items-center gap-2">
+                          <span className="font-bold text-slate-900 dark:text-white">{inv.inviteeName}</span>
+                          <span
+                            className={`rounded-full px-2 py-0.5 text-[10px] font-semibold ${
+                              isLong
+                                ? 'bg-indigo-500/15 text-indigo-700 dark:text-indigo-300'
+                                : 'bg-slate-500/10 text-slate-600 dark:text-slate-300'
+                            }`}
+                          >
+                            {isLong ? '长期多 IP' : '一次性'}
                           </span>
-                        )}
+                          <span
+                            className={`rounded-full px-2 py-0.5 text-[10px] font-semibold ${
+                              inv.status === 'revoked'
+                                ? 'bg-slate-500/15 text-slate-500'
+                                : isLong
+                                  ? inv.totpEnabled
+                                    ? 'bg-emerald-500/15 text-emerald-700 dark:text-emerald-300'
+                                    : 'bg-amber-500/15 text-amber-700 dark:text-amber-300'
+                                  : inv.status === 'used'
+                                    ? 'bg-emerald-500/15 text-emerald-700 dark:text-emerald-300'
+                                    : 'bg-amber-500/15 text-amber-700 dark:text-amber-300'
+                            }`}
+                          >
+                            {inv.status === 'revoked'
+                              ? '已作废'
+                              : isLong
+                                ? inv.totpEnabled
+                                  ? `已绑定 2FA · 累计放行 ${inv.redeemCount ?? 0} 次`
+                                  : '待首次绑定 2FA'
+                                : inv.status === 'used'
+                                  ? `已核销 (${inv.usedByIp})`
+                                  : '待对方核销'}
+                          </span>
+                          {(!isLong || !inv.totpEnabled) && (
+                            <span className="font-mono text-[11px] text-slate-500">
+                              {isLong ? '激活码：' : '口令：'}
+                              <strong className="text-sky-700 dark:text-cyan-300">{inv.passcode}</strong>
+                            </span>
+                          )}
+                          {inv.usedByIp && isLong && (
+                            <span className="font-mono text-[11px] text-slate-500">
+                              最近 IP：<strong className="text-slate-700 dark:text-slate-200">{inv.usedByIp}</strong>
+                            </span>
+                          )}
+                          {inv.inviteeEmail && (
+                            <span className="inline-flex items-center gap-1 rounded-full bg-sky-500/10 px-2 py-0.5 text-[10px] font-medium text-sky-700 dark:text-cyan-300">
+                              <Mail className="h-3 w-3" />
+                              {inv.emailSent ? `已发至 ${inv.inviteeEmail}` : inv.inviteeEmail}
+                            </span>
+                          )}
+                        </div>
+                        <div className="break-all font-mono text-[11px] text-slate-500 dark:text-slate-400">
+                          {buildInviteUrl(inv.code)} · {resolveScopeLabel(inv.nodeScope)} · {inv.services.join('/').toUpperCase()} · {formatDurationLabel(inv.grantHours)}
+                        </div>
                       </div>
-                      <div className="break-all font-mono text-[11px] text-slate-500 dark:text-slate-400">
-                        {buildInviteUrl(inv.code)} · {resolveScopeLabel(inv.nodeScope)} · {inv.services.join('/').toUpperCase()} · {formatDurationLabel(inv.grantHours)}
-                      </div>
-                    </div>
 
-                    {inv.status === 'pending' && (
-                      <div className="flex shrink-0 flex-wrap gap-1.5">
-                        <button
-                          onClick={() => copyInvitePackage(inv)}
-                          className="inline-flex items-center gap-1 rounded-[10px] border border-sky-500/35 bg-sky-500/10 px-2.5 py-1.5 text-[11px] font-medium text-sky-700 hover:bg-sky-500/20 dark:text-cyan-300"
-                        >
-                          {copiedInviteId === inv.id ? <Check className="h-3 w-3" /> : <Copy className="h-3 w-3" />}
-                          {copiedInviteId === inv.id ? '已复制链接+口令' : '复制发给对方'}
-                        </button>
-                        <a
-                          href={buildInviteUrl(inv.code)}
-                          target="_blank"
-                          rel="noreferrer"
-                          className="inline-flex items-center gap-1 rounded-[10px] border border-slate-300 bg-slate-100 px-2.5 py-1.5 text-[11px] font-medium text-slate-700 hover:bg-slate-200 dark:border-slate-700 dark:bg-slate-800/80 dark:text-slate-200 dark:hover:bg-slate-800"
-                        >
-                          <ExternalLink className="h-3 w-3" />
-                          打开核销页
-                        </a>
-                        <button
-                          onClick={() => onRevokeInvite(inv.id)}
-                          className="inline-flex items-center gap-1 rounded-[10px] border border-rose-500/30 bg-rose-500/10 px-2 py-1.5 text-[11px] text-rose-600 hover:bg-rose-500/20 dark:text-rose-300"
-                        >
-                          作废
-                        </button>
-                      </div>
-                    )}
-                  </div>
-                ))}
+                      {isActiveChannel && (
+                        <div className="flex shrink-0 flex-wrap gap-1.5">
+                          <button
+                            onClick={() => copyInvitePackage(inv)}
+                            className="inline-flex items-center gap-1 rounded-lg border border-sky-500/35 bg-sky-500/10 px-2.5 py-1.5 text-[11px] font-medium text-sky-700 hover:bg-sky-500/20 dark:text-cyan-300"
+                          >
+                            {copiedInviteId === inv.id ? <Check className="h-3 w-3" /> : <Copy className="h-3 w-3" />}
+                            {copiedInviteId === inv.id ? '已复制链接+口令' : '复制发给对方'}
+                          </button>
+                          <a
+                            href={buildInviteUrl(inv.code)}
+                            target="_blank"
+                            rel="noreferrer"
+                            className="inline-flex items-center gap-1 rounded-lg border border-slate-300 bg-slate-100 px-2.5 py-1.5 text-[11px] font-medium text-slate-700 hover:bg-slate-200 dark:border-slate-700 dark:bg-slate-800/80 dark:text-slate-200 dark:hover:bg-slate-800"
+                          >
+                            <ExternalLink className="h-3 w-3" />
+                            打开通道页
+                          </a>
+                          <button
+                            onClick={() => onRevokeInvite(inv.id)}
+                            className="inline-flex items-center gap-1 rounded-lg border border-rose-500/30 bg-rose-500/10 px-2.5 py-1.5 text-[11px] text-rose-600 hover:bg-rose-500/20 dark:text-rose-300"
+                          >
+                            作废
+                          </button>
+                        </div>
+                      )}
+                    </div>
+                  );
+                })}
               </div>
             )}
           </div>

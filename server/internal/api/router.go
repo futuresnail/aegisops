@@ -602,14 +602,20 @@ func (s *Server) handleSendLoginSMS(c *gin.Context) {
 				return
 			}
 			if pass, decErr := crypto.DecryptAESGCM(s.cfg.EncryptKey, mailCfgCheck.SMTPPassEnc); decErr == nil {
+				siteName := "AegisOps 海滩云卫"
+				var brand model.SiteBranding
+				if err := s.db.First(&brand).Error; err == nil && strings.TrimSpace(brand.SiteName) != "" {
+					siteName = strings.TrimSpace(brand.SiteName)
+				}
 				if sendErr := report.SendPDFEmail(report.SMTPSettings{
 					Host:       mailCfgCheck.SMTPHost,
 					Port:       mailCfgCheck.SMTPPort,
 					User:       mailCfgCheck.SMTPUser,
 					Pass:       pass,
 					UseTLS:     mailCfgCheck.UseTLS,
+					SenderName: siteName,
 					Recipients: []string{user.BoundEmail},
-				}, "[AegisOps] 登录安全验证码", fmt.Sprintf("您的登录验证码为：%s（5 分钟内有效，请勿泄露）。", smsCode), "", nil); sendErr == nil {
+				}, fmt.Sprintf("【%s】登录安全验证码", siteName), report.RenderOTPEmailHTML(siteName, smsCode, "安全登录身份验证", s.cfg.PublicBaseURL), "", nil); sendErr == nil {
 					delivered = true
 				}
 			}
@@ -967,10 +973,15 @@ func (s *Server) handleSendTOTPVerifyCode(c *gin.Context) {
 			if decErr != nil {
 				sendErr = fmt.Errorf("SMTP 授权码解密失败")
 			} else {
+				siteName := "AegisOps 海滩云卫"
+				var brand model.SiteBranding
+				if err := s.db.First(&brand).Error; err == nil && strings.TrimSpace(brand.SiteName) != "" {
+					siteName = strings.TrimSpace(brand.SiteName)
+				}
 				sendErr = report.SendPDFEmail(report.SMTPSettings{
 					Host: mailCfg.SMTPHost, Port: mailCfg.SMTPPort, User: mailCfg.SMTPUser,
-					Pass: pass, UseTLS: mailCfg.UseTLS, Recipients: []string{target},
-				}, "【海滩云卫】启用 2FA 前通道收码验证", fmt.Sprintf("您的通道验证一次性验证码为：%s（5 分钟内有效）。", code), "", nil)
+					Pass: pass, UseTLS: mailCfg.UseTLS, SenderName: siteName, Recipients: []string{target},
+				}, fmt.Sprintf("【%s】启用 2FA 前通道收码验证", siteName), report.RenderOTPEmailHTML(siteName, code, "2FA 绑定前邮箱通道核验", s.cfg.PublicBaseURL), "", nil)
 			}
 		}
 	} else {

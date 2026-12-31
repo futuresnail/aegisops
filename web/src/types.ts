@@ -79,10 +79,13 @@ export interface AccessGrant {
 export interface AccessInvite {
   id: number;
   code: string;
+  inviteType?: 'one_time' | 'long_term';
   inviteeName: string;
   inviteeEmail?: string;
   emailSent?: boolean;
   passcode: string;
+  totpEnabled?: boolean;
+  redeemCount?: number;
   nodeScope: string;
   services: string[];
   grantHours: number;

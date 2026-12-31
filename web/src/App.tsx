@@ -248,10 +248,13 @@ export default function App() {
         (rawInvites ?? []).map((item) => ({
           id: Number(item.id ?? 0),
           code: String(item.code ?? ''),
+          inviteType: (String(item.invite_type ?? 'one_time') === 'long_term' ? 'long_term' : 'one_time'),
           inviteeName: String(item.invitee_name ?? ''),
           inviteeEmail: item.invitee_email ? String(item.invitee_email) : undefined,
           emailSent: Boolean(item.email_sent),
           passcode: String(item.passcode ?? ''),
+          totpEnabled: Boolean(item.totp_enabled),
+          redeemCount: Number(item.redeem_count ?? 0),
           nodeScope: String(item.node_scope ?? '*'),
           services: String(item.services ?? '')
             .split(',')
@@ -601,16 +604,21 @@ export default function App() {
     grantHours: number,
     linkMinutes: number,
     nodeScope: string,
+    inviteType: 'one_time' | 'long_term' = 'one_time',
+    linkDays = 90,
   ) => {
     if (isLiveMode) {
       try {
         const res = await apiFetch<{
           id: number;
           code: string;
+          invite_type?: 'one_time' | 'long_term';
           invitee_name: string;
           invitee_email: string;
           email_sent: boolean;
           passcode: string;
+          totp_enabled?: boolean;
+          redeem_count?: number;
           node_scope: string;
           services: string;
           grant_hours: number;
@@ -621,11 +629,13 @@ export default function App() {
         }>('/api/access/invites', {
           method: 'POST',
           body: JSON.stringify({
+            invite_type: inviteType,
             invitee_name: inviteeName,
             invitee_email: inviteeEmail,
             services: services.join(','),
             grant_hours: grantHours,
             link_minutes: linkMinutes,
+            link_days: linkDays,
             node_scope: nodeScope,
             base_url: window.location.origin,
           }),
@@ -634,12 +644,15 @@ export default function App() {
           {
             id: res.id,
             code: res.code,
+            inviteType: res.invite_type === 'long_term' ? 'long_term' : 'one_time',
             inviteeName: res.invitee_name,
             inviteeEmail: res.invitee_email || undefined,
             emailSent: res.email_sent,
             passcode: res.passcode,
+            totpEnabled: Boolean(res.totp_enabled),
+            redeemCount: Number(res.redeem_count ?? 0),
             nodeScope: res.node_scope,
-            services: res.services.split(',').filter(Boolean) as ('ssh' | 'git' | 'jenkins')[],
+            services: res.services.split(',').filter(Boolean),
             grantHours: res.grant_hours,
             linkExpiresAt: res.link_expires_at,
             status: res.status,
@@ -647,12 +660,13 @@ export default function App() {
           },
           ...prev,
         ]);
+        const modeLabel = inviteType === 'long_term' ? '长期多 IP 个人通道' : '一次性授权邀请';
         if (res.email_sent) {
-          showToast(`已生成邀请并通过 SMTP 邮箱网关发送至 ${res.invitee_email}`);
+          showToast(`已生成${modeLabel}并通过 SMTP 邮箱网关发送至 ${res.invitee_email}`);
         } else if (res.email_error) {
-          showToast(`邀请已生成，但邮件发送失败：${res.email_error}`);
+          showToast(`${modeLabel}已生成，但邮件发送失败：${res.email_error}`);
         } else {
-          showToast(`已生成 ${inviteeName} 的授权邀请链接与 6 位口令`);
+          showToast(`已生成 ${inviteeName} 的${modeLabel}与 6 位口令`);
         }
       } catch (err) {
         showToast(err instanceof Error ? err.message : '生成邀请失败');
@@ -665,14 +679,19 @@ export default function App() {
     const created: AccessInvite = {
       id: Date.now(),
       code: randCode,
+      inviteType,
       inviteeName,
       inviteeEmail: inviteeEmail || undefined,
       emailSent: Boolean(inviteeEmail),
       passcode,
+      totpEnabled: false,
+      redeemCount: 0,
       nodeScope,
       services,
       grantHours,
-      linkExpiresAt: new Date(Date.now() + linkMinutes * 60 * 1000).toISOString(),
+      linkExpiresAt: new Date(
+        Date.now() + (inviteType === 'long_term' ? linkDays * 86400 : linkMinutes * 60) * 1000,
+      ).toISOString(),
       status: 'pending',
       createdAt: nowString(),
     };

@@ -27,6 +27,7 @@ import { buildDailyReportPDFBlob, DailyReportSnapshot } from '../lib/pdfReport';
 import { CenterTLSManager } from '../components/CenterTLSManager';
 import { SystemUpgradePanel } from '../components/SystemUpgradePanel';
 import { BrandLogo } from '../components/BrandLogo';
+import { DailyReportLivePreview } from '../components/DailyReportLivePreview';
 import {
   apiFetch,
   DEFAULT_SITE_BRANDING,
@@ -1284,6 +1285,8 @@ export const SettingsPage: React.FC<SettingsPageProps> = ({
               </button>
             </div>
           </section>
+
+          <DailyReportLivePreview isLiveMode={isLiveMode} />
         </div>
       )}
 

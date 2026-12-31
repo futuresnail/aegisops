@@ -18,6 +18,7 @@ func (s *Server) registerReportRoutes(authGroup *gin.RouterGroup) {
 	authGroup.PUT("/reports/email-config", s.requireAdmin(), s.handleSaveEmailConfig)
 	authGroup.POST("/reports/email-config/test", s.requireAdmin(), s.handleTestEmailConfig)
 	authGroup.POST("/reports/daily/send-now", s.requireAdmin(), s.handleSendDailyReportNow)
+	authGroup.GET("/reports/daily/summary", s.handleGetDailySummary)
 	authGroup.GET("/reports/daily/download", s.handleDownloadDailyPDF)
 	authGroup.GET("/reports/logs", s.handleListReportLogs)
 }
@@ -149,9 +150,18 @@ func (s *Server) buildDailySummary() report.DailySummaryData {
 	s.db.Model(&model.ManagedDomain{}).Where("tls_status IN ?", []string{"expiring", "expired"}).Count(&expiringTLS)
 	s.db.Model(&model.AlertEvent{}).Where("status = ?", "firing").Count(&firingAlerts)
 
+	personCount, authPeople, deniedTotal, deniedRegions := report.CollectAccessAndDeniedStats(s.db, now)
+
 	var highlights []string
 	if firingAlerts > 0 {
 		highlights = append(highlights, fmt.Sprintf("当前有 %d 条待处理安全或资源告警，请登录控制台核查。", firingAlerts))
+	}
+	if deniedTotal > 0 {
+		topReg := ""
+		if len(deniedRegions) > 0 {
+			topReg = fmt.Sprintf("（高频来源：%s %d 次）", deniedRegions[0].Region, deniedRegions[0].Count)
+		}
+		highlights = append(highlights, fmt.Sprintf("今日零信任门禁共拦截未授权访问 %d 次%s。", deniedTotal, topReg))
 	}
 	if healthyBackups < totalBackups {
 		highlights = append(highlights, fmt.Sprintf("有 %d 项备份任务存在异常或超时，请检查对象存储写入状态。", totalBackups-healthyBackups))
@@ -170,23 +180,31 @@ func (s *Server) buildDailySummary() report.DailySummaryData {
 	}
 
 	return report.DailySummaryData{
-		ReportDate:     now.Format("2006-01-02"),
-		GeneratedAt:    now.Format("2006-01-02 15:04:05"),
-		SiteName:       siteName,
-		ConsoleURL:     s.cfg.PublicBaseURL,
-		TotalNodes:     len(nodes),
-		OnlineNodes:    online,
-		AvgCPU:         sumCPU,
-		AvgMem:         sumMem,
-		ActiveGrants:   int(activeGrants),
-		HealthyBackups: int(healthyBackups),
-		TotalBackups:   int(totalBackups),
-		TotalDomains:   int(totalDomains),
-		ExpiringTLS:    int(expiringTLS),
-		FiringAlerts:   int(firingAlerts),
-		Highlights:     highlights,
-		Nodes:          nodeRows,
+		ReportDate:            now.Format("2006-01-02"),
+		GeneratedAt:           now.Format("2006-01-02 15:04:05"),
+		SiteName:              siteName,
+		ConsoleURL:            s.cfg.PublicBaseURL,
+		TotalNodes:            len(nodes),
+		OnlineNodes:           online,
+		AvgCPU:                sumCPU,
+		AvgMem:                sumMem,
+		ActiveGrants:          int(activeGrants),
+		AuthorizedPersonCount: personCount,
+		AuthorizedPeople:      authPeople,
+		DeniedTodayTotal:      deniedTotal,
+		DeniedRegions:         deniedRegions,
+		HealthyBackups:        int(healthyBackups),
+		TotalBackups:          int(totalBackups),
+		TotalDomains:          int(totalDomains),
+		ExpiringTLS:           int(expiringTLS),
+		FiringAlerts:          int(firingAlerts),
+		Highlights:            highlights,
+		Nodes:                 nodeRows,
 	}
+}
+
+func (s *Server) handleGetDailySummary(c *gin.Context) {
+	c.JSON(http.StatusOK, s.buildDailySummary())
 }
 
 func (s *Server) handleTestEmailConfig(c *gin.Context) {
@@ -265,6 +283,7 @@ func (s *Server) handleTestEmailConfig(c *gin.Context) {
 		User:       user,
 		Pass:       pass,
 		UseTLS:     useTLS,
+		SenderName: siteName,
 		Recipients: rcpts,
 	}, fmt.Sprintf("[%s] 邮箱通道连通性测试", siteName), report.RenderTestEmailHTML(siteName, s.cfg.PublicBaseURL), "", nil); err != nil {
 		c.JSON(http.StatusBadGateway, gin.H{"error": err.Error()})
@@ -295,6 +314,7 @@ func (s *Server) handleSendDailyReportNow(c *gin.Context) {
 		User:       cfg.SMTPUser,
 		Pass:       pass,
 		UseTLS:     cfg.UseTLS,
+		SenderName: summary.SiteName,
 		Recipients: rcpts,
 	}, fmt.Sprintf("[%s] 每日运维与安全巡检日报 (%s)", summary.SiteName, summary.ReportDate),
 		report.RenderDailyReportHTML(summary),

@@ -296,11 +296,16 @@ type SiteBranding struct {
 type AccessInvite struct {
 	ID            uint       `gorm:"primaryKey" json:"id"`
 	Code          string     `gorm:"uniqueIndex;size:64;not null" json:"code"`
+	InviteType    string     `gorm:"size:24;default:one_time;index" json:"invite_type"` // one_time, long_term
 	CreatorUserID uint       `gorm:"index" json:"creator_user_id"`
 	InviteeName   string     `gorm:"size:100;not null" json:"invitee_name"`
 	InviteeEmail  string     `gorm:"size:160" json:"invitee_email"`
 	EmailSent     bool       `json:"email_sent"`
 	Passcode      string     `gorm:"size:16;not null" json:"passcode"`
+	TOTPSecretEnc string     `gorm:"type:text" json:"-"`
+	TOTPEnabled   bool       `gorm:"default:false" json:"totp_enabled"`
+	LastGrantID   uint       `json:"last_grant_id"`
+	RedeemCount   int        `gorm:"default:0" json:"redeem_count"`
 	NodeScope     string     `gorm:"size:128" json:"node_scope"`
 	Services      string     `gorm:"size:64;not null" json:"services"`
 	GrantHours    int        `gorm:"default:4" json:"grant_hours"`

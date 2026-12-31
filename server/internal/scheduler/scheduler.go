@@ -201,9 +201,18 @@ func (s *Scheduler) checkDailyEmailReport() {
 	s.db.Model(&model.ManagedDomain{}).Where("tls_status IN ?", []string{"expiring", "expired"}).Count(&expiringTLS)
 	s.db.Model(&model.AlertEvent{}).Where("status = ?", "firing").Count(&firingAlerts)
 
+	personCount, authPeople, deniedTotal, deniedRegions := report.CollectAccessAndDeniedStats(s.db, now)
+
 	var highlights []string
 	if firingAlerts > 0 {
 		highlights = append(highlights, fmt.Sprintf("当前有 %d 条待处理安全或资源告警，请登录控制台核查。", firingAlerts))
+	}
+	if deniedTotal > 0 {
+		topReg := ""
+		if len(deniedRegions) > 0 {
+			topReg = fmt.Sprintf("（高频来源：%s %d 次）", deniedRegions[0].Region, deniedRegions[0].Count)
+		}
+		highlights = append(highlights, fmt.Sprintf("今日零信任门禁共拦截未授权访问 %d 次%s。", deniedTotal, topReg))
 	}
 	if healthyBackups < totalBackups {
 		highlights = append(highlights, fmt.Sprintf("有 %d 项备份任务存在异常或超时，请检查对象存储写入状态。", totalBackups-healthyBackups))
@@ -222,22 +231,26 @@ func (s *Scheduler) checkDailyEmailReport() {
 	}
 
 	summary := report.DailySummaryData{
-		ReportDate:     today,
-		GeneratedAt:    now.Format("2006-01-02 15:04:05"),
-		SiteName:       siteName,
-		ConsoleURL:     strings.TrimSpace(os.Getenv("OPS_PUBLIC_URL")),
-		TotalNodes:     len(nodes),
-		OnlineNodes:    online,
-		AvgCPU:         sumCPU,
-		AvgMem:         sumMem,
-		ActiveGrants:   int(activeGrants),
-		HealthyBackups: int(healthyBackups),
-		TotalBackups:   int(totalBackups),
-		TotalDomains:   int(totalDomains),
-		ExpiringTLS:    int(expiringTLS),
-		FiringAlerts:   int(firingAlerts),
-		Highlights:     highlights,
-		Nodes:          nodeRows,
+		ReportDate:            today,
+		GeneratedAt:           now.Format("2006-01-02 15:04:05"),
+		SiteName:              siteName,
+		ConsoleURL:            strings.TrimSpace(os.Getenv("OPS_PUBLIC_URL")),
+		TotalNodes:            len(nodes),
+		OnlineNodes:           online,
+		AvgCPU:                sumCPU,
+		AvgMem:                sumMem,
+		ActiveGrants:          int(activeGrants),
+		AuthorizedPersonCount: personCount,
+		AuthorizedPeople:      authPeople,
+		DeniedTodayTotal:      deniedTotal,
+		DeniedRegions:         deniedRegions,
+		HealthyBackups:        int(healthyBackups),
+		TotalBackups:          int(totalBackups),
+		TotalDomains:          int(totalDomains),
+		ExpiringTLS:           int(expiringTLS),
+		FiringAlerts:          int(firingAlerts),
+		Highlights:            highlights,
+		Nodes:                 nodeRows,
 	}
 	pdfBytes := report.GenerateDailyPDF(summary)
 	filename := fmt.Sprintf("AegisOps-Daily-Report-%s.pdf", today)
@@ -254,6 +267,7 @@ func (s *Scheduler) checkDailyEmailReport() {
 		User:       cfg.SMTPUser,
 		Pass:       pass,
 		UseTLS:     cfg.UseTLS,
+		SenderName: siteName,
 		Recipients: rcpts,
 	}, fmt.Sprintf("[%s] 每日运维与安全巡检日报 (%s)", siteName, today),
 		report.RenderDailyReportHTML(summary),

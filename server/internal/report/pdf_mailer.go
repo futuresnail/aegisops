@@ -29,23 +29,42 @@ type DailyNodeRow struct {
 	AgentVersion string
 }
 
+type DailyAuthPersonRow struct {
+	OwnerLabel    string   `json:"owner_label"`
+	ActiveIPCount int      `json:"active_ip_count"`
+	IPs           []string `json:"ips"`
+	Services      string   `json:"services"`
+	LatestExpires string   `json:"latest_expires"`
+}
+
+type DailyDeniedRegionRow struct {
+	Region    string   `json:"region"`
+	Count     int      `json:"count"`
+	SampleIPs []string `json:"sample_ips"`
+	LatestAt  string   `json:"latest_at"`
+}
+
 type DailySummaryData struct {
-	ReportDate     string
-	GeneratedAt    string
-	SiteName       string
-	ConsoleURL     string
-	TotalNodes     int
-	OnlineNodes    int
-	AvgCPU         float64
-	AvgMem         float64
-	ActiveGrants   int
-	HealthyBackups int
-	TotalBackups   int
-	TotalDomains   int
-	ExpiringTLS    int
-	FiringAlerts   int
-	Highlights     []string
-	Nodes          []DailyNodeRow
+	ReportDate            string                 `json:"report_date"`
+	GeneratedAt           string                 `json:"generated_at"`
+	SiteName              string                 `json:"site_name"`
+	ConsoleURL            string                 `json:"console_url"`
+	TotalNodes            int                    `json:"total_nodes"`
+	OnlineNodes           int                    `json:"online_nodes"`
+	AvgCPU                float64                `json:"avg_cpu"`
+	AvgMem                float64                `json:"avg_mem"`
+	ActiveGrants          int                    `json:"active_grants"`
+	AuthorizedPersonCount int                    `json:"authorized_person_count"`
+	AuthorizedPeople      []DailyAuthPersonRow   `json:"authorized_people"`
+	DeniedTodayTotal      int                    `json:"denied_today_total"`
+	DeniedRegions         []DailyDeniedRegionRow `json:"denied_regions"`
+	HealthyBackups        int                    `json:"healthy_backups"`
+	TotalBackups          int                    `json:"total_backups"`
+	TotalDomains          int                    `json:"total_domains"`
+	ExpiringTLS           int                    `json:"expiring_tls"`
+	FiringAlerts          int                    `json:"firing_alerts"`
+	Highlights            []string               `json:"highlights"`
+	Nodes                 []DailyNodeRow         `json:"nodes"`
 }
 
 type SMTPSettings struct {
@@ -54,7 +73,31 @@ type SMTPSettings struct {
 	User       string
 	Pass       string
 	UseTLS     bool
+	SenderName string
 	Recipients []string
+}
+
+func renderEmailSignatureHTML(siteName, consoleURL string) string {
+	sn := strings.TrimSpace(siteName)
+	if sn == "" {
+		sn = "AegisOps 海滩云卫"
+	}
+	consoleLine := ""
+	if u := strings.TrimRight(strings.TrimSpace(consoleURL), "/"); u != "" {
+		consoleLine = fmt.Sprintf(` &nbsp;|&nbsp; 控制台：<a href="%s" style="color:#0284c7;text-decoration:none;">%s</a>`, html.EscapeString(u), html.EscapeString(u))
+	}
+	return fmt.Sprintf(`
+    <div style="background:#f8fafc;border-top:1px solid #e2e8f0;padding:18px 28px;font-size:12px;color:#475569;line-height:1.7;">
+      <table width="100%%" cellpadding="0" cellspacing="0" border="0">
+        <tr>
+          <td style="vertical-align:top;">
+            <div style="font-weight:700;color:#0f172a;font-size:13px;">%s · 安全运维监控中心</div>
+            <div style="font-size:11px;color:#64748b;margin-top:2px;">多云零信任动态门禁与自动化巡检平台%s</div>
+            <div style="font-size:11px;color:#94a3b8;margin-top:6px;">此邮件由系统自动签发，请勿直接回复。如非本人或团队授权操作，请立即登录控制台核查审计日志。</div>
+          </td>
+        </tr>
+      </table>
+    </div>`, html.EscapeString(sn), consoleLine)
 }
 
 // RenderDailyReportHTML builds a polished, executive-grade HTML email compatible with
@@ -151,6 +194,58 @@ func RenderDailyReportHTML(data DailySummaryData) string {
 		alertColor = "#e11d48"
 	}
 
+	var authPeopleHTML strings.Builder
+	if len(data.AuthorizedPeople) == 0 {
+		authPeopleHTML.WriteString(`<tr><td colspan="4" style="padding:14px 12px;text-align:center;color:#64748b;font-size:12px;">当前暂无实时生效的授权放行记录</td></tr>`)
+	} else {
+		for idx, p := range data.AuthorizedPeople {
+			rowBg := "#ffffff"
+			if idx%2 == 1 {
+				rowBg = "#f8fafc"
+			}
+			ipsStr := strings.Join(p.IPs, "、")
+			if ipsStr == "" {
+				ipsStr = "-"
+			}
+			svcStr := strings.TrimSpace(p.Services)
+			if svcStr == "" {
+				svcStr = "全端口/门禁"
+			}
+			authPeopleHTML.WriteString(fmt.Sprintf(`
+<tr style="background:%s;border-top:1px solid #e2e8f0;">
+  <td style="padding:10px 12px;font-size:12px;font-weight:600;color:#0f172a;">%s</td>
+  <td style="padding:10px 10px;"><span style="display:inline-block;padding:2px 8px;border-radius:999px;font-size:11px;font-weight:700;background:#e0f2fe;color:#0369a1;font-family:Menlo,Consolas,monospace;">%d 个 IP</span></td>
+  <td style="padding:10px 10px;font-family:Menlo,Consolas,monospace;font-size:11px;color:#334155;word-break:break-all;">%s</td>
+  <td style="padding:10px 10px;font-size:11px;color:#475569;">%s</td>
+</tr>`, rowBg, html.EscapeString(p.OwnerLabel), p.ActiveIPCount, html.EscapeString(ipsStr), html.EscapeString(svcStr)))
+		}
+	}
+
+	var deniedRegionsHTML strings.Builder
+	if len(data.DeniedRegions) == 0 {
+		deniedRegionsHTML.WriteString(`<div style="padding:12px 14px;border-radius:10px;background:#f8fafc;border:1px solid #e2e8f0;color:#64748b;font-size:12px;">今日暂未记录到外部未授权拦截事件。</div>`)
+	} else {
+		deniedRegionsHTML.WriteString(`<div style="border:1px solid #fecdd3;border-radius:12px;overflow:hidden;"><table width="100%" cellpadding="0" cellspacing="0" border="0" style="border-collapse:collapse;"><thead><tr style="background:#fff1f2;text-align:left;font-size:11px;color:#9f1239;"><th style="padding:9px 12px;font-weight:600;">来源地区</th><th style="padding:9px 10px;font-weight:600;">今日拦截次数</th><th style="padding:9px 10px;font-weight:600;">代表拦截 IP</th><th style="padding:9px 10px;font-weight:600;">最近拦截时间</th></tr></thead><tbody>`)
+		for idx, dr := range data.DeniedRegions {
+			rowBg := "#ffffff"
+			if idx%2 == 1 {
+				rowBg = "#fff5f7"
+			}
+			sampleStr := strings.Join(dr.SampleIPs, "、")
+			if sampleStr == "" {
+				sampleStr = "-"
+			}
+			deniedRegionsHTML.WriteString(fmt.Sprintf(`
+<tr style="background:%s;border-top:1px solid #ffe4e6;">
+  <td style="padding:9px 12px;font-size:12px;font-weight:600;color:#881337;">%s</td>
+  <td style="padding:9px 10px;"><span style="display:inline-block;padding:2px 8px;border-radius:999px;font-size:11px;font-weight:700;background:#ffe4e6;color:#be123c;font-family:Menlo,Consolas,monospace;">%d 次</span></td>
+  <td style="padding:9px 10px;font-family:Menlo,Consolas,monospace;font-size:11px;color:#475569;word-break:break-all;">%s</td>
+  <td style="padding:9px 10px;font-family:Menlo,Consolas,monospace;font-size:11px;color:#64748b;">%s</td>
+</tr>`, rowBg, html.EscapeString(dr.Region), dr.Count, html.EscapeString(sampleStr), html.EscapeString(dr.LatestAt)))
+		}
+		deniedRegionsHTML.WriteString(`</tbody></table></div>`)
+	}
+
 	return fmt.Sprintf(`<!DOCTYPE html>
 <html lang="zh-CN">
 <head><meta charset="UTF-8"><meta name="viewport" content="width=device-width,initial-scale=1.0"></head>
@@ -183,22 +278,46 @@ func RenderDailyReportHTML(data DailySummaryData) string {
             <div style="font-size:11px;color:#64748b;margin-top:4px;">CPU %.1f%% &middot; 内存 %.1f%%</div>
           </td>
           <td width="25%%" style="background:#f8fafc;border:1px solid #e2e8f0;border-radius:12px;padding:14px 12px;">
-            <div style="font-size:11px;color:#64748b;">待处理告警</div>
-            <div style="font-size:22px;font-weight:700;color:%s;margin-top:6px;font-family:Menlo,Consolas,monospace;">%d</div>
-            <div style="font-size:11px;color:#64748b;margin-top:4px;">实时安全与资源巡检</div>
-          </td>
-          <td width="25%%" style="background:#f8fafc;border:1px solid #e2e8f0;border-radius:12px;padding:14px 12px;">
-            <div style="font-size:11px;color:#64748b;">有效放行 IP</div>
-            <div style="font-size:22px;font-weight:700;color:#0284c7;margin-top:6px;font-family:Menlo,Consolas,monospace;">%d</div>
+            <div style="font-size:11px;color:#64748b;">实时授权人数 / 凭据</div>
+            <div style="font-size:22px;font-weight:700;color:#0284c7;margin-top:6px;font-family:Menlo,Consolas,monospace;">%d<span style="font-size:13px;color:#64748b;font-weight:500;">人 / %d IP</span></div>
             <div style="font-size:11px;color:#64748b;margin-top:4px;">零信任动态门禁生效</div>
           </td>
           <td width="25%%" style="background:#f8fafc;border:1px solid #e2e8f0;border-radius:12px;padding:14px 12px;">
-            <div style="font-size:11px;color:#64748b;">备份 / 域名证书</div>
-            <div style="font-size:22px;font-weight:700;color:#0f172a;margin-top:6px;font-family:Menlo,Consolas,monospace;">%d/%d</div>
-            <div style="font-size:11px;color:#64748b;margin-top:4px;">%d 域名 &middot; %d 证书预警</div>
+            <div style="font-size:11px;color:#64748b;">当日拒绝拦截</div>
+            <div style="font-size:22px;font-weight:700;color:#e11d48;margin-top:6px;font-family:Menlo,Consolas,monospace;">%d<span style="font-size:13px;color:#94a3b8;font-weight:500;"> 次</span></div>
+            <div style="font-size:11px;color:#64748b;margin-top:4px;">覆盖 %d 个来源地区</div>
+          </td>
+          <td width="25%%" style="background:#f8fafc;border:1px solid #e2e8f0;border-radius:12px;padding:14px 12px;">
+            <div style="font-size:11px;color:#64748b;">告警 / 备份 / 证书</div>
+            <div style="font-size:22px;font-weight:700;color:%s;margin-top:6px;font-family:Menlo,Consolas,monospace;">%d<span style="font-size:13px;color:#94a3b8;font-weight:500;"> 告警</span></div>
+            <div style="font-size:11px;color:#64748b;margin-top:4px;">备份 %d/%d &middot; %d 证书预警</div>
           </td>
         </tr>
       </table>
+
+      <!-- Authorized People & IP Grants -->
+      <div style="margin-top:24px;">
+        <div style="font-size:14px;font-weight:700;color:#0f172a;margin-bottom:10px;padding-left:10px;border-left:3px solid #0ea5e9;">实时授权人员与 IP 凭据明细（共 %d 人 / %d 条生效放行）</div>
+        <div style="border:1px solid #e2e8f0;border-radius:12px;overflow:hidden;">
+          <table width="100%%" cellpadding="0" cellspacing="0" border="0" style="border-collapse:collapse;">
+            <thead>
+              <tr style="background:#f1f5f9;text-align:left;font-size:11px;color:#475569;">
+                <th style="padding:9px 12px;font-weight:600;">授权人员 / 标识</th>
+                <th style="padding:9px 10px;font-weight:600;">当前 IP 凭据数</th>
+                <th style="padding:9px 10px;font-weight:600;">放行公网 IP 列表</th>
+                <th style="padding:9px 10px;font-weight:600;">放行范围</th>
+              </tr>
+            </thead>
+            <tbody>%s</tbody>
+          </table>
+        </div>
+      </div>
+
+      <!-- Today Denied / Blocked Regional Summary -->
+      <div style="margin-top:24px;">
+        <div style="font-size:14px;font-weight:700;color:#0f172a;margin-bottom:10px;padding-left:10px;border-left:3px solid #e11d48;">当日拒绝访问与地域拦截记录（共拦截 %d 次）</div>
+        %s
+      </div>
 
       <!-- Node Status Table -->
       <div style="margin-top:24px;">
@@ -229,11 +348,8 @@ func RenderDailyReportHTML(data DailySummaryData) string {
       %s
     </div>
 
-    <!-- Footer -->
-    <div style="background:#f8fafc;border-top:1px solid #e2e8f0;padding:14px 28px;font-size:11px;color:#64748b;text-align:center;line-height:1.6;">
-      本邮件由 <strong>%s</strong> 自动生成并附带完整 PDF 归档报告（只读审计摘要）。<br/>
-      如非本人配置，请及时检查监控中心邮箱投递设置。
-    </div>
+    <!-- Branded Email Signature -->
+    %s
   </div>
 </body>
 </html>`,
@@ -242,13 +358,15 @@ func RenderDailyReportHTML(data DailySummaryData) string {
 		html.EscapeString(data.GeneratedAt),
 		healthBg, html.EscapeString(healthLabel),
 		data.OnlineNodes, data.TotalNodes, data.AvgCPU, data.AvgMem,
-		alertColor, data.FiringAlerts,
-		data.ActiveGrants,
-		data.HealthyBackups, data.TotalBackups, data.TotalDomains, data.ExpiringTLS,
+		data.AuthorizedPersonCount, data.ActiveGrants,
+		data.DeniedTodayTotal, len(data.DeniedRegions),
+		alertColor, data.FiringAlerts, data.HealthyBackups, data.TotalBackups, data.ExpiringTLS,
+		data.AuthorizedPersonCount, data.ActiveGrants, authPeopleHTML.String(),
+		data.DeniedTodayTotal, deniedRegionsHTML.String(),
 		nodeRowsHTML.String(),
 		findingsHTML.String(),
 		ctaHTML,
-		html.EscapeString(siteName),
+		renderEmailSignatureHTML(siteName, consoleURL),
 	)
 }
 
@@ -269,17 +387,51 @@ func RenderTestEmailHTML(siteName, consoleURL string) string {
     </div>
     <div style="padding:22px 24px;font-size:13px;color:#334155;line-height:1.7;">
       <div style="padding:12px 14px;border-radius:10px;background:#ecfdf5;border:1px solid #a7f3d0;color:#065f46;font-weight:600;">&#10003; 您的邮箱发信通道工作正常！</div>
-      <p style="margin:14px 0 6px;">后续每日定时运维巡检日报、登录安全验证码以及关键告警通知均可通过此通道稳定送达。</p>
+      <p style="margin:14px 0 6px;">后续每日定时运维巡检日报、登录安全验证码、访问授权邀请以及关键告警通知均可通过此通道稳定送达。</p>
       <p style="margin:0;font-size:12px;color:#64748b;">测试时间：%s &nbsp;&middot;&nbsp; 控制台：%s</p>
     </div>
+    %s
   </div>
 </body>
-</html>`, html.EscapeString(siteName), nowStr, html.EscapeString(consoleURL))
+</html>`, html.EscapeString(siteName), nowStr, html.EscapeString(consoleURL), renderEmailSignatureHTML(siteName, consoleURL))
+}
+
+// RenderOTPEmailHTML builds a formal branded HTML verification code email with signature.
+func RenderOTPEmailHTML(siteName, code, purpose, consoleURL string) string {
+	sn := strings.TrimSpace(siteName)
+	if sn == "" {
+		sn = "AegisOps 海滩云卫"
+	}
+	if strings.TrimSpace(purpose) == "" {
+		purpose = "安全登录身份验证"
+	}
+	return fmt.Sprintf(`<!DOCTYPE html>
+<html lang="zh-CN">
+<head><meta charset="UTF-8"><meta name="viewport" content="width=device-width,initial-scale=1.0"></head>
+<body style="margin:0;padding:24px 12px;background:#f1f5f9;font-family:-apple-system,BlinkMacSystemFont,'Segoe UI','PingFang SC','Microsoft YaHei',sans-serif;">
+  <div style="max-width:560px;margin:0 auto;background:#ffffff;border-radius:14px;overflow:hidden;border:1px solid #e2e8f0;box-shadow:0 6px 24px rgba(15,23,42,0.06);">
+    <div style="background:linear-gradient(135deg,#091428,#1d4ed8);padding:20px 24px;color:#ffffff;">
+      <div style="font-size:11px;font-weight:700;letter-spacing:1.5px;color:#38bdf8;">%s</div>
+      <div style="font-size:18px;font-weight:700;margin-top:4px;">%s验证码</div>
+    </div>
+    <div style="padding:22px 24px;font-size:13px;color:#334155;line-height:1.7;">
+      <p style="margin:0 0 14px;">您正在进行 <strong>%s</strong> 操作，本次 6 位一次性安全验证码如下（5 分钟内有效）：</p>
+      <div style="background:#f0f9ff;border:1px dashed #38bdf8;border-radius:12px;padding:16px;text-align:center;margin-bottom:16px;">
+        <div style="font-size:30px;font-weight:800;letter-spacing:6px;color:#0f172a;font-family:Menlo,Consolas,monospace;">%s</div>
+      </div>
+      <p style="margin:0;font-size:12px;color:#64748b;">如非本人操作，请勿将验证码泄露给任何人，并及时检查账号安全。</p>
+    </div>
+    %s
+  </div>
+</body>
+</html>`, html.EscapeString(sn), html.EscapeString(purpose), html.EscapeString(purpose), html.EscapeString(code), renderEmailSignatureHTML(sn, consoleURL))
 }
 
 // InviteEmailData holds structured fields for a formal zero-trust access invitation email.
 type InviteEmailData struct {
 	SiteName      string
+	ConsoleURL    string
+	InviteType    string // "one_time" | "long_term"
 	InviteeName   string
 	CreatedBy     string
 	NodeScopeText string
@@ -296,6 +448,19 @@ func RenderInviteEmailHTML(d InviteEmailData) string {
 	if siteName == "" {
 		siteName = "AegisOps 海滩云卫"
 	}
+	isLongTerm := d.InviteType == "long_term"
+	title := "一次性零信任访问授权邀请"
+	subLine := fmt.Sprintf("由管理员 %s 签发 &nbsp;&middot;&nbsp; 仅限本人单次核销", html.EscapeString(d.CreatedBy))
+	intro := "管理员已为您开通临时零信任门禁自助放行权限。请使用需要访问内部服务的电脑打开下方链接，并输入 6 位核销口令完成本机公网 IP 自动放行。"
+	codeLabel := "6 位核销口令（一次性有效）"
+	ctaLabel := "前往核销并放行当前 IP &rarr;"
+	if isLongTerm {
+		title = "长期多 IP 个人零信任访问通道"
+		subLine = fmt.Sprintf("由管理员 %s 签发 &nbsp;&middot;&nbsp; 绑定个人 2FA 后支持随时自助切换公网 IP", html.EscapeString(d.CreatedBy))
+		intro = "管理员已为您开通<strong>长期多 IP 个人零信任通道</strong>。首次打开请使用下方 6 位初始激活码绑定您自己的手机身份验证器（2FA）；绑定完成后，今后更换网络或出差时随时输入 6 位 2FA 动态口令即可放行新 IP，并可自主选择是否撤销上一次旧 IP。"
+		codeLabel = "6 位初始激活码（用于首次绑定您的 2FA）"
+		ctaLabel = "打开专属通道并绑定 2FA &rarr;"
+	}
 	return fmt.Sprintf(`<!DOCTYPE html>
 <html lang="zh-CN">
 <head><meta charset="UTF-8"><meta name="viewport" content="width=device-width,initial-scale=1.0"></head>
@@ -303,13 +468,13 @@ func RenderInviteEmailHTML(d InviteEmailData) string {
   <div style="max-width:600px;margin:0 auto;background:#ffffff;border-radius:16px;overflow:hidden;border:1px solid #e2e8f0;box-shadow:0 8px 30px rgba(15,23,42,0.06);">
     <div style="background:linear-gradient(135deg,#091428 0%%,#132a4f 58%%,#1d4ed8 100%%);padding:24px 28px;color:#ffffff;">
       <div style="font-size:11px;font-weight:700;letter-spacing:1.5px;color:#38bdf8;">%s</div>
-      <div style="font-size:20px;font-weight:700;margin-top:6px;">一次性零信任访问授权邀请</div>
-      <div style="font-size:12px;color:#cbd5e1;margin-top:4px;">由管理员 %s 签发 &nbsp;&middot;&nbsp; 仅限本人单次核销</div>
+      <div style="font-size:20px;font-weight:700;margin-top:6px;">%s</div>
+      <div style="font-size:12px;color:#cbd5e1;margin-top:4px;">%s</div>
     </div>
 
     <div style="padding:24px 28px 28px;font-size:13px;color:#334155;line-height:1.7;">
       <p style="margin:0 0 14px;">您好 <strong>%s</strong>：</p>
-      <p style="margin:0 0 18px;">管理员已为您开通临时零信任门禁自助放行权限。请使用需要访问内部服务的电脑打开下方链接，并输入 6 位核销口令完成本机公网 IP 自动放行。</p>
+      <p style="margin:0 0 18px;">%s</p>
 
       <div style="border:1px solid #e2e8f0;border-radius:12px;overflow:hidden;margin-bottom:20px;">
         <table width="100%%" cellpadding="0" cellspacing="0" border="0" style="border-collapse:collapse;font-size:13px;">
@@ -322,23 +487,23 @@ func RenderInviteEmailHTML(d InviteEmailData) string {
             <td style="padding:10px 14px;font-weight:600;color:#0284c7;">%s</td>
           </tr>
           <tr style="background:#f8fafc;border-bottom:1px solid #e2e8f0;">
-            <td style="padding:10px 14px;color:#64748b;">放行有效时长</td>
+            <td style="padding:10px 14px;color:#64748b;">单次放行时长</td>
             <td style="padding:10px 14px;font-weight:600;color:#0f172a;">%s（到期自动回收）</td>
           </tr>
           <tr style="background:#ffffff;">
-            <td style="padding:10px 14px;color:#64748b;">链接有效期至</td>
+            <td style="padding:10px 14px;color:#64748b;">通道有效期至</td>
             <td style="padding:10px 14px;font-family:Menlo,Consolas,monospace;font-size:12px;color:#475569;">%s</td>
           </tr>
         </table>
       </div>
 
       <div style="background:#f0f9ff;border:1px dashed #38bdf8;border-radius:12px;padding:16px;text-align:center;margin-bottom:22px;">
-        <div style="font-size:12px;color:#0369a1;margin-bottom:6px;">6 位核销口令（一次性有效）</div>
+        <div style="font-size:12px;color:#0369a1;margin-bottom:6px;">%s</div>
         <div style="font-size:28px;font-weight:800;letter-spacing:6px;color:#0f172a;font-family:Menlo,Consolas,monospace;">%s</div>
       </div>
 
       <div style="text-align:center;margin-bottom:18px;">
-        <a href="%s" target="_blank" style="display:inline-block;padding:12px 30px;border-radius:10px;background:linear-gradient(90deg,#0284c7,#4f46e5);color:#ffffff;font-size:14px;font-weight:600;text-decoration:none;letter-spacing:0.3px;">前往核销并放行当前 IP &rarr;</a>
+        <a href="%s" target="_blank" style="display:inline-block;padding:12px 30px;border-radius:10px;background:linear-gradient(90deg,#0284c7,#4f46e5);color:#ffffff;font-size:14px;font-weight:600;text-decoration:none;letter-spacing:0.3px;">%s</a>
       </div>
 
       <div style="font-size:11px;color:#64748b;word-break:break-all;background:#f8fafc;border-radius:8px;padding:10px 12px;">
@@ -347,24 +512,26 @@ func RenderInviteEmailHTML(d InviteEmailData) string {
       </div>
     </div>
 
-    <div style="background:#f8fafc;border-top:1px solid #e2e8f0;padding:14px 28px;font-size:11px;color:#64748b;text-align:center;line-height:1.6;">
-      本邮件由 <strong>%s</strong> 自动发送。该链接核销一次后即自动失效，请勿转发给无关人员。
-    </div>
+    %s
   </div>
 </body>
 </html>`,
 		html.EscapeString(siteName),
-		html.EscapeString(d.CreatedBy),
+		title,
+		subLine,
 		html.EscapeString(d.InviteeName),
+		intro,
 		html.EscapeString(d.NodeScopeText),
 		html.EscapeString(d.ServicesText),
 		html.EscapeString(d.DurationText),
 		html.EscapeString(d.ExpiresAtText),
+		codeLabel,
 		html.EscapeString(d.Passcode),
 		html.EscapeString(d.InviteURL),
+		ctaLabel,
 		html.EscapeString(d.InviteURL),
 		html.EscapeString(d.InviteURL),
-		html.EscapeString(siteName),
+		renderEmailSignatureHTML(siteName, d.ConsoleURL),
 	)
 }
 
@@ -559,9 +726,9 @@ func generateChineseGoPDF(data DailySummaryData, fontPath string) ([]byte, error
 	}
 	kpis := []kpiBox{
 		{"在线主机", fmt.Sprintf("%d / %d", data.OnlineNodes, data.TotalNodes), fmt.Sprintf("CPU %.1f%% · 内存 %.1f%%", data.AvgCPU, data.AvgMem), 15, 23, 42},
-		{"待处理告警", fmt.Sprintf("%d 条", data.FiringAlerts), "实时安全与资源巡检", alertR, alertG, alertB},
-		{"有效放行 IP", fmt.Sprintf("%d 条", data.ActiveGrants), "零信任动态门禁生效", 2, 132, 199},
-		{"备份 / 域名证书", fmt.Sprintf("%d / %d", data.HealthyBackups, data.TotalBackups), fmt.Sprintf("%d 域名 · %d 证书预警", data.TotalDomains, data.ExpiringTLS), 15, 23, 42},
+		{"实时授权人数 / 凭据", fmt.Sprintf("%d人 / %dIP", data.AuthorizedPersonCount, data.ActiveGrants), "零信任动态门禁生效", 2, 132, 199},
+		{"当日拒绝拦截", fmt.Sprintf("%d 次", data.DeniedTodayTotal), fmt.Sprintf("覆盖 %d 个来源地区", len(data.DeniedRegions)), 225, 29, 72},
+		{"告警 / 备份 / 证书", fmt.Sprintf("%d 告警", data.FiringAlerts), fmt.Sprintf("备份 %d/%d · %d 证书预警", data.HealthyBackups, data.TotalBackups, data.ExpiringTLS), alertR, alertG, alertB},
 	}
 	for i, k := range kpis {
 		x := 40.0 + float64(i)*131.0
@@ -638,11 +805,102 @@ func generateChineseGoPDF(data DailySummaryData, fontPath string) ([]byte, error
 		}
 	}
 
-	// 4. Key Findings Section
-	y += 28
-	if y > 720 {
-		y = 720
+	ensureSpace := func(need float64) {
+		if y+need > 775 {
+			pdf.AddPage()
+			y = 46
+		}
 	}
+
+	// 3.5 Authorized People & IP Grants Section
+	y += 22
+	ensureSpace(70)
+	pdf.SetFillColor(14, 165, 233)
+	pdf.RectFromUpperLeftWithStyle(40, y-11, 3, 13, "F")
+	drawText(50, y, 11.5, 15, 23, 42, fmt.Sprintf("实时授权人员与 IP 凭据明细（共 %d 人 / %d 条生效放行）", data.AuthorizedPersonCount, data.ActiveGrants))
+	y += 14
+	if len(data.AuthorizedPeople) == 0 {
+		drawText(50, y+12, 9, 100, 116, 139, "当前暂无实时生效的授权放行记录。")
+		y += 22
+	} else {
+		pdf.SetFillColor(241, 245, 249)
+		pdf.RectFromUpperLeftWithStyle(40, y, 516, 20, "F")
+		drawText(48, y+13, 8.2, 71, 85, 105, "授权人员")
+		drawText(180, y+13, 8.2, 71, 85, 105, "有效 IP 凭据")
+		drawText(260, y+13, 8.2, 71, 85, 105, "放行公网 IP 列表")
+		y += 20
+		for i, p := range data.AuthorizedPeople {
+			if i >= 12 {
+				break
+			}
+			ensureSpace(22)
+			if i%2 == 1 {
+				pdf.SetFillColor(248, 250, 252)
+				pdf.RectFromUpperLeftWithStyle(40, y, 516, 20, "F")
+			}
+			pdf.SetStrokeColor(226, 232, 240)
+			pdf.SetLineWidth(0.5)
+			pdf.Line(40, y+20, 556, y+20)
+			lbl := p.OwnerLabel
+			if r := []rune(lbl); len(r) > 12 {
+				lbl = string(r[:12]) + ".."
+			}
+			ipList := strings.Join(p.IPs, ", ")
+			if r := []rune(ipList); len(r) > 42 {
+				ipList = string(r[:42]) + ".."
+			}
+			drawText(48, y+13, 8.5, 15, 23, 42, lbl)
+			drawText(180, y+13, 8.5, 2, 132, 199, fmt.Sprintf("%d 个 IP", p.ActiveIPCount))
+			drawText(260, y+13, 8.2, 51, 65, 85, ipList)
+			y += 20
+		}
+	}
+
+	// 3.6 Today's Denied / Regional Block Summary
+	y += 22
+	ensureSpace(70)
+	pdf.SetFillColor(225, 29, 72)
+	pdf.RectFromUpperLeftWithStyle(40, y-11, 3, 13, "F")
+	drawText(50, y, 11.5, 15, 23, 42, fmt.Sprintf("当日拒绝访问与地域拦截记录（共拦截 %d 次）", data.DeniedTodayTotal))
+	y += 14
+	if len(data.DeniedRegions) == 0 {
+		drawText(50, y+12, 9, 100, 116, 139, "今日暂未记录到外部未授权拦截事件。")
+		y += 22
+	} else {
+		pdf.SetFillColor(255, 241, 242)
+		pdf.RectFromUpperLeftWithStyle(40, y, 516, 20, "F")
+		drawText(48, y+13, 8.2, 159, 18, 57, "来源地区")
+		drawText(170, y+13, 8.2, 159, 18, 57, "拦截次数")
+		drawText(245, y+13, 8.2, 159, 18, 57, "代表拦截 IP")
+		drawText(445, y+13, 8.2, 159, 18, 57, "最近拦截时间")
+		y += 20
+		for i, dr := range data.DeniedRegions {
+			if i >= 12 {
+				break
+			}
+			ensureSpace(22)
+			if i%2 == 1 {
+				pdf.SetFillColor(255, 245, 247)
+				pdf.RectFromUpperLeftWithStyle(40, y, 516, 20, "F")
+			}
+			pdf.SetStrokeColor(255, 228, 230)
+			pdf.SetLineWidth(0.5)
+			pdf.Line(40, y+20, 556, y+20)
+			ips := strings.Join(dr.SampleIPs, ", ")
+			if r := []rune(ips); len(r) > 28 {
+				ips = string(r[:28]) + ".."
+			}
+			drawText(48, y+13, 8.5, 136, 19, 55, dr.Region)
+			drawText(170, y+13, 8.5, 190, 18, 60, fmt.Sprintf("%d 次", dr.Count))
+			drawText(245, y+13, 8.2, 71, 85, 105, ips)
+			drawText(445, y+13, 8.0, 100, 116, 139, dr.LatestAt)
+			y += 20
+		}
+	}
+
+	// 4. Key Findings Section
+	y += 24
+	ensureSpace(65)
 	pdf.SetFillColor(79, 70, 229)
 	pdf.RectFromUpperLeftWithStyle(40, y-11, 3, 13, "F")
 	drawText(50, y, 11.5, 15, 23, 42, "巡检结论与处置建议")
@@ -744,8 +1002,12 @@ func SendPDFEmail(cfg SMTPSettings, subject, body, filename string, pdfData []by
 	}
 
 	boundary := fmt.Sprintf("AEGIS_OPS_%d", time.Now().UnixNano())
+	senderName := strings.TrimSpace(cfg.SenderName)
+	if senderName == "" {
+		senderName = "AegisOps 海滩云卫"
+	}
 	var msg bytes.Buffer
-	msg.WriteString(fmt.Sprintf("From: %s\r\n", cfg.User))
+	msg.WriteString(fmt.Sprintf("From: %s <%s>\r\n", mime.BEncoding.Encode("UTF-8", senderName), cfg.User))
 	msg.WriteString(fmt.Sprintf("To: %s\r\n", strings.Join(cfg.Recipients, ", ")))
 	msg.WriteString(fmt.Sprintf("Subject: %s\r\n", mime.BEncoding.Encode("UTF-8", subject)))
 	msg.WriteString("MIME-Version: 1.0\r\n")
