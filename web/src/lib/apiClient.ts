@@ -466,8 +466,10 @@ export interface NodeMetricPoint {
   net_out_kbps: number;
 }
 
-export async function fetchNodeMetrics(nodeId: number): Promise<NodeMetricPoint[]> {
-  const rows = await apiFetch<NodeMetricPoint[]>(`/api/nodes/${nodeId}/metrics`);
+export type NodeMetricRange = '1h' | '24h' | '7d' | '30d';
+
+export async function fetchNodeMetrics(nodeId: number, range: NodeMetricRange = '1h'): Promise<NodeMetricPoint[]> {
+  const rows = await apiFetch<NodeMetricPoint[]>(`/api/nodes/${nodeId}/metrics?range=${encodeURIComponent(range)}`);
   return [...(rows ?? [])].reverse();
 }
 

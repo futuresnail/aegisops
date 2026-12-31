@@ -21,7 +21,7 @@ import {
 import type { EChartsCoreOption } from 'echarts/core';
 import { EChartBox } from '../components/EChartBox';
 import { WebSSHTerminalModal } from '../components/WebSSHTerminalModal';
-import { enrollSelfHost, fetchNodeMetrics, fetchSelfHostStatus, NodeMetricPoint, SelfHostStatusDTO } from '../lib/apiClient';
+import { enrollSelfHost, fetchNodeMetrics, fetchSelfHostStatus, NodeMetricPoint, NodeMetricRange, SelfHostStatusDTO } from '../lib/apiClient';
 import { CloudProvider, ServerNode, ThemeMode } from '../types';
 
 const CLOUD_PROVIDERS: CloudProvider[] = ['腾讯云', '阿里云', '华为云', '火山引擎', '百度智能云', '其他云'];
@@ -492,7 +492,8 @@ export const NodesPage: React.FC<NodesPageProps> = ({
   const filtered = nodes.filter((n) => providerFilter === '全部' || n.provider === providerFilter);
   const selectedNode = filtered.find((n) => n.id === selectedId) ?? filtered[0] ?? null;
 
-  // Real 1h time-series metrics for selected node
+  // Real time-series metrics for selected node (1h / 24h / 7d / 30d)
+  const [metricRange, setMetricRange] = useState<NodeMetricRange>('1h');
   const [liveMetrics, setLiveMetrics] = useState<NodeMetricPoint[]>([]);
   const selectedNodeIdVal = selectedNode?.id ?? 0;
 
@@ -503,26 +504,22 @@ export const NodesPage: React.FC<NodesPageProps> = ({
     }
     let cancelled = false;
     const load = () => {
-      fetchNodeMetrics(selectedNodeIdVal)
+      fetchNodeMetrics(selectedNodeIdVal, metricRange)
         .then((pts) => {
           if (!cancelled) {
-            const cutoff = Date.now() - 3600 * 1000;
-            const recent = pts.filter((p) => {
-              const t = new Date(p.recorded_at).getTime();
-              return Number.isFinite(t) && t >= cutoff;
-            });
-            setLiveMetrics(recent.length > 0 ? recent : pts.slice(-60));
+            setLiveMetrics(pts);
           }
         })
         .catch(() => {});
     };
     load();
-    const timer = setInterval(load, 15000);
+    const refreshMs = metricRange === '1h' ? 15000 : 60000;
+    const timer = setInterval(load, refreshMs);
     return () => {
       cancelled = true;
       clearInterval(timer);
     };
-  }, [isLiveMode, selectedNodeIdVal]);
+  }, [isLiveMode, selectedNodeIdVal, metricRange]);
 
   const handleCopy = async (text: string) => {
     try {
@@ -628,9 +625,17 @@ export const NodesPage: React.FC<NodesPageProps> = ({
     const xLabels = useLive
       ? liveMetrics.map((p) => {
           const d = new Date(p.recorded_at);
-          return Number.isFinite(d.getTime())
-            ? d.toLocaleTimeString('zh-CN', { hour12: false, hour: '2-digit', minute: '2-digit', second: '2-digit' })
-            : String(p.recorded_at).slice(11, 19);
+          if (!Number.isFinite(d.getTime())) return String(p.recorded_at).slice(11, 19);
+          if (metricRange === '1h') {
+            return d.toLocaleTimeString('zh-CN', { hour12: false, hour: '2-digit', minute: '2-digit', second: '2-digit' });
+          }
+          if (metricRange === '24h') {
+            return d.toLocaleTimeString('zh-CN', { hour12: false, hour: '2-digit', minute: '2-digit' });
+          }
+          const mm = String(d.getMonth() + 1).padStart(2, '0');
+          const dd = String(d.getDate()).padStart(2, '0');
+          const hh = String(d.getHours()).padStart(2, '0');
+          return metricRange === '7d' ? `${mm}-${dd} ${hh}:00` : `${mm}-${dd}`;
         })
       : ['-55m', '-50m', '-45m', '-40m', '-35m', '-30m', '-25m', '-20m', '-15m', '-10m', '-5m', '现在'];
     const cpuData = useLive ? liveMetrics.map((p) => Number(p.cpu_usage.toFixed(1))) : node.cpuHistory;
@@ -861,7 +866,12 @@ export const NodesPage: React.FC<NodesPageProps> = ({
                 {/* Mobile & Tablet Inline Detail Drawer (no scrolling to bottom!) */}
                 {isSelected && (
                   <div className="mt-4 border-t border-slate-200 pt-3.5 dark:border-slate-800 xl:hidden">
-                    <NodeDetailContent node={node} option={buildDetailOption(node)} />
+                    <NodeDetailContent
+                      node={node}
+                      option={buildDetailOption(node)}
+                      metricRange={metricRange}
+                      onChangeMetricRange={setMetricRange}
+                    />
                   </div>
                 )}
               </div>
@@ -873,7 +883,12 @@ export const NodesPage: React.FC<NodesPageProps> = ({
         <div className="ops-card sticky top-0 hidden rounded-[10px] p-5 xl:block">
           {selectedNode ? (
             <>
-              <NodeDetailContent node={selectedNode} option={buildDetailOption(selectedNode)} />
+              <NodeDetailContent
+                node={selectedNode}
+                option={buildDetailOption(selectedNode)}
+                metricRange={metricRange}
+                onChangeMetricRange={setMetricRange}
+              />
               {(onUpdateNode || onExecTerminal || onSSHInstallNode || onDeleteNode) && (
                 <div className="mt-4 flex flex-nowrap items-center gap-2 overflow-x-auto border-t border-slate-200 pt-3 dark:border-slate-800">
                   {onExecTerminal && (
@@ -1855,7 +1870,21 @@ export const NodesPage: React.FC<NodesPageProps> = ({
   );
 };
 
-const NodeDetailContent: React.FC<{ node: ServerNode; option: EChartsCoreOption }> = ({ node, option }) => (
+const METRIC_RANGE_OPTIONS: Array<{ key: NodeMetricRange; label: string; title: string }> = [
+  { key: '1h', label: '1小时', title: '近 1 小时' },
+  { key: '24h', label: '天', title: '近 24 小时' },
+  { key: '7d', label: '周', title: '近 7 天' },
+  { key: '30d', label: '月', title: '近 30 天' },
+];
+
+const NodeDetailContent: React.FC<{
+  node: ServerNode;
+  option: EChartsCoreOption;
+  metricRange: NodeMetricRange;
+  onChangeMetricRange: (r: NodeMetricRange) => void;
+}> = ({ node, option, metricRange, onChangeMetricRange }) => {
+  const rangeTitle = METRIC_RANGE_OPTIONS.find((r) => r.key === metricRange)?.title ?? '近 1 小时';
+  return (
   <>
     <div className="flex items-center justify-between border-b border-slate-200 pb-3 dark:border-slate-800">
       <div className="min-w-0">
@@ -1910,11 +1939,30 @@ const NodeDetailContent: React.FC<{ node: ServerNode; option: EChartsCoreOption 
     </div>
 
     <div className="mt-4">
-      <div className="mb-1 text-xs font-medium text-slate-700 dark:text-slate-300">近 1 小时 CPU &amp; 内存趋势</div>
+      <div className="mb-1.5 flex items-center justify-between gap-2">
+        <div className="text-xs font-medium text-slate-700 dark:text-slate-300">{rangeTitle} CPU &amp; 内存趋势</div>
+        <div className="inline-flex rounded-md border border-slate-200 bg-slate-100/90 p-0.5 text-[10px] dark:border-slate-700/80 dark:bg-slate-900">
+          {METRIC_RANGE_OPTIONS.map((opt) => (
+            <button
+              key={opt.key}
+              type="button"
+              onClick={() => onChangeMetricRange(opt.key)}
+              className={`rounded px-1.5 py-0.5 font-medium transition ${
+                metricRange === opt.key
+                  ? 'bg-white text-sky-700 shadow-sm dark:bg-slate-800 dark:text-cyan-300'
+                  : 'text-slate-500 hover:text-slate-800 dark:text-slate-400 dark:hover:text-slate-200'
+              }`}
+            >
+              {opt.label}
+            </button>
+          ))}
+        </div>
+      </div>
       <EChartBox option={option} height={180} />
     </div>
   </>
-);
+  );
+};
 
 const MetricBar: React.FC<{ icon: React.ReactNode; label: string; value: number }> = ({
   icon,

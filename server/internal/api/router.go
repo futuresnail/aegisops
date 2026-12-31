@@ -1470,9 +1470,91 @@ func (s *Server) handleDeleteNode(c *gin.Context) {
 
 func (s *Server) handleNodeMetrics(c *gin.Context) {
 	id, _ := strconv.Atoi(c.Param("id"))
-	var metrics []model.NodeMetric
-	s.db.Where("node_id = ?", id).Order("recorded_at desc").Limit(120).Find(&metrics)
-	c.JSON(http.StatusOK, metrics)
+	rangeParam := strings.ToLower(strings.TrimSpace(c.DefaultQuery("range", "1h")))
+
+	var since time.Time
+	var bucketSec int64
+	now := time.Now()
+	switch rangeParam {
+	case "24h", "1d", "day":
+		since = now.Add(-24 * time.Hour)
+		bucketSec = 15 * 60 // ~96 buckets
+	case "7d", "1w", "week":
+		since = now.Add(-7 * 24 * time.Hour)
+		bucketSec = 2 * 3600 // ~84 buckets
+	case "30d", "1m", "month":
+		since = now.Add(-30 * 24 * time.Hour)
+		bucketSec = 8 * 3600 // ~90 buckets
+	default:
+		since = now.Add(-1 * time.Hour)
+		bucketSec = 0 // raw points for 1h
+	}
+
+	if bucketSec == 0 {
+		var metrics []model.NodeMetric
+		s.db.Where("node_id = ? AND recorded_at >= ?", id, since).Order("recorded_at desc").Limit(120).Find(&metrics)
+		if len(metrics) == 0 {
+			// Fallback to latest 60 points if node recently went offline
+			s.db.Where("node_id = ?", id).Order("recorded_at desc").Limit(60).Find(&metrics)
+		}
+		c.JSON(http.StatusOK, metrics)
+		return
+	}
+
+	var raw []model.NodeMetric
+	s.db.Where("node_id = ? AND recorded_at >= ?", id, since).Order("recorded_at asc").Find(&raw)
+	if len(raw) == 0 {
+		c.JSON(http.StatusOK, []model.NodeMetric{})
+		return
+	}
+
+	// Downsample into fixed time buckets (averaging values) for fast, smooth 24h / 7d / 30d rendering
+	type agg struct {
+		nodeID uint
+		ts     int64
+		count  float64
+		cpu    float64
+		mem    float64
+		disk   float64
+		load1  float64
+		netIn  float64
+		netOut float64
+	}
+	buckets := make([]*agg, 0, 100)
+	bucketMap := make(map[int64]*agg, 100)
+	for _, m := range raw {
+		bKey := (m.RecordedAt.Unix() / bucketSec) * bucketSec
+		a, ok := bucketMap[bKey]
+		if !ok {
+			a = &agg{nodeID: m.NodeID, ts: bKey}
+			bucketMap[bKey] = a
+			buckets = append(buckets, a)
+		}
+		a.count++
+		a.cpu += m.CPUUsage
+		a.mem += m.MemUsage
+		a.disk += m.DiskUsage
+		a.load1 += m.Load1
+		a.netIn += m.NetInKBps
+		a.netOut += m.NetOutKBps
+	}
+
+	// Return newest-first to stay 100% compatible with existing clients
+	out := make([]model.NodeMetric, 0, len(buckets))
+	for i := len(buckets) - 1; i >= 0; i-- {
+		a := buckets[i]
+		out = append(out, model.NodeMetric{
+			NodeID:     a.nodeID,
+			CPUUsage:   a.cpu / a.count,
+			MemUsage:   a.mem / a.count,
+			DiskUsage:  a.disk / a.count,
+			Load1:      a.load1 / a.count,
+			NetInKBps:  a.netIn / a.count,
+			NetOutKBps: a.netOut / a.count,
+			RecordedAt: time.Unix(a.ts, 0),
+		})
+	}
+	c.JSON(http.StatusOK, out)
 }
 
 func (s *Server) handleListGrants(c *gin.Context) {
