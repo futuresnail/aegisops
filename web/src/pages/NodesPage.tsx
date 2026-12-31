@@ -268,8 +268,12 @@ export const NodesPage: React.FC<NodesPageProps> = ({
     }
   };
 
-  // Interactive Web Virtual Terminal Modal state (Real xterm.js SSH PTY over WebSocket)
-  const [terminalNode, setTerminalNode] = useState<ServerNode | null>(null);
+  // Interactive Web Virtual Terminal Modal state (store node ID so live version/status updates flow in automatically)
+  const [terminalNodeId, setTerminalNodeId] = useState<number | null>(null);
+  const terminalNode = useMemo(
+    () => (terminalNodeId === null ? null : nodes.find((n) => n.id === terminalNodeId) ?? null),
+    [nodes, terminalNodeId],
+  );
 
   const readPrivateKeyFile = (
     file: File | undefined,
@@ -297,7 +301,7 @@ export const NodesPage: React.FC<NodesPageProps> = ({
   };
 
   const openTerminalModal = (node: ServerNode) => {
-    setTerminalNode(node);
+    setTerminalNodeId(node.id);
   };
 
   const handleToggleSiteGate = async (node: ServerNode, confPath: string, service: string, nextEnable: boolean) => {
@@ -1834,7 +1838,7 @@ export const NodesPage: React.FC<NodesPageProps> = ({
           centerVersion={centerVersion}
           isLiveMode={isLiveMode}
           onUpgradeNodeWSS={onUpgradeNodeWSS}
-          onClose={() => setTerminalNode(null)}
+          onClose={() => setTerminalNodeId(null)}
         />
       )}
 

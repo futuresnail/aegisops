@@ -1470,6 +1470,12 @@ export default function App() {
                     window.setTimeout(() => {
                       void refreshLiveClusterData();
                     }, 6000);
+                    window.setTimeout(() => {
+                      void refreshLiveClusterData();
+                    }, 12000);
+                    window.setTimeout(() => {
+                      void refreshLiveClusterData();
+                    }, 18000);
                     return { ok: true, message: msg };
                   };
                   if (!totpEnabled) {
@@ -2438,6 +2444,12 @@ export default function App() {
             window.setTimeout(() => {
               void refreshLiveClusterData();
             }, 6000);
+            window.setTimeout(() => {
+              void refreshLiveClusterData();
+            }, 12000);
+            window.setTimeout(() => {
+              void refreshLiveClusterData();
+            }, 18000);
             wssUpgradePrompt.resolve({ ok: true, message: msg });
             setWssUpgradePrompt(null);
           } catch (err) {
