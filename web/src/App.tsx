@@ -1133,23 +1133,8 @@ export default function App() {
           {renderNavGroup('security', '网络防护与安全')}
         </nav>
 
-        {/* Bottom Environment & 2FA Status Card */}
-        <div className="space-y-2.5">
-          <button
-            onClick={() => setShow2FAModal(true)}
-            className={`flex w-full items-center justify-between rounded-lg border px-3 py-2.5 text-left text-xs transition ${
-              totpEnabled
-                ? 'border-emerald-500/30 bg-emerald-500/10 text-emerald-700 dark:text-emerald-300'
-                : 'border-amber-500/30 bg-amber-500/10 text-amber-800 hover:bg-amber-500/15 dark:text-amber-300'
-            }`}
-          >
-            <span className="flex items-center gap-2 font-semibold">
-              <Smartphone className="h-4 w-4" />
-              2FA 双因素认证
-            </span>
-            <span className="text-[10px] font-medium">{totpEnabled ? '已开启' : '去绑定 →'}</span>
-          </button>
-
+        {/* Bottom Environment & Version Card */}
+        <div className="space-y-2">
           <div className="rounded-[10px] border border-slate-200/80 bg-slate-50/90 p-3 dark:border-slate-800/80 dark:bg-slate-900/70">
             <div className="flex items-center justify-between text-[11px]">
               <span className="flex items-center gap-1.5 font-semibold text-emerald-700 dark:text-emerald-300">
