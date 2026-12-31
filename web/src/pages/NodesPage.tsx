@@ -972,7 +972,7 @@ export const NodesPage: React.FC<NodesPageProps> = ({
                     </div>
                   </div>
                   <div className="shrink-0 text-right text-xs text-slate-500 dark:text-slate-400 tabular-nums">
-                    <div title="系统 1 分钟平均负载（不超过 CPU 核心数为健康）">负载 {node.load1}</div>
+                    <div title="Linux 近 1 分钟实时平均负载（不超过 CPU 核心数为健康）">1分钟负载 {node.load1}</div>
                     <div className="mt-0.5 flex items-center justify-end gap-1 xl:hidden">
                       {isSelected ? <ChevronUp className="h-4 w-4" /> : <ChevronDown className="h-4 w-4" />}
                     </div>
