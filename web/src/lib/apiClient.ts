@@ -286,6 +286,60 @@ export async function rollbackCenterTLS(revisionId: number) {
   });
 }
 
+export interface TLSApplicationRecordDTO {
+  id: string;
+  time: string;
+  action: string;
+  action_label: string;
+  mode: string;
+  domains: string;
+  issuer: string;
+  status: 'success' | 'failed' | 'warning';
+  actor: string;
+  detail: string;
+  fingerprint?: string;
+  not_after?: string;
+  revision_id?: number;
+  active?: boolean;
+}
+
+export interface TLSAutoRenewEntryDTO {
+  scope: 'center' | 'managed_domain';
+  domains: string;
+  mode: string;
+  issuer: string;
+  acme_env?: string;
+  not_after: string;
+  days_remaining: number | null;
+  auto_renew_enabled: boolean;
+  renew_before_days: number;
+  next_renew_date: string;
+  renew_status: string;
+  last_renew_attempt_at: string;
+  consecutive_failures: number;
+  last_error: string;
+  can_configure_renew: boolean;
+}
+
+export interface TLSRecordsResponse {
+  application_records: TLSApplicationRecordDTO[];
+  auto_renew_entries: TLSAutoRenewEntryDTO[];
+}
+
+export async function fetchCenterTLSRecords(): Promise<TLSRecordsResponse> {
+  return apiFetch<TLSRecordsResponse>('/api/tls/records');
+}
+
+export async function updateCenterTLSAutoRenew(payload: {
+  auto_renew_enabled: boolean;
+  renew_before_days: number;
+}): Promise<{ ok: boolean; config: CenterTLSConfigDTO }> {
+  return apiFetch<{ ok: boolean; config: CenterTLSConfigDTO }>('/api/tls/auto-renew', {
+    method: 'PUT',
+    body: JSON.stringify(payload),
+  });
+}
+
 export async function downloadCenterPublicCert(): Promise<string> {
   const token = getAuthToken();
   const resp = await fetch('/api/tls/ca-cert', {

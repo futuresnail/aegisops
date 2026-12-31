@@ -3,6 +3,7 @@ import {
   AlertTriangle,
   Check,
   CheckCircle2,
+  ClipboardList,
   Copy,
   Download,
   History,
@@ -24,6 +25,7 @@ import {
   rollbackCenterTLS,
   uploadCenterTLSPEM,
 } from '../lib/apiClient';
+import { TLSRecordsModal } from './TLSRecordsModal';
 
 interface CenterTLSManagerProps {
   isLiveMode: boolean;
@@ -94,6 +96,7 @@ export const CenterTLSManager: React.FC<CenterTLSManagerProps> = ({ isLiveMode }
   const [modeTab, setModeTab] = useState<'self_signed' | 'upload' | 'acme'>('self_signed');
   const [feedback, setFeedback] = useState<{ type: 'ok' | 'err'; text: string } | null>(null);
   const [copiedFP, setCopiedFP] = useState(false);
+  const [recordsModalOpen, setRecordsModalOpen] = useState(false);
 
   // Self-signed form
   const [selfDomains, setSelfDomains] = useState(() => (isLiveMode ? window.location.hostname : 'ops.example.com'));
@@ -324,6 +327,14 @@ export const CenterTLSManager: React.FC<CenterTLSManagerProps> = ({ isLiveMode }
             )}
           </div>
           <div className="flex flex-wrap items-center gap-2">
+            <button
+              type="button"
+              onClick={() => setRecordsModalOpen(true)}
+              className="inline-flex items-center gap-1.5 rounded-lg border border-indigo-500/40 bg-indigo-500/10 px-3 py-1.5 text-xs font-medium text-indigo-700 transition hover:bg-indigo-500/20 dark:text-indigo-300"
+            >
+              <ClipboardList className="h-3.5 w-3.5" />
+              申请与续期记录
+            </button>
             <button
               type="button"
               onClick={handleDownloadCert}
@@ -689,6 +700,16 @@ export const CenterTLSManager: React.FC<CenterTLSManagerProps> = ({ isLiveMode }
           </div>
         )}
       </div>
+
+      <TLSRecordsModal
+        open={recordsModalOpen}
+        isLiveMode={isLiveMode}
+        busy={busy}
+        onClose={() => setRecordsModalOpen(false)}
+        onManualRenew={handleManualRenew}
+        onRollback={handleRollback}
+        onAutoRenewUpdated={loadStatus}
+      />
     </div>
   );
 };
