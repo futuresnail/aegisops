@@ -48,6 +48,7 @@ export const WebSSHTerminalModal: React.FC<WebSSHTerminalModalProps> = ({
   const [statusLabel, setStatusLabel] = useState('');
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
   const [upgrading, setUpgrading] = useState(false);
+  const [winMode, setWinMode] = useState<'normal' | 'maximized' | 'minimized'>('normal');
 
   const containerRef = useRef<HTMLDivElement | null>(null);
   const termRef = useRef<XTerm | null>(null);
@@ -292,17 +293,28 @@ export const WebSSHTerminalModal: React.FC<WebSSHTerminalModalProps> = ({
     };
   }, []);
 
-  // Re-fit terminal whenever channel or SSH header collapses/expands
+  // Re-fit terminal whenever channel, window size, or SSH header changes
   useEffect(() => {
+    if (winMode === 'minimized') return;
     const t = window.setTimeout(() => {
       try {
         fitRef.current?.fit();
+        const ws = wsRef.current;
+        if (termRef.current && ws && ws.readyState === WebSocket.OPEN) {
+          ws.send(
+            JSON.stringify({
+              type: 'resize',
+              cols: termRef.current.cols,
+              rows: termRef.current.rows,
+            }),
+          );
+        }
       } catch {
         // ignore
       }
     }, 60);
     return () => window.clearTimeout(t);
-  }, [channel, status, authType]);
+  }, [channel, status, authType, winMode]);
 
   const switchChannel = (next: 'agent' | 'ssh') => {
     if (next === channel) return;
@@ -525,18 +537,87 @@ export const WebSSHTerminalModal: React.FC<WebSSHTerminalModalProps> = ({
     }
   };
 
+  const handleCloseModal = () => {
+    cleanupConnection();
+    setSshPass('');
+    setSshKey('');
+    setSshPassphrase('');
+    onClose();
+  };
+
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/75 p-3 backdrop-blur-sm md:p-5">
-      <div className="flex h-[88vh] w-full max-w-5xl flex-col overflow-hidden rounded-[12px] border border-slate-700/80 bg-[#080d18] text-slate-100 shadow-2xl">
-        {/* Top Window Bar */}
-        <div className="flex flex-wrap items-center justify-between gap-2 border-b border-slate-800 bg-[#0f172a] px-4 py-2.5">
-          <div className="flex items-center gap-2.5">
-            <div className="flex items-center gap-1.5">
-              <span className="h-2.5 w-2.5 rounded-full bg-rose-500/80" />
-              <span className="h-2.5 w-2.5 rounded-full bg-amber-400/80" />
-              <span className="h-2.5 w-2.5 rounded-full bg-emerald-400/80" />
-            </div>
-            <Terminal className="ml-1 h-4 w-4 text-cyan-400" />
+    <>
+      {/* Minimized Floating Dock Pill (keeps live xterm & WebSocket session alive!) */}
+      {winMode === 'minimized' && (
+        <div className="fixed bottom-5 right-5 z-50 flex items-center gap-2 rounded-full border border-cyan-500/40 bg-[#0f172a]/95 px-3.5 py-2 text-xs text-slate-100 shadow-2xl backdrop-blur-md">
+          <Terminal className="h-4 w-4 text-cyan-400" />
+          <button
+            type="button"
+            onClick={() => setWinMode('normal')}
+            className="font-mono font-semibold text-white hover:text-cyan-300"
+            title="点击恢复终端窗口"
+          >
+            {node.name} ({hostDisplay})
+          </button>
+          <span className="rounded bg-cyan-500/15 px-1.5 py-0.5 text-[10px] text-cyan-300">会话保持中</span>
+          <button
+            type="button"
+            onClick={() => setWinMode('normal')}
+            className="rounded-md bg-cyan-500/20 px-2 py-0.5 text-[11px] font-medium text-cyan-300 hover:bg-cyan-500/30"
+          >
+            恢复
+          </button>
+          <button
+            type="button"
+            onClick={handleCloseModal}
+            className="rounded p-0.5 text-slate-400 hover:text-rose-400"
+            title="关闭终端"
+          >
+            <X className="h-3.5 w-3.5" />
+          </button>
+        </div>
+      )}
+
+      <div
+        className={`fixed inset-0 z-50 flex items-center justify-center bg-black/75 backdrop-blur-sm transition-all ${
+          winMode === 'minimized' ? 'pointer-events-none invisible opacity-0' : winMode === 'maximized' ? 'p-0' : 'p-3 md:p-5'
+        }`}
+      >
+        <div
+          className={`flex flex-col overflow-hidden border border-slate-700/80 bg-[#080d18] text-slate-100 shadow-2xl transition-all ${
+            winMode === 'maximized' ? 'h-screen w-screen rounded-none' : 'h-[88vh] w-full max-w-5xl rounded-[12px]'
+          }`}
+        >
+          {/* Top Window Bar */}
+          <div className="flex flex-wrap items-center justify-between gap-2 border-b border-slate-800 bg-[#0f172a] px-4 py-2.5">
+            <div className="flex items-center gap-2.5">
+              <div className="group flex items-center gap-1.5">
+                <button
+                  type="button"
+                  title="关闭终端"
+                  onClick={handleCloseModal}
+                  className="flex h-3 w-3 items-center justify-center rounded-full bg-rose-500 text-[8px] font-bold text-rose-950/0 transition hover:bg-rose-400 group-hover:text-rose-950"
+                >
+                  ×
+                </button>
+                <button
+                  type="button"
+                  title="最小化（保持会话）"
+                  onClick={() => setWinMode('minimized')}
+                  className="flex h-3 w-3 items-center justify-center rounded-full bg-amber-400 text-[8px] font-bold text-amber-950/0 transition hover:bg-amber-300 group-hover:text-amber-950"
+                >
+                  −
+                </button>
+                <button
+                  type="button"
+                  title={winMode === 'maximized' ? '还原窗口大小' : '全屏显示'}
+                  onClick={() => setWinMode((m) => (m === 'maximized' ? 'normal' : 'maximized'))}
+                  className="flex h-3 w-3 items-center justify-center rounded-full bg-emerald-400 text-[8px] font-bold text-emerald-950/0 transition hover:bg-emerald-300 group-hover:text-emerald-950"
+                >
+                  +
+                </button>
+              </div>
+              <Terminal className="ml-1 h-4 w-4 text-cyan-400" />
             <span className="font-mono text-xs font-semibold text-white">
               {node.name} ({hostDisplay})
             </span>
@@ -791,5 +872,6 @@ export const WebSSHTerminalModal: React.FC<WebSSHTerminalModalProps> = ({
         />
       </div>
     </div>
+    </>
   );
 };
