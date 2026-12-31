@@ -40,7 +40,7 @@
 ## 5. 私密漏洞反馈方式
 如发现安全漏洞（鉴权绕过、SSRF、注入、防火墙策略失效、密钥泄露等），**请勿在公开 Issue 或公开讨论区直接披露利用细节**，请通过以下私密渠道提交：
 
-- **私密反馈邮箱**：发送至 **`yanxue@haitansoft.com`**（邮件标题建议注明 `[Security] AegisOps 漏洞反馈`，仅通过官方邮箱受理，不公开联系电话）。
+- **私密反馈邮箱**：发送至 **`yanxue@haitansoft.com`**（邮件标题建议注明 `[Security] AegisOps 漏洞反馈`）。
 - **GitHub 仓库渠道**：仓库 [futuresnail/aegisops](https://github.com/futuresnail/aegisops) 如已获访问权限，可通过联系仓库维护者 `@futuresnail` 建立私密沟通。
 
 请在报告中尽量包含：受影响版本或提交哈希、复现步骤、影响范围评估及可选修复建议。当前尚未设立独立 `security@` 专用邮箱、PGP 公钥或对外承诺固定响应 SLA，相关专用安全响应渠道及收件核验待公司正式确认后在本文档补充。

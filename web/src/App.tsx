@@ -177,7 +177,9 @@ export default function App() {
   // Live backend connectivity & authenticated session restoration
   const [backendOnline, setBackendOnline] = useState(false);
   const [apiBannerError, setApiBannerError] = useState<string | null>(null);
-  const [loggedInUser, setLoggedInUser] = useState<string | null>(null);
+  const [loggedInUser, setLoggedInUser] = useState<string | null>(() =>
+    import.meta.env.DEV && new URLSearchParams(window.location.search).get('demo') === '1' ? 'admin' : null,
+  );
   const [authChecking, setAuthChecking] = useState<boolean>(() => Boolean(getAuthToken()));
   const [activeTab, setActiveTab] = useState<NavKey>('overview');
   const [selectedNodeId, setSelectedNodeId] = useState<number | undefined>(undefined);

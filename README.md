@@ -26,23 +26,22 @@
 
 ## 版本与获取方式
 
-本项目分为 **社区版（`GPL-3.0-only`）** 与 **企业版（独立商业授权）**，均由 **河北海滩科技发展有限公司** 维护与发行：
+本项目提供 **社区版（`GPL-3.0-only`）** 与 **企业版（独立商业授权）**：
 
 ### 1. 社区版（`GPL-3.0-only`）
 - **源码获取**：GitHub 公开仓库 [futuresnail/aegisops](https://github.com/futuresnail/aegisops)，支持一行命令极速安装（默认裸机零 Docker，也支持 Docker Compose 交互式切换）。
 - **一键安装入口**：`curl -fsSL https://raw.githubusercontent.com/futuresnail/aegisops/main/deploy/install-center.sh | sudo bash`（或克隆后运行 [deploy/install-center.sh](./deploy/install-center.sh)）。
 - **合规商用与 GPL-3.0-only 许可边界**：
   - **允许合规商用**：社区版允许在遵守 [GNU General Public License v3.0 (`GPL-3.0-only`)](./LICENSE) 条款的前提下用于个人、企业内部运维或商业场景。
-  - **内部自用与网络服务**　仅在同一组织内部使用、修改服务端，或仅让用户通过网络与服务端交互且未交付其副本，一般无须公开服务端补丁。
-  - **交付软件副本**　向外部用户分发受 GPL 覆盖的软件时，请保留版权及许可声明，随附许可证，并按条款标明修改。分发二进制 Agent、容器镜像或发往浏览器的压缩前端代码时，请按 [GPL 第 6 条](./LICENSE) 的适用方式向接收方提供相应版本的对应源码。无需为此把整个私有仓库改为公开。
-  - **商业授权**　遵守 GPL 条款即可收费分发。如需在其他条款下闭源分发公司有权另行授权的代码，可联系河北海滩科技发展有限公司。第三方组件仍适用各自许可。
+  - **内部自用与网络服务**：仅在同一组织内部使用、修改服务端，或仅让用户通过网络与服务端交互且未交付其副本，一般无须公开服务端补丁。
+  - **交付软件副本**：向外部用户分发受 GPL 覆盖的软件时，请保留版权及许可声明，随附许可证，并按条款标明修改。分发二进制 Agent、容器镜像或发往浏览器的压缩前端代码时，请按 [GPL 第 6 条](./LICENSE) 的适用方式向接收方提供相应版本的对应源码。
+  - **商业授权**：遵守 GPL 条款即可收费分发；如需在其他条款下闭源分发或定制授权，请联系项目维护团队。第三方组件仍适用各自许可。
 
 ### 2. 企业版（独立商业授权）
-- **授权与服务主体**：**河北海滩科技发展有限公司**
-- **咨询、商业授权与交付流程**：
-  1. **发起咨询**：请发送邮件至商务邮箱 **`yanxue@haitansoft.com`**（仅通过官方邮箱对接，不公开联系电话），或通过 [futuresnail/aegisops](https://github.com/futuresnail/aegisops) 联系仓库维护者 `@futuresnail` 对接河北海滩科技发展有限公司商务团队；
-  2. **需求评估与授权确认**：双方确认部署规模、功能定制化需求（如企业内部系统集成、定制报表或交付支持范围）及商业授权条款；
-  3. **协议签署与交付**：签署正式商业授权协议后，按约定完成商业版本授权与私有化交付。
+- 适用于需要闭源商业分发、定制化研发、私有化交付与 SLA 技术支持的团队：
+  1. **发起咨询**：发送邮件至 **`yanxue@haitansoft.com`**，或通过 GitHub 联系仓库维护者 `@futuresnail`；
+  2. **需求评估与授权确认**：确认部署规模、功能定制化需求（如企业内部系统集成、定制报表或交付支持范围）及商业授权条款；
+  3. **协议签署与交付**：签署商业授权协议后完成版本授权与私有化交付。
 
 ## 界面预览
 
@@ -100,7 +99,7 @@ curl -fsSL https://raw.githubusercontent.com/futuresnail/aegisops/main/deploy/in
 ```
 
 > **资源规格与防护边界说明**：
-> - **中心端资源建议**：建议预留 **4 GB 内存**作为 Docker 多阶段前端与 Go 交叉编译构建余量；2 核 2 GB 机型试装尚待实机验证。
+> - **中心端资源建议**：推荐使用 **2 核 4 GB** 及以上配置；2 核 2 GB 等小规格机型建议直接使用零编译预构建镜像安装与升级。
 > - **协议与端口授权边界**：新建授权表单默认勾选「TCP + UDP 全端口（1–65535）」，仅对当前获授权来源 IP、选定目标节点、有效期内及 `AccessPolicy` 策略允许范围内的节点显式受保护端口生效；不会向公网开放、不会自动开启防火墙、不会改变官网 80/443 公网直通，也不绕过共享 443 的 Git/Jenkins 应用鉴权。当前防火墙管理覆盖 **Linux IPv4 `INPUT` 链（`iptables`）**，对已建立连接（`ESTABLISHED,RELATED`）与 UDP conntrack 状态不做未验证的强制即时断流；IPv6、纯 `nftables` 与 Docker `FORWARD` 转发链暂未自动接管。
 > - **默认 Docker 镜像构建**（[deploy/Dockerfile.web](./deploy/Dockerfile.web)）会通过多阶段构建自动编译 `ops-agent-linux-amd64`、`ops-agent-linux-arm64`（含强制校验 `.sha256`）与零 `docker.sock` 的内网 Nginx 重载器 `ops-nginx-reloader`；[deploy/nginx/center-dashboard.conf](./deploy/nginx/center-dashboard.conf) 仅精确暴露 `/deploy/install-agent.sh` 与 `/downloads/*`（其余 `/deploy/` 路径返回 `404`，避免暴露 `deploy/.env` 等敏感文件，且缺失文件绝不回退前端 HTML）。
 
@@ -167,7 +166,6 @@ sudo bash deploy/upgrade-center.sh --bundle /tmp/aegisops-src.tar.gz --sha256 <6
 
 ## 开源许可与安全说明
 
-- **社区版许可**：本项目自身源码基于 [GNU General Public License v3.0 (`GPL-3.0-only`)](./LICENSE) 发布，允许在遵守许可条款的前提下合规商用；内部自用及单纯网络交互一般不触发源码提供义务；对外分发受 GPL 覆盖的程序（含修改版）须依照条款提供对应源码。
-- **第三方依赖与历史授权**：项目所引用的第三方开源组件均保留其各自原始许可证；历史已签署的书面授权不受本次许可调整影响。
-- **待确认治理事项（正式公开前由公司法务/负责人核定）**：双授权代码权属核验、第三方依赖完整许可清单、贡献者许可协议（CLA / DCO 选择）以及商标与品牌使用规则尚待公司最终确认，本文不代签亦不构成额外法律承诺。
+- **社区版许可**：本项目源码基于 [GNU General Public License v3.0 (`GPL-3.0-only`)](./LICENSE) 发布，允许在遵守许可条款的前提下合规商用；内部自用及单纯网络交互一般不触发源码提供义务；对外分发受 GPL 覆盖的程序（含修改版）须依照条款提供对应源码。
+- **第三方依赖**：项目所引用的第三方开源组件均保留其各自原始许可证。
 - **安全反馈**：安全漏洞反馈与生产加固清单请参阅 [SECURITY.md](./SECURITY.md)。
