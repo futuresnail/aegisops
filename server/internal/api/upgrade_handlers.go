@@ -2,6 +2,7 @@ package api
 
 import (
 	"crypto/sha256"
+	"crypto/tls"
 	"encoding/hex"
 	"fmt"
 	"io"
@@ -10,6 +11,7 @@ import (
 	"path/filepath"
 	"regexp"
 	"strings"
+	"time"
 
 	"ops-monitor/server/internal/crypto"
 	"ops-monitor/server/internal/model"
@@ -38,19 +40,47 @@ func (s *Server) inspectHostedAgentArtifact(arch string) hostedAgentArtifact {
 	name := fmt.Sprintf("ops-agent-linux-%s", arch)
 	art := hostedAgentArtifact{Arch: arch, Filename: name}
 	dir := strings.TrimSpace(s.cfg.DownloadsDir)
-	if dir == "" {
-		return art
+	if dir != "" {
+		binPath := filepath.Join(dir, name)
+		if st, err := os.Stat(binPath); err == nil && !st.IsDir() {
+			art.Available = true
+			art.SizeBytes = st.Size()
+		}
+		shaPath := binPath + ".sha256"
+		if raw, err := os.ReadFile(shaPath); err == nil {
+			fields := strings.Fields(string(raw))
+			if len(fields) > 0 && sha256HexRe.MatchString(fields[0]) {
+				art.SHA256 = strings.ToLower(fields[0])
+			}
+		}
 	}
-	binPath := filepath.Join(dir, name)
-	if st, err := os.Stat(binPath); err == nil && !st.IsDir() {
-		art.Available = true
-		art.SizeBytes = st.Size()
-	}
-	shaPath := binPath + ".sha256"
-	if raw, err := os.ReadFile(shaPath); err == nil {
-		fields := strings.Fields(string(raw))
-		if len(fields) > 0 && sha256HexRe.MatchString(fields[0]) {
-			art.SHA256 = strings.ToLower(fields[0])
+	if art.SHA256 == "" {
+		// In Docker Compose, ops-web hosts /downloads/ops-agent-linux-<arch>.sha256
+		candidates := []string{fmt.Sprintf("https://web/downloads/%s.sha256", name)}
+		if pub := strings.TrimRight(strings.TrimSpace(s.cfg.PublicBaseURL), "/"); pub != "" {
+			candidates = append(candidates, fmt.Sprintf("%s/downloads/%s.sha256", pub, name))
+		}
+		httpClient := &http.Client{
+			Timeout: 4 * time.Second,
+			Transport: &http.Transport{
+				TLSClientConfig: &tls.Config{InsecureSkipVerify: true},
+			},
+		}
+		for _, u := range candidates {
+			resp, err := httpClient.Get(u)
+			if err != nil {
+				continue
+			}
+			body, _ := io.ReadAll(io.LimitReader(resp.Body, 512))
+			resp.Body.Close()
+			if resp.StatusCode == http.StatusOK {
+				fields := strings.Fields(string(body))
+				if len(fields) > 0 && sha256HexRe.MatchString(fields[0]) {
+					art.SHA256 = strings.ToLower(fields[0])
+					art.Available = true
+					break
+				}
+			}
 		}
 	}
 	return art

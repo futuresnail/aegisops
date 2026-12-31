@@ -76,6 +76,7 @@ import {
   SiteBrandingDTO,
   sshInstallNodeAgent,
   toggleNodeNginxGate,
+  triggerNodesAgentUpgrade,
   updateNodeInfo,
   updateOTPChannel,
   updateSiteBranding,
@@ -1438,6 +1439,38 @@ export default function App() {
                     return res;
                   } catch (err) {
                     const msg = err instanceof Error ? err.message : '切换 Nginx 444 门禁失败';
+                    return { ok: false, error: msg };
+                  }
+                }}
+                onUpgradeNodeWSS={async (nodeId) => {
+                  if (!isLiveMode) {
+                    return { ok: false, error: '演示模式不支持 WSS 远程升级 Agent' };
+                  }
+                  let totpCode = '';
+                  if (totpEnabled) {
+                    const input = window.prompt('已开启 2FA，请输入 6 位动态口令以通过 WSS 自我升级该节点 Agent：');
+                    if (input === null) {
+                      return { ok: false, error: '已取消升级' };
+                    }
+                    totpCode = input.trim();
+                  }
+                  try {
+                    const res = await triggerNodesAgentUpgrade({
+                      node_ids: [nodeId],
+                      totp_code: totpCode || undefined,
+                    });
+                    const item = res.dispatched?.[0];
+                    const msg = item?.queued_over_ws
+                      ? '已通过 WSS 实时下发 Agent 自我升级指令（SHA-256 校验 + 自动回滚），约 10 秒后自动重启生效'
+                      : '已下发 Agent 升级任务，等待节点下次心跳拉取生效';
+                    showToast(msg);
+                    window.setTimeout(() => {
+                      void refreshLiveClusterData();
+                    }, 6000);
+                    return { ok: true, message: msg };
+                  } catch (err) {
+                    const msg = err instanceof Error ? err.message : 'WSS 下发升级失败';
+                    showToast(msg);
                     return { ok: false, error: msg };
                   }
                 }}

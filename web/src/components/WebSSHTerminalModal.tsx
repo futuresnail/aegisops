@@ -2,13 +2,14 @@ import React, { useEffect, useRef, useState } from 'react';
 import { Terminal as XTerm } from '@xterm/xterm';
 import { FitAddon } from '@xterm/addon-fit';
 import '@xterm/xterm/css/xterm.css';
-import { KeyRound, Plug, Power, Terminal, Upload, X } from 'lucide-react';
-import { getAuthToken } from '../lib/apiClient';
+import { ArrowUpCircle, KeyRound, Plug, Power, Terminal, Upload, X } from 'lucide-react';
+import { execNodeTerminal, getAuthToken } from '../lib/apiClient';
 import { ServerNode } from '../types';
 
 interface WebSSHTerminalModalProps {
   node: ServerNode;
   isLiveMode?: boolean;
+  onUpgradeNodeWSS?: (nodeId: number) => Promise<{ ok: boolean; message?: string; error?: string }>;
   onClose: () => void;
 }
 
@@ -24,8 +25,13 @@ const QUICK_COMMANDS = [
 export const WebSSHTerminalModal: React.FC<WebSSHTerminalModalProps> = ({
   node,
   isLiveMode = true,
+  onUpgradeNodeWSS,
   onClose,
 }) => {
+  const wsOnline = node.controlChannel === 'ws';
+  const [channel, setChannel] = useState<'agent' | 'ssh'>(wsOnline ? 'agent' : 'ssh');
+
+  // SSH PTY connection form state
   const [sshHost, setSshHost] = useState(node.publicIp || '');
   const [sshPort, setSshPort] = useState(String(node.sshPort || 22));
   const [sshUser, setSshUser] = useState('root');
@@ -38,12 +44,84 @@ export const WebSSHTerminalModal: React.FC<WebSSHTerminalModalProps> = ({
   const [status, setStatus] = useState<'idle' | 'connecting' | 'connected' | 'closed'>('idle');
   const [statusLabel, setStatusLabel] = useState('');
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
+  const [upgrading, setUpgrading] = useState(false);
 
   const containerRef = useRef<HTMLDivElement | null>(null);
   const termRef = useRef<XTerm | null>(null);
   const fitRef = useRef<FitAddon | null>(null);
   const wsRef = useRef<WebSocket | null>(null);
   const pingTimerRef = useRef<number | null>(null);
+
+  // Refs for Agent WSS interactive line-editing inside xterm.js
+  const channelRef = useRef<'agent' | 'ssh'>(channel);
+  const agentCwdRef = useRef<string>('/root');
+  const agentBufRef = useRef<string>('');
+  const agentBusyRef = useRef<boolean>(false);
+  const agentHistRef = useRef<string[]>([]);
+  const agentHistIdxRef = useRef<number>(-1);
+
+  channelRef.current = channel;
+
+  const hostDisplay = node.hostname || node.publicIp || node.name;
+
+  const writeAgentPrompt = () => {
+    const term = termRef.current;
+    if (!term) return;
+    term.write(`\x1b[32mroot@${hostDisplay}\x1b[0m:\x1b[36m${agentCwdRef.current}\x1b[0m# `);
+  };
+
+  const runAgentCommand = async (rawCmd: string) => {
+    const term = termRef.current;
+    if (!term || agentBusyRef.current) return;
+    const cmd = rawCmd.trim();
+    if (!cmd) {
+      writeAgentPrompt();
+      return;
+    }
+    if (cmd === 'clear') {
+      term.clear();
+      writeAgentPrompt();
+      return;
+    }
+    agentHistRef.current = [cmd, ...agentHistRef.current.slice(0, 49)];
+    agentHistIdxRef.current = -1;
+
+    if (!isLiveMode) {
+      term.writeln('\x1b[33m[演示模式] 未连接真实后端，无法下发远程命令。\x1b[0m');
+      writeAgentPrompt();
+      return;
+    }
+
+    agentBusyRef.current = true;
+    try {
+      const res = await execNodeTerminal(node.id, {
+        command: cmd,
+        cwd: agentCwdRef.current,
+        mode: 'agent',
+      });
+      if (res.cwd) agentCwdRef.current = res.cwd;
+      if (res.output) {
+        const normalized = res.output.replace(/\r?\n/g, '\r\n');
+        term.write(normalized);
+        if (!normalized.endsWith('\r\n')) term.write('\r\n');
+      }
+      if (!res.ok) {
+        term.writeln(`\x1b[31m[错误] ${res.error || '命令执行失败'}\x1b[0m`);
+        if ((res.error || '').includes('超时') || (res.error || '').includes('最新版')) {
+          term.writeln('\x1b[33m提示：可点击右上角「WSS 一键升级 Agent」自动升级节点，或切换「SSH PTY 直连」。\x1b[0m');
+        }
+      }
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : '命令执行失败';
+      term.writeln(`\x1b[31m[错误] ${msg}\x1b[0m`);
+      if (msg.includes('超时') || msg.includes('最新版')) {
+        term.writeln('\x1b[33m提示：可点击右上角「WSS 一键升级 Agent」自动升级节点，或切换「SSH PTY 直连」。\x1b[0m');
+      }
+    } finally {
+      agentBusyRef.current = false;
+      writeAgentPrompt();
+    }
+  };
 
   const cleanupConnection = () => {
     if (pingTimerRef.current !== null) {
@@ -92,14 +170,96 @@ export const WebSSHTerminalModal: React.FC<WebSSHTerminalModalProps> = ({
     term.open(el);
     fit.fit();
 
-    term.writeln('\x1b[36mAegisOps 交互式 SSH PTY 虚拟终端 (xterm-256color)\x1b[0m');
-    term.writeln('\x1b[90m请在上方输入 SSH 密码或选择本地密钥文件后点击「连接 SSH 终端」。支持 vim / top / Tab 补全 / Ctrl+C / 实时流式输出。\x1b[0m');
+    termRef.current = term;
+    fitRef.current = fit;
+
+    if (wsOnline) {
+      term.writeln('\x1b[36mAegisOps 免密 WSS 虚拟终端（xterm.js）\x1b[0m');
+      term.writeln('\x1b[90m当前节点 WSS 长连接在线，无需输入密码即可直接执行 Shell 命令；如需运行 vim / top 等全屏交互程序可切换「SSH PTY 直连」。\x1b[0m');
+      writeAgentPrompt();
+      term.focus();
+    } else {
+      term.writeln('\x1b[36mAegisOps 交互式 SSH PTY 虚拟终端（xterm-256color）\x1b[0m');
+      term.writeln('\x1b[90m当前节点 WSS 未在线，请在上方输入 SSH 密码或选择本地密钥文件后点击「连接 SSH 终端」。\x1b[0m');
+    }
 
     const dataDisposable = term.onData((data) => {
-      const ws = wsRef.current;
-      if (ws && ws.readyState === WebSocket.OPEN) {
-        ws.send(JSON.stringify({ type: 'input', data }));
+      if (channelRef.current === 'ssh') {
+        const ws = wsRef.current;
+        if (ws && ws.readyState === WebSocket.OPEN) {
+          ws.send(JSON.stringify({ type: 'input', data }));
+        }
+        return;
       }
+
+      // Agent WSS interactive shell input handling inside xterm.js
+      if (agentBusyRef.current) return;
+
+      if (data === '\r') {
+        const cmd = agentBufRef.current;
+        agentBufRef.current = '';
+        term.write('\r\n');
+        void runAgentCommand(cmd);
+        return;
+      }
+      if (data === '\x03') {
+        // Ctrl+C
+        agentBufRef.current = '';
+        term.write('^C\r\n');
+        writeAgentPrompt();
+        return;
+      }
+      if (data === '\x0c') {
+        // Ctrl+L
+        agentBufRef.current = '';
+        term.clear();
+        writeAgentPrompt();
+        return;
+      }
+      if (data === '\x7f' || data === '\b') {
+        // Backspace
+        if (agentBufRef.current.length > 0) {
+          agentBufRef.current = agentBufRef.current.slice(0, -1);
+          term.write('\b \b');
+        }
+        return;
+      }
+      if (data === '\x1b[A') {
+        // Up arrow: command history
+        if (agentHistRef.current.length > 0) {
+          const nextIdx = Math.min(agentHistIdxRef.current + 1, agentHistRef.current.length - 1);
+          agentHistIdxRef.current = nextIdx;
+          const prevLen = agentBufRef.current.length;
+          if (prevLen > 0) term.write('\b \b'.repeat(prevLen));
+          const histCmd = agentHistRef.current[nextIdx];
+          agentBufRef.current = histCmd;
+          term.write(histCmd);
+        }
+        return;
+      }
+      if (data === '\x1b[B') {
+        // Down arrow
+        const prevLen = agentBufRef.current.length;
+        if (prevLen > 0) term.write('\b \b'.repeat(prevLen));
+        if (agentHistIdxRef.current <= 0) {
+          agentHistIdxRef.current = -1;
+          agentBufRef.current = '';
+        } else {
+          const nextIdx = agentHistIdxRef.current - 1;
+          agentHistIdxRef.current = nextIdx;
+          const histCmd = agentHistRef.current[nextIdx];
+          agentBufRef.current = histCmd;
+          term.write(histCmd);
+        }
+        return;
+      }
+      // Ignore other escape sequences in agent mode
+      if (data.startsWith('\x1b')) return;
+
+      // Normal printable characters / paste
+      const cleaned = data.replace(/\r?\n/g, ' ');
+      agentBufRef.current += cleaned;
+      term.write(cleaned);
     });
 
     const resizeDisposable = term.onResize(({ cols, rows }) => {
@@ -118,9 +278,6 @@ export const WebSSHTerminalModal: React.FC<WebSSHTerminalModalProps> = ({
     });
     ro.observe(el);
 
-    termRef.current = term;
-    fitRef.current = fit;
-
     return () => {
       ro.disconnect();
       dataDisposable.dispose();
@@ -132,7 +289,7 @@ export const WebSSHTerminalModal: React.FC<WebSSHTerminalModalProps> = ({
     };
   }, []);
 
-  // Re-fit terminal whenever the auth header collapses/expands
+  // Re-fit terminal whenever channel or SSH header collapses/expands
   useEffect(() => {
     const t = window.setTimeout(() => {
       try {
@@ -142,7 +299,34 @@ export const WebSSHTerminalModal: React.FC<WebSSHTerminalModalProps> = ({
       }
     }, 60);
     return () => window.clearTimeout(t);
-  }, [status, authType]);
+  }, [channel, status, authType]);
+
+  const switchChannel = (next: 'agent' | 'ssh') => {
+    if (next === channel) return;
+    setErrorMsg(null);
+    if (next === 'agent') {
+      cleanupConnection();
+      setStatus('idle');
+      setStatusLabel('');
+      setChannel('agent');
+      const term = termRef.current;
+      if (term) {
+        term.clear();
+        term.writeln('\x1b[36m已切换至 Agent WSS 免密通道（xterm.js）\x1b[0m');
+        writeAgentPrompt();
+        term.focus();
+      }
+    } else {
+      agentBufRef.current = '';
+      setChannel('ssh');
+      const term = termRef.current;
+      if (term) {
+        term.clear();
+        term.writeln('\x1b[36m已切换至 SSH PTY 完整交互模式（支持 vim / top / Tab 补全 / Ctrl+C）\x1b[0m');
+        term.writeln('\x1b[90m请在上方输入 SSH 密码或上传密钥文件后点击「连接 SSH 终端」。\x1b[0m');
+      }
+    }
+  };
 
   const handleKeyFileChange = (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
@@ -167,7 +351,7 @@ export const WebSSHTerminalModal: React.FC<WebSSHTerminalModalProps> = ({
     reader.readAsText(file);
   };
 
-  const handleConnect = (e: React.FormEvent) => {
+  const handleConnectSSH = (e: React.FormEvent) => {
     e.preventDefault();
     if (!isLiveMode) {
       setErrorMsg('当前为演示模式，未连接真实后端，无法建立 SSH PTY 会话');
@@ -250,7 +434,6 @@ export const WebSSHTerminalModal: React.FC<WebSSHTerminalModalProps> = ({
             setStatus('connected');
             setStatusLabel(`${msg.host || sshHost} · ${msg.auth || 'SSH'} · PTY 已连接`);
             setErrorMsg(null);
-            // Clear sensitive password from component state once authenticated
             setSshPass('');
             setSshPassphrase('');
             termRef.current?.clear();
@@ -297,7 +480,7 @@ export const WebSSHTerminalModal: React.FC<WebSSHTerminalModalProps> = ({
     };
   };
 
-  const handleDisconnect = () => {
+  const handleDisconnectSSH = () => {
     cleanupConnection();
     setStatus('idle');
     setStatusLabel('');
@@ -305,10 +488,38 @@ export const WebSSHTerminalModal: React.FC<WebSSHTerminalModalProps> = ({
   };
 
   const sendQuickCmd = (cmd: string) => {
+    if (channel === 'agent') {
+      if (agentBusyRef.current) return;
+      const term = termRef.current;
+      if (term) {
+        term.write(`${cmd}\r\n`);
+      }
+      agentBufRef.current = '';
+      void runAgentCommand(cmd);
+      termRef.current?.focus();
+      return;
+    }
     const ws = wsRef.current;
     if (!ws || ws.readyState !== WebSocket.OPEN) return;
     ws.send(JSON.stringify({ type: 'input', data: `${cmd}\r` }));
     termRef.current?.focus();
+  };
+
+  const handleWSSUpgrade = async () => {
+    if (!onUpgradeNodeWSS || upgrading) return;
+    setUpgrading(true);
+    try {
+      const res = await onUpgradeNodeWSS(node.id);
+      if (res.ok) {
+        termRef.current?.writeln(`\r\n\x1b[32m[WSS 自我升级] ${res.message || '已通过 WSS 下发 Agent 热升级指令，节点约 10 秒后自动重启生效。'}\x1b[0m`);
+        if (channel === 'agent') writeAgentPrompt();
+      } else {
+        termRef.current?.writeln(`\r\n\x1b[31m[WSS 自我升级失败] ${res.error || '请确认已输入正确的 2FA 验证码'}\x1b[0m`);
+        if (channel === 'agent') writeAgentPrompt();
+      }
+    } finally {
+      setUpgrading(false);
+    }
   };
 
   return (
@@ -324,34 +535,71 @@ export const WebSSHTerminalModal: React.FC<WebSSHTerminalModalProps> = ({
             </div>
             <Terminal className="ml-1 h-4 w-4 text-cyan-400" />
             <span className="font-mono text-xs font-semibold text-white">
-              {node.name} ({node.hostname || node.publicIp})
+              {node.name} ({hostDisplay})
             </span>
-            {status === 'connected' ? (
+            {channel === 'agent' ? (
+              <span className="inline-flex items-center gap-1.5 rounded bg-cyan-500/15 px-2 py-0.5 font-mono text-[11px] text-cyan-300">
+                <span className={`h-1.5 w-1.5 rounded-full ${wsOnline ? 'animate-pulse bg-emerald-400' : 'bg-amber-400'}`} />
+                {wsOnline ? 'WSS 在线 · 免密直连' : 'WSS 离线'}
+              </span>
+            ) : status === 'connected' ? (
               <span className="inline-flex items-center gap-1.5 rounded bg-emerald-500/15 px-2 py-0.5 font-mono text-[11px] text-emerald-300">
                 <span className="h-1.5 w-1.5 animate-pulse rounded-full bg-emerald-400" />
                 {statusLabel}
               </span>
-            ) : status === 'connecting' ? (
-              <span className="rounded bg-amber-500/15 px-2 py-0.5 font-mono text-[11px] text-amber-300">
-                {statusLabel}
-              </span>
             ) : (
               <span className="rounded bg-slate-800 px-2 py-0.5 font-mono text-[11px] text-slate-400">
-                SSH PTY 交互终端 · 未连接
+                SSH PTY · {status === 'connecting' ? '连接中...' : '未连接'}
               </span>
             )}
           </div>
-          <div className="flex items-center gap-2">
-            {status === 'connected' && (
+
+          <div className="flex flex-wrap items-center gap-2">
+            {/* Dual-Channel Switcher */}
+            <div className="inline-flex rounded-lg border border-slate-700 bg-slate-900 p-0.5 text-[11px]">
               <button
                 type="button"
-                onClick={handleDisconnect}
+                onClick={() => switchChannel('agent')}
+                className={`rounded-md px-2.5 py-1 font-medium transition ${
+                  channel === 'agent' ? 'bg-cyan-500/20 text-cyan-300' : 'text-slate-400 hover:text-slate-200'
+                }`}
+              >
+                Agent WSS 免密
+              </button>
+              <button
+                type="button"
+                onClick={() => switchChannel('ssh')}
+                className={`rounded-md px-2.5 py-1 font-medium transition ${
+                  channel === 'ssh' ? 'bg-emerald-500/20 text-emerald-300' : 'text-slate-400 hover:text-slate-200'
+                }`}
+              >
+                SSH PTY（密码/密钥）
+              </button>
+            </div>
+
+            {onUpgradeNodeWSS && wsOnline && (
+              <button
+                type="button"
+                disabled={upgrading}
+                onClick={() => void handleWSSUpgrade()}
+                className="inline-flex items-center gap-1 rounded-md border border-amber-500/40 bg-amber-500/15 px-2.5 py-1 text-[11px] font-medium text-amber-300 hover:bg-amber-500/25 disabled:opacity-50"
+              >
+                <ArrowUpCircle className="h-3.5 w-3.5" />
+                {upgrading ? '下发中...' : 'WSS 升级 Agent'}
+              </button>
+            )}
+
+            {channel === 'ssh' && status === 'connected' && (
+              <button
+                type="button"
+                onClick={handleDisconnectSSH}
                 className="inline-flex items-center gap-1 rounded-md border border-rose-500/40 bg-rose-500/15 px-2.5 py-1 text-[11px] font-medium text-rose-300 hover:bg-rose-500/25"
               >
                 <Power className="h-3 w-3" />
-                断开连接
+                断开
               </button>
             )}
+
             <button
               type="button"
               onClick={() => {
@@ -369,10 +617,10 @@ export const WebSSHTerminalModal: React.FC<WebSSHTerminalModalProps> = ({
           </div>
         </div>
 
-        {/* SSH Connection Panel (shown when not connected) */}
-        {status !== 'connected' && (
+        {/* SSH Connection Panel (only shown in SSH PTY mode before connected) */}
+        {channel === 'ssh' && status !== 'connected' && (
           <form
-            onSubmit={handleConnect}
+            onSubmit={handleConnectSSH}
             className="space-y-2.5 border-b border-slate-800 bg-[#0d1629] px-4 py-3 text-xs"
           >
             <div className="grid grid-cols-2 gap-2.5 sm:grid-cols-4">
@@ -508,8 +756,8 @@ export const WebSSHTerminalModal: React.FC<WebSSHTerminalModalProps> = ({
           </form>
         )}
 
-        {/* Quick Ops Bar (active when connected) */}
-        {status === 'connected' && (
+        {/* Quick Ops Bar (always active in Agent WSS mode, and in SSH mode once connected) */}
+        {(channel === 'agent' || status === 'connected') && (
           <div className="flex flex-wrap items-center gap-1.5 border-b border-slate-800/80 bg-[#0c1324] px-4 py-1.5 text-[11px]">
             <span className="text-slate-400">快捷指令：</span>
             {QUICK_COMMANDS.map((q) => (

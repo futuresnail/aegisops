@@ -128,8 +128,21 @@ export function AccessMap({ nodes, live, theme, openHost, records = [] }: Access
           role="img"
           aria-label="服务器城市和访问方向"
         >
-          <image href={cn ? (isDark ? '/cn.svg' : '/cn-light.svg') : isDark ? '/land.svg' : '/land-light.svg'} width="800" height={height} />
-          {routes.map(([src, dest], i) => {
+          {/* Pre-mount both World & China base maps so switching viewBox + markers happens in the exact same paint frame */}
+          <image
+            href={isDark ? '/cn.svg' : '/cn-light.svg'}
+            width="800"
+            height="560"
+            style={{ display: cn ? 'inline' : 'none' }}
+          />
+          <image
+            href={isDark ? '/land.svg' : '/land-light.svg'}
+            width="800"
+            height="400"
+            style={{ display: cn ? 'none' : 'inline' }}
+          />
+          <g key={cn ? 'cn-layer' : 'world-layer'}>
+            {routes.map(([src, dest], i) => {
             const [x, y] = project(src);
             const [a, b] = project(dest);
             const bend = Math.min(150, Math.hypot(a - x, b - y) * 0.34);
@@ -232,6 +245,7 @@ export function AccessMap({ nodes, live, theme, openHost, records = [] }: Access
               </g>
             );
           })}
+          </g>
         </svg>
 
         <div className="geo-key">

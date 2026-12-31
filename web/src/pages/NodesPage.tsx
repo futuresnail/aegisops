@@ -105,6 +105,7 @@ interface NodesPageProps {
     nodeId: number,
     payload: { conf_path: string; service: string; enable: boolean },
   ) => Promise<{ ok: boolean; message?: string; error?: string }>;
+  onUpgradeNodeWSS?: (nodeId: number) => Promise<{ ok: boolean; message?: string; error?: string }>;
   onExecTerminal?: (
     nodeId: number,
     payload: TerminalExecPayload,
@@ -124,6 +125,7 @@ export const NodesPage: React.FC<NodesPageProps> = ({
   onDeleteNode,
   onSSHInstallNode,
   onToggleNginxGate,
+  onUpgradeNodeWSS,
   onExecTerminal,
   onRotateNodeToken,
   onRevokeNodeToken,
@@ -193,6 +195,22 @@ export const NodesPage: React.FC<NodesPageProps> = ({
   const [gateBusyPath, setGateBusyPath] = useState<string | null>(null);
   const [gateServiceMap, setGateServiceMap] = useState<Record<string, string>>({});
   const [gateMsg, setGateMsg] = useState<{ type: 'ok' | 'err'; text: string } | null>(null);
+  const [wssUpgradingId, setWssUpgradingId] = useState<number | null>(null);
+
+  const handleWSSUpgradeNode = async (nodeId: number) => {
+    if (!onUpgradeNodeWSS || wssUpgradingId !== null) return;
+    setWssUpgradingId(nodeId);
+    setGateMsg(null);
+    try {
+      const res = await onUpgradeNodeWSS(nodeId);
+      setGateMsg({
+        type: res.ok ? 'ok' : 'err',
+        text: res.ok ? res.message || '已通过 WSS 下发 Agent 自我升级指令，约 10 秒后自动重启生效' : res.error || 'WSS 升级失败',
+      });
+    } finally {
+      setWssUpgradingId(null);
+    }
+  };
 
   // Interactive Web Virtual Terminal Modal state (Real xterm.js SSH PTY over WebSocket)
   const [terminalNode, setTerminalNode] = useState<ServerNode | null>(null);
@@ -940,8 +958,20 @@ export const NodesPage: React.FC<NodesPageProps> = ({
                       })}
                     </div>
                   ) : (
-                    <div className="mt-2 rounded-md border border-dashed border-slate-300/80 px-2.5 py-2 text-[11px] text-slate-400 dark:border-slate-700">
-                      暂未发现 Nginx 站点（请点击上方「SSH装Agent」将节点更新至最新版 Agent，10 秒内自动上报站点列表）。
+                    <div className="mt-2 flex flex-wrap items-center justify-between gap-2 rounded-md border border-dashed border-slate-300/80 px-2.5 py-2 text-[11px] text-slate-500 dark:border-slate-700 dark:text-slate-400">
+                      <span>
+                        暂未发现 Nginx 站点（支持通过现有 WSS 通道免密自我升级 Agent，约 10 秒后自动上报站点列表）。
+                      </span>
+                      {onUpgradeNodeWSS && selectedNode.controlChannel === 'ws' && (
+                        <button
+                          type="button"
+                          disabled={wssUpgradingId === selectedNode.id}
+                          onClick={() => void handleWSSUpgradeNode(selectedNode.id)}
+                          className="shrink-0 rounded-md bg-sky-600 px-2.5 py-1 text-[11px] font-semibold text-white hover:bg-sky-500 disabled:opacity-50 dark:bg-cyan-500 dark:text-slate-950"
+                        >
+                          {wssUpgradingId === selectedNode.id ? '下发中...' : 'WSS 一键升级 Agent'}
+                        </button>
+                      )}
                     </div>
                   )}
                   {gateMsg && (
@@ -1633,6 +1663,7 @@ export const NodesPage: React.FC<NodesPageProps> = ({
         <WebSSHTerminalModal
           node={terminalNode}
           isLiveMode={isLiveMode}
+          onUpgradeNodeWSS={onUpgradeNodeWSS}
           onClose={() => setTerminalNode(null)}
         />
       )}
