@@ -11,6 +11,8 @@ import (
 	"strconv"
 	"strings"
 	"time"
+
+	"ops-monitor/agent/internal/nginxgate"
 )
 
 type ServiceStatus struct {
@@ -21,17 +23,18 @@ type ServiceStatus struct {
 }
 
 type MetricsPayload struct {
-	Hostname      string  `json:"hostname"`
-	OSInfo        string  `json:"os_info"`
-	AgentVersion  string  `json:"agent_version"`
-	CPUUsage      float64 `json:"cpu_usage"`
-	MemUsage      float64 `json:"mem_usage"`
-	DiskUsage     float64 `json:"disk_usage"`
-	Load1         float64 `json:"load_1"`
-	NetInKBps     float64 `json:"net_in_kbps"`
-	NetOutKBps    float64 `json:"net_out_kbps"`
-	UptimeSeconds uint64  `json:"uptime_seconds"`
-	ServicesJSON  string  `json:"services_json"`
+	Hostname       string  `json:"hostname"`
+	OSInfo         string  `json:"os_info"`
+	AgentVersion   string  `json:"agent_version"`
+	CPUUsage       float64 `json:"cpu_usage"`
+	MemUsage       float64 `json:"mem_usage"`
+	DiskUsage      float64 `json:"disk_usage"`
+	Load1          float64 `json:"load_1"`
+	NetInKBps      float64 `json:"net_in_kbps"`
+	NetOutKBps     float64 `json:"net_out_kbps"`
+	UptimeSeconds  uint64  `json:"uptime_seconds"`
+	ServicesJSON   string  `json:"services_json"`
+	NginxSitesJSON string  `json:"nginx_sites_json"`
 }
 
 type Collector struct {
@@ -78,20 +81,23 @@ func (c *Collector) Collect() MetricsPayload {
 
 	services := probeCommonServices()
 	svcJSON, _ := json.Marshal(services)
+	nginxSites := nginxgate.DiscoverSites()
+	nginxJSON, _ := json.Marshal(nginxSites)
 	hostname, _ := os.Hostname()
 
 	return MetricsPayload{
-		Hostname:      strings.TrimSpace(hostname),
-		OSInfo:        runtime.GOOS + "/" + runtime.GOARCH,
-		AgentVersion:  "v0.1.1",
-		CPUUsage:      round1(cpuPct),
-		MemUsage:      round1(readMemUsage()),
-		DiskUsage:     round1(readDiskUsage()),
-		Load1:         round1(readLoad1()),
-		NetInKBps:     round1(inKBps),
-		NetOutKBps:    round1(outKBps),
-		UptimeSeconds: readUptime(),
-		ServicesJSON:  string(svcJSON),
+		Hostname:       strings.TrimSpace(hostname),
+		OSInfo:         runtime.GOOS + "/" + runtime.GOARCH,
+		AgentVersion:   "v0.1.1",
+		CPUUsage:       round1(cpuPct),
+		MemUsage:       round1(readMemUsage()),
+		DiskUsage:      round1(readDiskUsage()),
+		Load1:          round1(readLoad1()),
+		NetInKBps:      round1(inKBps),
+		NetOutKBps:     round1(outKBps),
+		UptimeSeconds:  readUptime(),
+		ServicesJSON:   string(svcJSON),
+		NginxSitesJSON: string(nginxJSON),
 	}
 }
 

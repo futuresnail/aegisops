@@ -32,16 +32,26 @@ type Rule struct {
 // Server provides a sub-millisecond local HTTP endpoint (127.0.0.1:18900/verify)
 // used by Nginx auth_request to protect Git and Jenkins domains on mixed-deployment hosts.
 type Server struct {
-	mu         sync.RWMutex
-	allowed    map[string]map[string]int64 // service -> ip -> expiresAt (0 = permanent)
-	listenAddr string
+	mu           sync.RWMutex
+	allowed      map[string]map[string]int64 // service -> ip -> expiresAt (0 = permanent)
+	listenAddr   string
+	onDenied     func(ip, service, host string)
+	deniedMu     sync.Mutex
+	lastDeniedAt map[string]time.Time
 }
 
 func New(listenAddr string, _ []string) *Server {
 	return &Server{
-		allowed:    make(map[string]map[string]int64),
-		listenAddr: listenAddr,
+		allowed:      make(map[string]map[string]int64),
+		listenAddr:   listenAddr,
+		lastDeniedAt: make(map[string]time.Time),
 	}
+}
+
+func (s *Server) SetOnDenied(fn func(ip, service, host string)) {
+	s.mu.Lock()
+	s.onDenied = fn
+	s.mu.Unlock()
 }
 
 func (s *Server) UpdateRules(rules []Rule) {
@@ -105,7 +115,34 @@ func (s *Server) handleVerify(w http.ResponseWriter, r *http.Request) {
 		w.WriteHeader(http.StatusOK)
 		return
 	}
+	s.notifyDenied(clientIP, service, strings.TrimSpace(r.Header.Get("X-Gate-Host")))
 	w.WriteHeader(http.StatusForbidden)
+}
+
+func (s *Server) notifyDenied(ip, service, host string) {
+	s.mu.RLock()
+	fn := s.onDenied
+	s.mu.RUnlock()
+	if fn == nil {
+		return
+	}
+	key := ip + "|" + service
+	now := time.Now()
+	s.deniedMu.Lock()
+	if prev, ok := s.lastDeniedAt[key]; ok && now.Sub(prev) < 60*time.Second {
+		s.deniedMu.Unlock()
+		return
+	}
+	if len(s.lastDeniedAt) > 2000 {
+		for k, t := range s.lastDeniedAt {
+			if now.Sub(t) > 5*time.Minute {
+				delete(s.lastDeniedAt, k)
+			}
+		}
+	}
+	s.lastDeniedAt[key] = now
+	s.deniedMu.Unlock()
+	go fn(ip, service, host)
 }
 
 // IsAllowed checks whether clientIP is currently permitted for the given service.

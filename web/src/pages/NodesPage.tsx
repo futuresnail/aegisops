@@ -6,10 +6,12 @@ import {
   Copy,
   Cpu,
   Edit3,
+  Globe,
   HardDrive,
   MemoryStick,
   Plus,
   Server,
+  Shield,
   Terminal,
   Trash2,
   X,
@@ -83,6 +85,14 @@ interface NodesPageProps {
     nodeId: number,
     payload: SSHInstallPayload,
   ) => Promise<{ ok: boolean; message?: string; output?: string; error?: string }>;
+  onToggleNginxGate?: (
+    nodeId: number,
+    payload: { conf_path: string; service: string; enable: boolean },
+  ) => Promise<{ ok: boolean; message?: string; error?: string }>;
+  onExecTerminal?: (
+    nodeId: number,
+    payload: { command: string; cwd?: string },
+  ) => Promise<{ ok: boolean; output: string; cwd: string; exit_code: number; error?: string }>;
   onRotateNodeToken?: (nodeId: number) => Promise<NodeActionResult>;
   onRevokeNodeToken?: (nodeId: number) => Promise<{ ok: boolean; error?: string }>;
   onUpdateProtectedPorts?: (nodeId: number, rules: ProtectedPortRule[]) => Promise<{ ok: boolean; error?: string }>;
@@ -97,6 +107,8 @@ export const NodesPage: React.FC<NodesPageProps> = ({
   onUpdateNode,
   onDeleteNode,
   onSSHInstallNode,
+  onToggleNginxGate,
+  onExecTerminal,
   onRotateNodeToken,
   onRevokeNodeToken,
   onUpdateProtectedPorts,
@@ -153,6 +165,83 @@ export const NodesPage: React.FC<NodesPageProps> = ({
   // Delete confirmation state
   const [deletingNode, setDeletingNode] = useState<ServerNode | null>(null);
   const [deleteLoading, setDeleteLoading] = useState(false);
+
+  // One-click Nginx 444 Gate toggle state
+  const [gateBusyPath, setGateBusyPath] = useState<string | null>(null);
+  const [gateServiceMap, setGateServiceMap] = useState<Record<string, string>>({});
+  const [gateMsg, setGateMsg] = useState<{ type: 'ok' | 'err'; text: string } | null>(null);
+
+  // Interactive Web Virtual Terminal Modal state (via Agent WSS channel)
+  const [terminalNode, setTerminalNode] = useState<ServerNode | null>(null);
+  const [termCwd, setTermCwd] = useState('/root');
+  const [termInput, setTermInput] = useState('');
+  const [termRunning, setTermRunning] = useState(false);
+  const [termCmdHistory, setTermCmdHistory] = useState<string[]>([]);
+  const [termHistIdx, setTermHistIdx] = useState(-1);
+  const [termLines, setTermLines] = useState<
+    Array<{ id: number; prompt: string; cmd: string; output: string; exitCode: number; error?: string }>
+  >([]);
+
+  const openTerminalModal = (node: ServerNode) => {
+    setTerminalNode(node);
+    setTermCwd('/root');
+    setTermInput('');
+    setTermLines([]);
+    setTermHistIdx(-1);
+  };
+
+  const runTermCommand = async (rawCmd: string) => {
+    if (!terminalNode || !onExecTerminal || termRunning) return;
+    const cmd = rawCmd.trim();
+    if (!cmd) return;
+    if (cmd === 'clear') {
+      setTermLines([]);
+      setTermInput('');
+      return;
+    }
+    setTermRunning(true);
+    setTermCmdHistory((prev) => [cmd, ...prev.slice(0, 49)]);
+    setTermHistIdx(-1);
+    setTermInput('');
+    const prompt = `root@${terminalNode.hostname || terminalNode.name}:${termCwd}#`;
+    try {
+      const res = await onExecTerminal(terminalNode.id, { command: cmd, cwd: termCwd });
+      if (res.cwd) setTermCwd(res.cwd);
+      setTermLines((prev) => [
+        ...prev,
+        {
+          id: Date.now(),
+          prompt,
+          cmd,
+          output: res.output || '',
+          exitCode: res.exit_code ?? (res.ok ? 0 : 1),
+          error: res.ok ? undefined : res.error,
+        },
+      ]);
+    } finally {
+      setTermRunning(false);
+    }
+  };
+
+  const handleToggleSiteGate = async (node: ServerNode, confPath: string, service: string, nextEnable: boolean) => {
+    if (!onToggleNginxGate || gateBusyPath) return;
+    setGateBusyPath(confPath);
+    setGateMsg(null);
+    try {
+      const res = await onToggleNginxGate(node.id, {
+        conf_path: confPath,
+        service,
+        enable: nextEnable,
+      });
+      if (res.ok) {
+        setGateMsg({ type: 'ok', text: res.message || `已${nextEnable ? '开启' : '关闭'} 444 隐身门禁并重载 Nginx` });
+      } else {
+        setGateMsg({ type: 'err', text: res.error || '切换失败' });
+      }
+    } finally {
+      setGateBusyPath(null);
+    }
+  };
 
   const openEditModal = (node: ServerNode) => {
     setEditingNode(node);
@@ -687,7 +776,7 @@ export const NodesPage: React.FC<NodesPageProps> = ({
           {selectedNode ? (
             <>
               <NodeDetailContent node={selectedNode} option={buildDetailOption(selectedNode)} />
-              {(onUpdateNode || onSSHInstallNode || onRotateNodeToken || onRevokeNodeToken || onDeleteNode) && (
+              {(onUpdateNode || onExecTerminal || onSSHInstallNode || onRotateNodeToken || onRevokeNodeToken || onDeleteNode) && (
                 <div className="mt-4 flex flex-nowrap items-center gap-1.5 overflow-x-auto border-t border-slate-200 pt-3 dark:border-slate-800">
                   {onUpdateNode && (
                     <button
@@ -700,15 +789,25 @@ export const NodesPage: React.FC<NodesPageProps> = ({
                       编辑
                     </button>
                   )}
+                  {onExecTerminal && (
+                    <button
+                      type="button"
+                      title="打开加密 WSS 虚拟终端（无需 SSH 密码）"
+                      onClick={() => openTerminalModal(selectedNode)}
+                      className="inline-flex shrink-0 items-center gap-1 whitespace-nowrap rounded-lg border border-indigo-500/40 bg-indigo-500/10 px-2 py-1.5 text-[11px] font-semibold text-indigo-700 hover:bg-indigo-500/20 dark:text-indigo-300"
+                    >
+                      <Terminal className="h-3 w-3 shrink-0" />
+                      终端
+                    </button>
+                  )}
                   {onSSHInstallNode && (
                     <button
                       type="button"
-                      title="通过 SSH 账号密码一键安装 Agent"
+                      title="通过 SSH 账号密码一键安装/更新 Agent"
                       onClick={() => openSSHInstallModal(selectedNode)}
                       className="inline-flex shrink-0 items-center gap-1 whitespace-nowrap rounded-lg border border-emerald-500/40 bg-emerald-500/10 px-2 py-1.5 text-[11px] font-semibold text-emerald-700 hover:bg-emerald-500/20 dark:text-emerald-300"
                     >
-                      <Terminal className="h-3 w-3 shrink-0" />
-                      SSH安装
+                      SSH装Agent
                     </button>
                   )}
                   {onRotateNodeToken && (
@@ -747,6 +846,90 @@ export const NodesPage: React.FC<NodesPageProps> = ({
                       <Trash2 className="h-3 w-3 shrink-0" />
                       删除
                     </button>
+                  )}
+                </div>
+              )}
+
+              {/* One-Click Nginx 444 Stealth Gate Manager (Auto-discovered sites) */}
+              {onToggleNginxGate && (
+                <div className="mt-4 rounded-lg border border-slate-200 bg-slate-50/80 p-3 dark:border-slate-800 dark:bg-slate-950/60">
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="inline-flex items-center gap-1.5 text-xs font-semibold text-slate-800 dark:text-slate-100">
+                      <Shield className="h-3.5 w-3.5 text-sky-500 dark:text-cyan-400" />
+                      Nginx 444 站点隐身门禁（一键开关）
+                    </span>
+                    <span className="rounded bg-emerald-500/15 px-1.5 py-0.5 text-[10px] font-medium text-emerald-700 dark:text-emerald-300">
+                      自动备份 · 失败回滚
+                    </span>
+                  </div>
+                  <p className="mt-1 text-[11px] text-slate-500 dark:text-slate-400">
+                    自动发现宝塔 / 标准 Nginx 站点；开启后未授权 IP 访问该域名直接 444 静默断连并上报拦截日志，零手改配置。
+                  </p>
+                  {selectedNode.nginxSites && selectedNode.nginxSites.length > 0 ? (
+                    <div className="mt-2.5 space-y-2">
+                      {selectedNode.nginxSites.map((site) => {
+                        const chosenSvc = gateServiceMap[site.confPath] || site.service || 'git';
+                        const busy = gateBusyPath === site.confPath;
+                        return (
+                          <div
+                            key={site.confPath}
+                            className="flex items-center justify-between gap-2 rounded-lg border border-slate-200/80 bg-white px-2.5 py-2 text-[11px] dark:border-slate-800 dark:bg-slate-900/90"
+                          >
+                            <div className="min-w-0 flex-1">
+                              <div className="flex items-center gap-1.5">
+                                <Globe className="h-3 w-3 shrink-0 text-sky-500" />
+                                <span className="truncate font-mono font-semibold text-slate-800 dark:text-slate-100" title={site.confPath}>
+                                  {site.domain}
+                                </span>
+                              </div>
+                            </div>
+                            <div className="flex shrink-0 items-center gap-1.5">
+                              <select
+                                value={chosenSvc}
+                                disabled={busy}
+                                onChange={(e) =>
+                                  setGateServiceMap((prev) => ({ ...prev, [site.confPath]: e.target.value }))
+                                }
+                                className="rounded border border-slate-300 bg-white px-1.5 py-1 font-mono text-[10px] text-slate-700 dark:border-slate-700 dark:bg-slate-950 dark:text-slate-200"
+                              >
+                                <option value="git">git</option>
+                                <option value="jenkins">jenkins</option>
+                                <option value="admin">admin</option>
+                              </select>
+                              <button
+                                type="button"
+                                disabled={busy}
+                                onClick={() =>
+                                  void handleToggleSiteGate(selectedNode, site.confPath, chosenSvc, !site.enabled)
+                                }
+                                className={`whitespace-nowrap rounded-md px-2 py-1 text-[10px] font-semibold transition disabled:opacity-50 ${
+                                  site.enabled
+                                    ? 'bg-emerald-500/15 text-emerald-700 hover:bg-rose-500/15 hover:text-rose-700 dark:text-emerald-300 dark:hover:text-rose-300'
+                                    : 'bg-sky-600 text-white hover:bg-sky-500 dark:bg-cyan-500 dark:text-slate-950'
+                                }`}
+                              >
+                                {busy ? '处理中...' : site.enabled ? '已隐身 · 关闭' : '一键开启 444'}
+                              </button>
+                            </div>
+                          </div>
+                        );
+                      })}
+                    </div>
+                  ) : (
+                    <div className="mt-2 rounded-md border border-dashed border-slate-300/80 px-2.5 py-2 text-[11px] text-slate-400 dark:border-slate-700">
+                      暂未发现 Nginx 站点（请点击上方「SSH装Agent」将节点更新至最新版 Agent，10 秒内自动上报站点列表）。
+                    </div>
+                  )}
+                  {gateMsg && (
+                    <div
+                      className={`mt-2 rounded-md px-2.5 py-1.5 text-[11px] ${
+                        gateMsg.type === 'ok'
+                          ? 'bg-emerald-500/10 text-emerald-700 dark:text-emerald-300'
+                          : 'bg-rose-500/10 text-rose-700 dark:text-rose-300'
+                      }`}
+                    >
+                      {gateMsg.text}
+                    </div>
                   )}
                 </div>
               )}
@@ -1236,6 +1419,149 @@ export const NodesPage: React.FC<NodesPageProps> = ({
                   {sshRunning ? '正在 SSH 远程安装...' : '立即 SSH 自动安装'}
                 </button>
               </div>
+            </form>
+          </div>
+        </div>
+      )}
+
+      {/* Interactive Web Virtual Terminal Modal (Encrypted WSS via Agent) */}
+      {terminalNode && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/70 p-4 backdrop-blur-sm">
+          <div className="flex h-[82vh] w-full max-w-4xl flex-col overflow-hidden rounded-[12px] border border-slate-700/80 bg-[#0a0f1c] text-slate-100 shadow-2xl">
+            <div className="flex items-center justify-between border-b border-slate-800 bg-[#0f172a] px-4 py-2.5">
+              <div className="flex items-center gap-2.5">
+                <div className="flex items-center gap-1.5">
+                  <span className="h-2.5 w-2.5 rounded-full bg-rose-500/80" />
+                  <span className="h-2.5 w-2.5 rounded-full bg-amber-400/80" />
+                  <span className="h-2.5 w-2.5 rounded-full bg-emerald-400/80" />
+                </div>
+                <Terminal className="ml-1 h-4 w-4 text-cyan-400" />
+                <span className="font-mono text-xs font-semibold text-white">
+                  {terminalNode.name} ({terminalNode.hostname || terminalNode.publicIp})
+                </span>
+                <span className="rounded bg-cyan-500/15 px-1.5 py-0.5 font-mono text-[10px] text-cyan-300">
+                  WSS 加密虚拟终端 · 免密直连
+                </span>
+              </div>
+              <button
+                type="button"
+                onClick={() => setTerminalNode(null)}
+                className="text-slate-400 hover:text-white"
+              >
+                <X className="h-4 w-4" />
+              </button>
+            </div>
+
+            {/* Quick Ops Command Shortcuts */}
+            <div className="flex flex-wrap items-center gap-1.5 border-b border-slate-800/80 bg-[#0c1324] px-4 py-2 text-[11px]">
+              <span className="text-slate-400">快捷指令：</span>
+              {[
+                { label: '系统负载', cmd: 'uptime && free -h && df -h /' },
+                { label: '监听端口', cmd: 'ss -tlnp' },
+                { label: 'Nginx 站点', cmd: 'ls -la /www/server/panel/vhost/nginx/ /etc/nginx/conf.d/ 2>/dev/null' },
+                { label: 'Nginx 语法检测', cmd: '(/www/server/nginx/sbin/nginx -t 2>&1 || nginx -t 2>&1)' },
+                { label: 'Agent 日志', cmd: 'journalctl -u ops-agent -n 30 --no-pager' },
+              ].map((q) => (
+                <button
+                  key={q.label}
+                  type="button"
+                  disabled={termRunning}
+                  onClick={() => void runTermCommand(q.cmd)}
+                  className="rounded border border-slate-700 bg-slate-900 px-2 py-0.5 text-slate-300 transition hover:border-cyan-500/50 hover:text-cyan-300 disabled:opacity-40"
+                >
+                  {q.label}
+                </button>
+              ))}
+              <button
+                type="button"
+                onClick={() => setTermLines([])}
+                className="ml-auto rounded border border-slate-700 px-2 py-0.5 text-slate-400 hover:text-white"
+              >
+                清屏
+              </button>
+            </div>
+
+            {/* Scrollable Output Area */}
+            <div className="flex-1 overflow-y-auto p-4 font-mono text-xs leading-relaxed">
+              {termLines.length === 0 && (
+                <div className="text-slate-500">
+                  已通过 AegisOps Agent 加密 WSS 通道连接至 {terminalNode.hostname || terminalNode.publicIp}。
+                  <br />
+                  输入任意 Linux 命令按回车执行（支持上下方向键翻阅历史命令，所有操作自动写入安全审计日志）。
+                </div>
+              )}
+              {termLines.map((line) => (
+                <div key={line.id} className="mb-3">
+                  <div className="flex items-center gap-2">
+                    <span className="text-emerald-400">{line.prompt}</span>
+                    <span className="text-white">{line.cmd}</span>
+                    <span
+                      className={`ml-auto rounded px-1.5 py-0.5 text-[10px] ${
+                        line.exitCode === 0
+                          ? 'bg-emerald-500/15 text-emerald-300'
+                          : 'bg-rose-500/15 text-rose-300'
+                      }`}
+                    >
+                      exit {line.exitCode}
+                    </span>
+                  </div>
+                  {line.output && (
+                    <pre className="mt-1 whitespace-pre-wrap break-all text-slate-300">{line.output}</pre>
+                  )}
+                  {line.error && (
+                    <div className="mt-1 text-rose-400">{line.error}</div>
+                  )}
+                </div>
+              ))}
+              {termRunning && (
+                <div className="animate-pulse text-cyan-400">正在目标节点执行命令...</div>
+              )}
+            </div>
+
+            {/* Command Input Bar */}
+            <form
+              onSubmit={(e) => {
+                e.preventDefault();
+                void runTermCommand(termInput);
+              }}
+              className="flex items-center gap-2 border-t border-slate-800 bg-[#0f172a] px-4 py-2.5 font-mono text-xs"
+            >
+              <span className="shrink-0 text-emerald-400">
+                root@{terminalNode.hostname || terminalNode.name}:{termCwd}#
+              </span>
+              <input
+                value={termInput}
+                onChange={(e) => setTermInput(e.target.value)}
+                onKeyDown={(e) => {
+                  if (e.key === 'ArrowUp' && termCmdHistory.length > 0) {
+                    e.preventDefault();
+                    const nextIdx = Math.min(termHistIdx + 1, termCmdHistory.length - 1);
+                    setTermHistIdx(nextIdx);
+                    setTermInput(termCmdHistory[nextIdx]);
+                  } else if (e.key === 'ArrowDown') {
+                    e.preventDefault();
+                    if (termHistIdx <= 0) {
+                      setTermHistIdx(-1);
+                      setTermInput('');
+                    } else {
+                      const nextIdx = termHistIdx - 1;
+                      setTermHistIdx(nextIdx);
+                      setTermInput(termCmdHistory[nextIdx]);
+                    }
+                  }
+                }}
+                autoFocus
+                disabled={termRunning}
+                placeholder="输入命令后按 Enter 执行..."
+                className="min-w-0 flex-1 bg-transparent text-white outline-none placeholder:text-slate-600"
+              />
+              <button
+                type="submit"
+                disabled={termRunning || !termInput.trim()}
+                className="shrink-0 rounded-md bg-cyan-500 px-3 py-1 font-sans text-xs font-semibold text-slate-950 hover:bg-cyan-400 disabled:opacity-40"
+              >
+                执行
+              </button>
             </form>
           </div>
         </div>

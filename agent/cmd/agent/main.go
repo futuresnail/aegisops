@@ -2,6 +2,7 @@ package main
 
 import (
 	"bytes"
+	"context"
 	"crypto/rand"
 	"crypto/sha256"
 	"crypto/tls"
@@ -14,6 +15,7 @@ import (
 	"log"
 	"net/http"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"runtime"
 	"strings"
@@ -26,6 +28,7 @@ import (
 	"ops-monitor/agent/internal/config"
 	"ops-monitor/agent/internal/firewall"
 	"ops-monitor/agent/internal/gate"
+	"ops-monitor/agent/internal/nginxgate"
 	"ops-monitor/agent/internal/security"
 	"ops-monitor/agent/internal/upgrade"
 
@@ -56,20 +59,21 @@ type CommandAckPayload struct {
 }
 
 type MetricsEnvelope struct {
-	BootID        string  `json:"boot_id"`
-	Seq           uint64  `json:"seq"`
-	RecordedAt    int64   `json:"recorded_at"`
-	Hostname      string  `json:"hostname"`
-	OSInfo        string  `json:"os_info"`
-	AgentVersion  string  `json:"agent_version"`
-	CPUUsage      float64 `json:"cpu_usage"`
-	MemUsage      float64 `json:"mem_usage"`
-	DiskUsage     float64 `json:"disk_usage"`
-	Load1         float64 `json:"load_1"`
-	NetInKBps     float64 `json:"net_in_kbps"`
-	NetOutKBps    float64 `json:"net_out_kbps"`
-	UptimeSeconds uint64  `json:"uptime_seconds"`
-	ServicesJSON  string  `json:"services_json"`
+	BootID         string  `json:"boot_id"`
+	Seq            uint64  `json:"seq"`
+	RecordedAt     int64   `json:"recorded_at"`
+	Hostname       string  `json:"hostname"`
+	OSInfo         string  `json:"os_info"`
+	AgentVersion   string  `json:"agent_version"`
+	CPUUsage       float64 `json:"cpu_usage"`
+	MemUsage       float64 `json:"mem_usage"`
+	DiskUsage      float64 `json:"disk_usage"`
+	Load1          float64 `json:"load_1"`
+	NetInKBps      float64 `json:"net_in_kbps"`
+	NetOutKBps     float64 `json:"net_out_kbps"`
+	UptimeSeconds  uint64  `json:"uptime_seconds"`
+	ServicesJSON   string  `json:"services_json"`
+	NginxSitesJSON string  `json:"nginx_sites_json"`
 }
 
 type registerResponse struct {
@@ -628,6 +632,20 @@ func main() {
 	sec.SetWSSender(transport.SendSecurityEvent)
 	sec.Start()
 
+	gateSrv.SetOnDenied(func(ip, service, host string) {
+		targetDesc := service
+		if host != "" {
+			targetDesc = fmt.Sprintf("%s (%s)", service, host)
+		}
+		transport.SendSecurityEvent(security.EventPayload{
+			EventType: "gate_444_block",
+			Severity:  "P2",
+			Title:     fmt.Sprintf("444 隐身门禁拦截未授权访问: %s", targetDesc),
+			Detail:    fmt.Sprintf("未授权来源 IP %s 尝试访问受保护应用 %s，已被本机 Nginx 444 隐身门禁静默阻断", ip, targetDesc),
+			SourceIP:  ip,
+		})
+	})
+
 	exePath, _ := os.Executable()
 	upg := upgrade.New(cfg.ServerURL, nodeCred, newHTTPClient(tlsCfg, 2*time.Minute), exePath, filepath.Dir(cfg.SnapshotFile))
 	if cmdID, st, msg, hasPending := upg.VerifyOrRollbackOnStartup(func() error {
@@ -773,6 +791,61 @@ func main() {
 					})
 				}
 			}(cmd)
+
+		case "toggle_nginx_gate":
+			var cmd struct {
+				RequestID string `json:"request_id"`
+				ConfPath  string `json:"conf_path"`
+				Service   string `json:"service"`
+				Enable    bool   `json:"enable"`
+			}
+			if err := json.Unmarshal(msg.Payload, &cmd); err != nil {
+				return
+			}
+			go func() {
+				err := nginxgate.SetSiteGate(cmd.ConfPath, cmd.Service, cmd.Enable)
+				sites := nginxgate.DiscoverSites()
+				sitesJSON, _ := json.Marshal(sites)
+				resp := map[string]any{
+					"request_id":       cmd.RequestID,
+					"ok":               err == nil,
+					"nginx_sites_json": string(sitesJSON),
+				}
+				if err != nil {
+					resp["error"] = err.Error()
+				}
+				rawPayload, _ := json.Marshal(resp)
+				env, _ := json.Marshal(WireMessage{Type: "nginx_gate_result", Payload: rawPayload})
+				select {
+				case transport.highPri <- env:
+				default:
+				}
+			}()
+
+		case "exec_terminal":
+			var cmd struct {
+				RequestID string `json:"request_id"`
+				Command   string `json:"command"`
+				Cwd       string `json:"cwd"`
+			}
+			if err := json.Unmarshal(msg.Payload, &cmd); err != nil {
+				return
+			}
+			go func() {
+				out, nextCwd, exitCode := runTerminalCommand(cmd.Command, cmd.Cwd)
+				resp := map[string]any{
+					"request_id": cmd.RequestID,
+					"output":     out,
+					"cwd":        nextCwd,
+					"exit_code":  exitCode,
+				}
+				rawPayload, _ := json.Marshal(resp)
+				env, _ := json.Marshal(WireMessage{Type: "terminal_output", Payload: rawPayload})
+				select {
+				case transport.highPri <- env:
+				default:
+				}
+			}()
 
 		case "metrics_ack":
 			var ack metricsAckResult
@@ -969,20 +1042,21 @@ func reportMetricsLoop(cfg *config.Config, t *AgentTransport, buf *OfflineMetric
 		m := col.Collect()
 		sec.CheckHighCPUProcess(m.CPUUsage)
 		env := MetricsEnvelope{
-			BootID:        bootID,
-			Seq:           atomic.AddUint64(&seq, 1),
-			RecordedAt:    time.Now().Unix(),
-			Hostname:      m.Hostname,
-			OSInfo:        m.OSInfo,
-			AgentVersion:  m.AgentVersion,
-			CPUUsage:      m.CPUUsage,
-			MemUsage:      m.MemUsage,
-			DiskUsage:     m.DiskUsage,
-			Load1:         m.Load1,
-			NetInKBps:     m.NetInKBps,
-			NetOutKBps:    m.NetOutKBps,
-			UptimeSeconds: m.UptimeSeconds,
-			ServicesJSON:  m.ServicesJSON,
+			BootID:         bootID,
+			Seq:            atomic.AddUint64(&seq, 1),
+			RecordedAt:     time.Now().Unix(),
+			Hostname:       m.Hostname,
+			OSInfo:         m.OSInfo,
+			AgentVersion:   m.AgentVersion,
+			CPUUsage:       m.CPUUsage,
+			MemUsage:       m.MemUsage,
+			DiskUsage:      m.DiskUsage,
+			Load1:          m.Load1,
+			NetInKBps:      m.NetInKBps,
+			NetOutKBps:     m.NetOutKBps,
+			UptimeSeconds:  m.UptimeSeconds,
+			ServicesJSON:   m.ServicesJSON,
+			NginxSitesJSON: m.NginxSitesJSON,
 		}
 		if err := t.SendMetrics(env); err != nil {
 			log.Printf("[METRICS] report error (buffered=%d): %v", buf.Len()+1, err)
@@ -1007,4 +1081,55 @@ func reportMetricsLoop(cfg *config.Config, t *AgentTransport, buf *OfflineMetric
 	for range ticker.C {
 		sendSample()
 	}
+}
+
+func runTerminalCommand(rawCmd, cwd string) (string, string, int) {
+	cmdText := strings.TrimSpace(rawCmd)
+	if cmdText == "" {
+		return "", cwd, 0
+	}
+	dir := strings.TrimSpace(cwd)
+	if dir == "" {
+		dir = "/root"
+	}
+	if _, err := os.Stat(dir); err != nil {
+		dir = "/"
+	}
+
+	const marker = "__AEGIS_CWD_MARKER__"
+	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+	defer cancel()
+
+	wrapped := fmt.Sprintf("%s\n__ec=$?\nprintf '\\n%s%%s' \"$PWD\"\nexit $__ec", cmdText, marker)
+	c := exec.CommandContext(ctx, "bash", "-c", wrapped)
+	c.Dir = dir
+	c.Env = append(os.Environ(), "TERM=xterm-256color")
+
+	var buf bytes.Buffer
+	c.Stdout = &buf
+	c.Stderr = &buf
+
+	err := c.Run()
+	exitCode := 0
+	if err != nil {
+		if ctx.Err() == context.DeadlineExceeded {
+			return buf.String() + "\n[命令执行超时（30秒）已终止]", dir, 124
+		}
+		if ee, ok := err.(*exec.ExitError); ok {
+			exitCode = ee.ExitCode()
+		} else {
+			exitCode = 1
+		}
+	}
+
+	out := buf.String()
+	nextCwd := dir
+	if idx := strings.LastIndex(out, marker); idx >= 0 {
+		nextCwd = strings.TrimSpace(out[idx+len(marker):])
+		out = strings.TrimRight(out[:idx], "\r\n")
+	}
+	if len(out) > 32768 {
+		out = out[len(out)-32768:]
+	}
+	return out, nextCwd, exitCode
 }

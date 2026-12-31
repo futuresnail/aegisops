@@ -8,6 +8,13 @@ export interface ServiceProbe {
   exposure: 'public' | 'restricted' | 'internal';
 }
 
+export interface NginxSiteItem {
+  domain: string;
+  confPath: string;
+  enabled: boolean;
+  service: string;
+}
+
 export type CloudProvider = '腾讯云' | '阿里云' | '华为云' | '火山引擎' | '百度智能云' | '其他云';
 
 export interface ServerNode {
@@ -22,6 +29,7 @@ export interface ServerNode {
   sshPort: number;
   gitSshPort: number;
   protectedPortsJson?: string;
+  nginxSites?: NginxSiteItem[];
   osInfo: string;
   agentVersion: string;
   status: 'online' | 'warning' | 'offline' | 'pending';

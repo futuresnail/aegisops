@@ -56,7 +56,9 @@ export async function apiFetch<T>(path: string, init: RequestInit = {}): Promise
     path.startsWith('/api/system/upgrade/') ||
     path.endsWith('/ssh-install')
       ? 180000
-      : 15000;
+      : path.endsWith('/terminal/exec') || path.endsWith('/nginx-gate')
+        ? 45000
+        : 15000;
   const timer = setTimeout(() => controller.abort(), timeoutMs);
   const headers: Record<string, string> = {
     'Content-Type': 'application/json',
@@ -74,7 +76,10 @@ export async function apiFetch<T>(path: string, init: RequestInit = {}): Promise
     try {
       data = text ? JSON.parse(text) : null;
     } catch {
-      data = { error: text || `HTTP ${resp.status}` };
+      const cleanErr = /^\s*</.test(text)
+        ? `服务正在重启或网关暂时不可用 (HTTP ${resp.status})，请稍候自动恢复`
+        : text || `HTTP ${resp.status}`;
+      data = { error: cleanErr };
     }
     if (!resp.ok) {
       const errCode =
@@ -506,6 +511,26 @@ export async function sshInstallNodeAgent(
   });
 }
 
+export async function toggleNodeNginxGate(
+  nodeId: number,
+  payload: { conf_path: string; service: string; enable: boolean },
+): Promise<{ ok: boolean; message?: string; error?: string; nginx_sites_json?: string }> {
+  return apiFetch(`/api/nodes/${nodeId}/nginx-gate`, {
+    method: 'POST',
+    body: JSON.stringify(payload),
+  });
+}
+
+export async function execNodeTerminal(
+  nodeId: number,
+  payload: { command: string; cwd?: string },
+): Promise<{ ok: boolean; output: string; cwd: string; exit_code: number; error?: string }> {
+  return apiFetch(`/api/nodes/${nodeId}/terminal/exec`, {
+    method: 'POST',
+    body: JSON.stringify(payload),
+  });
+}
+
 export async function updateNodeProtectedPorts(
   nodeId: number,
   rules: Array<{ protocol: 'tcp' | 'udp' | 'both'; all_ports?: boolean; ranges?: Array<{ start: number; end: number }> }>,
@@ -555,6 +580,27 @@ export function mapNode(raw: Record<string, unknown>): ServerNode {
       services = [];
     }
   }
+  let nginxSites: ServerNode['nginxSites'] = [];
+  if (typeof raw.nginx_sites_json === 'string' && raw.nginx_sites_json) {
+    try {
+      const parsedSites = JSON.parse(raw.nginx_sites_json) as Array<{
+        domain: string;
+        conf_path: string;
+        enabled: boolean;
+        service: string;
+      }>;
+      if (Array.isArray(parsedSites)) {
+        nginxSites = parsedSites.map((s) => ({
+          domain: String(s.domain ?? ''),
+          confPath: String(s.conf_path ?? ''),
+          enabled: Boolean(s.enabled),
+          service: String(s.service ?? 'git'),
+        }));
+      }
+    } catch {
+      nginxSites = [];
+    }
+  }
   const uptimeSec = Number(raw.uptime_seconds ?? 0);
   const cpu = Number(raw.cpu_usage ?? 0);
   const mem = Number(raw.mem_usage ?? 0);
@@ -570,6 +616,7 @@ export function mapNode(raw: Record<string, unknown>): ServerNode {
     sshPort: Number(raw.ssh_port ?? 22),
     gitSshPort: Number(raw.git_ssh_port ?? 2222),
     protectedPortsJson: String(raw.protected_ports_json ?? ''),
+    nginxSites,
     osInfo: String(raw.os_info ?? '等待 Agent 上报'),
     agentVersion: String(raw.agent_version ?? '待接入'),
     status: (raw.status as ServerNode['status']) || 'offline',

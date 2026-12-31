@@ -140,6 +140,8 @@ func (s *Server) Router() *gin.Engine {
 		authGroup.POST("/nodes", s.requireAdmin(), s.handleCreateNode)
 		authGroup.PUT("/nodes/:id", s.requireAdmin(), s.handleUpdateNode)
 		authGroup.POST("/nodes/:id/ssh-install", s.requireAdmin(), s.handleSSHInstallNodeAgent)
+		authGroup.POST("/nodes/:id/nginx-gate", s.requireAdmin(), s.handleToggleNginxGate)
+		authGroup.POST("/nodes/:id/terminal/exec", s.requireAdmin(), s.handleExecNodeTerminal)
 		authGroup.POST("/nodes/:id/rotate-token", s.requireAdmin(), s.handleRotateNodeToken)
 		authGroup.POST("/nodes/:id/revoke-token", s.requireAdmin(), s.handleRevokeNodeToken)
 		authGroup.PUT("/nodes/:id/protected-ports", s.requireAdmin(), s.handleUpdateNodeProtectedPorts)
@@ -2075,8 +2077,9 @@ type agentMetricsPayload struct {
 	Load1         float64 `json:"load_1"`
 	NetInKBps     float64 `json:"net_in_kbps"`
 	NetOutKBps    float64 `json:"net_out_kbps"`
-	UptimeSeconds uint64  `json:"uptime_seconds"`
-	ServicesJSON  string  `json:"services_json"`
+	UptimeSeconds  uint64  `json:"uptime_seconds"`
+	ServicesJSON   string  `json:"services_json"`
+	NginxSitesJSON string  `json:"nginx_sites_json"`
 }
 
 func (s *Server) ingestNodeMetrics(node *model.Node, req agentMetricsPayload) error {
@@ -2144,6 +2147,10 @@ func (s *Server) ingestNodeMetrics(node *model.Node, req agentMetricsPayload) er
 			if hn := strings.TrimSpace(req.Hostname); hn != "" {
 				updateObj.Hostname = hn
 				updateCols = append(updateCols, "Hostname")
+			}
+			if ns := strings.TrimSpace(req.NginxSitesJSON); ns != "" {
+				updateObj.NginxSitesJSON = ns
+				updateCols = append(updateCols, "NginxSitesJSON")
 			}
 			if err := tx.Model(&model.Node{}).Where("id = ?", node.ID).
 				Select(updateCols).
@@ -2257,6 +2264,10 @@ func (s *Server) handleAgentWS(c *gin.Context) {
 				})
 				s.alertEngine.Fire(node.ID, node.Name, defaultStr(ev.Severity, "P2"), "security", ev.Title, ev.Detail)
 			}
+		case "nginx_gate_result":
+			s.resolveNginxGateResult(node.ID, msg.Payload)
+		case "terminal_output":
+			s.resolveTerminalOutput(msg.Payload)
 		case "ping":
 			var p struct {
 				SentUnixMs int64 `json:"sent_unix_ms"`

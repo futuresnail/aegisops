@@ -55,6 +55,7 @@ import {
   checkLatestVersion,
   DEFAULT_SITE_BRANDING,
   deleteNodeById,
+  execNodeTerminal,
   fetchDomainSSLOnboardingStatus,
   fetchMe,
   fetchPublicBranding,
@@ -74,6 +75,7 @@ import {
   setUnauthorizedHandler,
   SiteBrandingDTO,
   sshInstallNodeAgent,
+  toggleNodeNginxGate,
   updateNodeInfo,
   updateOTPChannel,
   updateSiteBranding,
@@ -1421,6 +1423,38 @@ export default function App() {
                   } catch (err) {
                     const msg = err instanceof Error ? err.message : 'SSH 自动安装失败';
                     return { ok: false, error: msg };
+                  }
+                }}
+                onToggleNginxGate={async (nodeId, payload) => {
+                  if (!isLiveMode) {
+                    return { ok: false, error: '演示模式不支持实时修改 Nginx 配置' };
+                  }
+                  try {
+                    const res = await toggleNodeNginxGate(nodeId, payload);
+                    await refreshLiveClusterData();
+                    if (res.ok) {
+                      showToast(res.message || '已更新站点 444 隐身门禁并重载 Nginx');
+                    }
+                    return res;
+                  } catch (err) {
+                    const msg = err instanceof Error ? err.message : '切换 Nginx 444 门禁失败';
+                    return { ok: false, error: msg };
+                  }
+                }}
+                onExecTerminal={async (nodeId, payload) => {
+                  if (!isLiveMode) {
+                    return { ok: false, output: '', cwd: '/root', exit_code: 1, error: '演示模式不支持远程终端执行' };
+                  }
+                  try {
+                    return await execNodeTerminal(nodeId, payload);
+                  } catch (err) {
+                    return {
+                      ok: false,
+                      output: '',
+                      cwd: payload.cwd || '/root',
+                      exit_code: 1,
+                      error: err instanceof Error ? err.message : '终端命令执行失败',
+                    };
                   }
                 }}
                 onRotateNodeToken={handleRotateNodeToken}
