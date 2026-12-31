@@ -1,4 +1,4 @@
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 import {
   Check,
   ChevronDown,
@@ -115,7 +115,7 @@ export const NodesPage: React.FC<NodesPageProps> = ({
   const [createError, setCreateError] = useState<string | null>(null);
   const [newName, setNewName] = useState('');
   const [newProvider, setNewProvider] = useState<CloudProvider>('腾讯云');
-  const [newRegion, setNewRegion] = useState('广州四区');
+  const [newRegion, setNewRegion] = useState('');
   const [newIp, setNewIp] = useState('');
   const [newRole, setNewRole] = useState('业务应用节点');
   const [addInstallMode, setAddInstallMode] = useState<'manual' | 'ssh'>('manual');
@@ -244,8 +244,8 @@ export const NodesPage: React.FC<NodesPageProps> = ({
       setDeleteLoading(false);
     }
   };
-  const [ppProto, setPpProto] = useState<'tcp' | 'udp' | 'both'>('udp');
-  const [ppPortText, setPpPortText] = useState('51820');
+  const [ppProto, setPpProto] = useState<'tcp' | 'udp' | 'both'>('tcp');
+  const [ppPortText, setPpPortText] = useState('');
   const [ppSaving, setPpSaving] = useState(false);
   const [ppError, setPpError] = useState('');
 
@@ -297,12 +297,19 @@ export const NodesPage: React.FC<NodesPageProps> = ({
   };
 
   const isDark = theme === 'dark';
-  const activeProviders = CLOUD_PROVIDERS.filter((p) => nodes.some((n) => n.provider === p));
+  const activeProvidersKey = useMemo(
+    () => CLOUD_PROVIDERS.filter((p) => nodes.some((n) => n.provider === p)).join(','),
+    [nodes],
+  );
+  const activeProviders = useMemo(
+    () => (activeProvidersKey ? (activeProvidersKey.split(',') as CloudProvider[]) : []),
+    [activeProvidersKey],
+  );
   useEffect(() => {
     if (providerFilter !== '全部' && !activeProviders.includes(providerFilter)) {
       setProviderFilter('全部');
     }
-  }, [providerFilter, nodes]);
+  }, [providerFilter, activeProviders]);
   const filtered = nodes.filter((n) => providerFilter === '全部' || n.provider === providerFilter);
   const selectedNode = filtered.find((n) => n.id === selectedId) ?? filtered[0] ?? null;
 
@@ -333,7 +340,7 @@ export const NodesPage: React.FC<NodesPageProps> = ({
       id: Date.now(),
       name: newName.trim(),
       provider: newProvider,
-      region: newRegion.trim() || '默认区域',
+      region: newRegion.trim(),
       roleTag: newRole.trim() || '通用服务器',
       publicIp: newIp.trim(),
       privateIp: '待上报',
@@ -450,8 +457,9 @@ export const NodesPage: React.FC<NodesPageProps> = ({
           {(['全部', ...activeProviders] as const).map((tab) => (
             <button
               key={tab}
+              type="button"
               onClick={() => setProviderFilter(tab)}
-              className={`rounded-[10px] px-2.5 py-1.5 text-xs font-medium transition ${
+              className={`whitespace-nowrap rounded-[10px] px-2.5 py-1.5 text-xs font-medium transition-colors ${
                 providerFilter === tab
                   ? 'bg-sky-500/15 text-sky-700 dark:bg-cyan-500/20 dark:text-cyan-300'
                   : 'text-slate-500 hover:text-slate-800 dark:text-slate-400 dark:hover:text-slate-200'
@@ -525,7 +533,7 @@ export const NodesPage: React.FC<NodesPageProps> = ({
                           {node.name}
                         </span>
                         <span className={`rounded-lg px-1.5 py-0.5 text-[11px] font-medium ${providerBadgeClass(node.provider)}`}>
-                          {node.provider} · {node.region}
+                          {node.region ? `${node.provider} · ${node.region}` : node.provider}
                         </span>
                         <span className={`inline-flex items-center gap-1 rounded-full px-2 py-0.5 text-[11px] font-medium ${badge.cls}`}>
                           <span className={`h-1.5 w-1.5 rounded-full ${badge.dot}`} />
@@ -597,30 +605,33 @@ export const NodesPage: React.FC<NodesPageProps> = ({
             <>
               <NodeDetailContent node={selectedNode} option={buildDetailOption(selectedNode)} />
               {(onUpdateNode || onSSHInstallNode || onRotateNodeToken || onRevokeNodeToken || onDeleteNode) && (
-                <div className="mt-4 flex flex-wrap gap-2 border-t border-slate-200 pt-3 dark:border-slate-800">
+                <div className="mt-4 flex flex-nowrap items-center gap-1.5 overflow-x-auto border-t border-slate-200 pt-3 dark:border-slate-800">
                   {onUpdateNode && (
                     <button
                       type="button"
+                      title="编辑服务器信息"
                       onClick={() => openEditModal(selectedNode)}
-                      className="inline-flex items-center gap-1 rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 text-[11px] font-medium text-slate-700 hover:bg-slate-50 dark:border-slate-700 dark:bg-slate-900 dark:text-slate-200 dark:hover:bg-slate-800"
+                      className="inline-flex shrink-0 items-center gap-1 whitespace-nowrap rounded-lg border border-slate-300 bg-white px-2 py-1.5 text-[11px] font-medium text-slate-700 hover:bg-slate-50 dark:border-slate-700 dark:bg-slate-900 dark:text-slate-200 dark:hover:bg-slate-800"
                     >
-                      <Edit3 className="h-3 w-3" />
-                      编辑信息
+                      <Edit3 className="h-3 w-3 shrink-0" />
+                      编辑
                     </button>
                   )}
                   {onSSHInstallNode && (
                     <button
                       type="button"
+                      title="通过 SSH 账号密码一键安装 Agent"
                       onClick={() => openSSHInstallModal(selectedNode)}
-                      className="inline-flex items-center gap-1 rounded-lg border border-emerald-500/40 bg-emerald-500/10 px-2.5 py-1.5 text-[11px] font-semibold text-emerald-700 hover:bg-emerald-500/20 dark:text-emerald-300"
+                      className="inline-flex shrink-0 items-center gap-1 whitespace-nowrap rounded-lg border border-emerald-500/40 bg-emerald-500/10 px-2 py-1.5 text-[11px] font-semibold text-emerald-700 hover:bg-emerald-500/20 dark:text-emerald-300"
                     >
-                      <Terminal className="h-3 w-3" />
-                      SSH 一键装 Agent
+                      <Terminal className="h-3 w-3 shrink-0" />
+                      SSH安装
                     </button>
                   )}
                   {onRotateNodeToken && (
                     <button
                       type="button"
+                      title="轮换节点凭据"
                       onClick={async () => {
                         const res = await onRotateNodeToken(selectedNode.id);
                         setCreateError(res.ok ? null : res.error || '轮换凭据失败');
@@ -628,28 +639,30 @@ export const NodesPage: React.FC<NodesPageProps> = ({
                         setIssuedExpiresAt(res.expiresAt ?? null);
                         setShowAddModal(true);
                       }}
-                      className="rounded-lg border border-sky-500/35 bg-sky-500/10 px-2.5 py-1.5 text-[11px] font-medium text-sky-700 hover:bg-sky-500/20 dark:text-cyan-300"
+                      className="shrink-0 whitespace-nowrap rounded-lg border border-sky-500/35 bg-sky-500/10 px-2 py-1.5 text-[11px] font-medium text-sky-700 hover:bg-sky-500/20 dark:text-cyan-300"
                     >
-                      轮换凭据
+                      轮换
                     </button>
                   )}
                   {onRevokeNodeToken && (
                     <button
                       type="button"
+                      title="吊销节点凭据"
                       onClick={() => void onRevokeNodeToken(selectedNode.id)}
-                      className="rounded-lg border border-amber-500/35 bg-amber-500/10 px-2.5 py-1.5 text-[11px] font-medium text-amber-700 hover:bg-amber-500/20 dark:text-amber-300"
+                      className="shrink-0 whitespace-nowrap rounded-lg border border-amber-500/35 bg-amber-500/10 px-2 py-1.5 text-[11px] font-medium text-amber-700 hover:bg-amber-500/20 dark:text-amber-300"
                     >
-                      吊销凭据
+                      吊销
                     </button>
                   )}
                   {onDeleteNode && (
                     <button
                       type="button"
+                      title="删除服务器节点"
                       onClick={() => setDeletingNode(selectedNode)}
-                      className="inline-flex items-center gap-1 rounded-lg border border-rose-500/35 bg-rose-500/10 px-2.5 py-1.5 text-[11px] font-medium text-rose-700 hover:bg-rose-500/20 dark:text-rose-300"
+                      className="inline-flex shrink-0 items-center gap-1 whitespace-nowrap rounded-lg border border-rose-500/35 bg-rose-500/10 px-2 py-1.5 text-[11px] font-medium text-rose-700 hover:bg-rose-500/20 dark:text-rose-300"
                     >
-                      <Trash2 className="h-3 w-3" />
-                      删除节点
+                      <Trash2 className="h-3 w-3 shrink-0" />
+                      删除
                     </button>
                   )}
                 </div>
@@ -701,14 +714,14 @@ export const NodesPage: React.FC<NodesPageProps> = ({
                       onChange={(e) => setPpProto(e.target.value as 'tcp' | 'udp' | 'both')}
                       className="rounded-md border border-slate-300 bg-white px-2 py-1 text-[11px] text-slate-900 dark:border-slate-700 dark:bg-slate-900 dark:text-white"
                     >
-                      <option value="udp">UDP</option>
                       <option value="tcp">TCP</option>
+                      <option value="udp">UDP</option>
                       <option value="both">TCP+UDP</option>
                     </select>
                     <input
                       value={ppPortText}
                       onChange={(e) => setPpPortText(e.target.value)}
-                      placeholder="端口或段，如 51820 或 3000-3010"
+                      placeholder="端口或段，如 3306 或 3000-3010"
                       className="min-w-0 flex-1 rounded-md border border-slate-300 bg-white px-2 py-1 font-mono text-[11px] text-slate-900 dark:border-slate-700 dark:bg-slate-900 dark:text-white"
                     />
                     <button
@@ -787,6 +800,7 @@ export const NodesPage: React.FC<NodesPageProps> = ({
                   <input
                     value={newRegion}
                     onChange={(e) => setNewRegion(e.target.value)}
+                    placeholder="如 广州四区 / 北京一区（可选）"
                     className="w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-xs text-slate-900 outline-none focus:border-sky-500 dark:border-slate-700 dark:bg-slate-900 dark:text-white"
                   />
                 </div>
@@ -882,16 +896,16 @@ export const NodesPage: React.FC<NodesPageProps> = ({
 
               {issuedCmd ? (
                 <div className="rounded-lg border border-emerald-500/35 bg-emerald-500/10 p-3">
-                  <div className="mb-1.5 flex items-center justify-between text-[11px] font-medium text-emerald-800 dark:text-emerald-300">
-                    <span>
-                      一次性 Agent 注册安装命令（单次核销，{issuedExpiresAt ? `有效期至 ${issuedExpiresAt}` : '15 分钟内有效'}）
+                  <div className="mb-1.5 flex items-center justify-between gap-2 text-[11px] font-medium text-emerald-800 dark:text-emerald-300">
+                    <span className="min-w-0 truncate">
+                      一次性 Agent 注册命令（{issuedExpiresAt ? `有效至 ${issuedExpiresAt}` : '15 分钟内有效'}）
                     </span>
                     <button
                       type="button"
                       onClick={() => handleCopy(issuedCmd)}
-                      className="inline-flex items-center gap-1 text-sky-600 dark:text-cyan-400"
+                      className="inline-flex shrink-0 items-center gap-1 whitespace-nowrap text-sky-600 hover:underline dark:text-cyan-400"
                     >
-                      {copied ? <Check className="h-3.5 w-3.5" /> : <Copy className="h-3.5 w-3.5" />}
+                      {copied ? <Check className="h-3.5 w-3.5 shrink-0" /> : <Copy className="h-3.5 w-3.5 shrink-0" />}
                       {copied ? '已复制' : '复制'}
                     </button>
                   </div>
