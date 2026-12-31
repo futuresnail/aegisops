@@ -123,6 +123,9 @@ func (s *Server) Router() *gin.Engine {
 		agentGroup.POST("/security-event", s.handleAgentSecurityEvent)
 	}
 
+	// Interactive SSH PTY WebSocket terminal (JWT + SSH credentials verified inside first WSS frame)
+	r.GET("/api/nodes/:id/terminal/ws", s.handleNodeTerminalWS)
+
 	// Authenticated UI API
 	authGroup := r.Group("/api", s.jwtAuthMiddleware())
 	{
