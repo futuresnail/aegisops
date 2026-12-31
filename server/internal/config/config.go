@@ -33,7 +33,9 @@ type Config struct {
 	TLSEnable         bool   // Native HTTPS mode (serves TLS directly from SSLDir without Docker/Nginx)
 	HTTPRedirectAddr  string // Optional HTTP->HTTPS redirect listener (e.g. :80) in native TLS mode
 	MetricsKeepDays   int
-	OfflineThreshold  int // seconds before marking node offline
+	AccessArchiveDir  string // Directory for daily gzip-compressed IP access history archives (.jsonl.gz)
+	AccessHotDays     int    // Hot retention days in SQLite before auto-compressing into .jsonl.gz archives
+	OfflineThreshold  int    // seconds before marking node offline
 	DefaultAdminUser  string
 	DefaultAdminPass  string
 	DefaultAdminPhone string
@@ -136,6 +138,8 @@ func Load() *Config {
 		TLSEnable:         getEnvBool("OPS_TLS_ENABLE", false),
 		HTTPRedirectAddr:  strings.TrimSpace(getEnv("OPS_HTTP_REDIRECT_ADDR", "")),
 		MetricsKeepDays:   getEnvInt("OPS_METRICS_KEEP_DAYS", 7),
+		AccessArchiveDir:  getEnv("OPS_ACCESS_ARCHIVE_DIR", filepath.Join(dataDir, "access-archives")),
+		AccessHotDays:     getEnvInt("OPS_ACCESS_HOT_DAYS", 7),
 		OfflineThreshold:  getEnvInt("OPS_OFFLINE_THRESHOLD", 45),
 		DefaultAdminUser:  getEnv("OPS_ADMIN_USER", "admin"),
 		DefaultAdminPass:  adminPass,

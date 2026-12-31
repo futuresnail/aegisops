@@ -216,6 +216,7 @@ export function OverviewPage({
                 action: r.action,
                 count: r.count,
                 uniqueIps: r.unique_ips,
+                lastSeenAt: r.last_seen_at,
               })),
             );
           }

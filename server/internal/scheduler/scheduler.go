@@ -11,6 +11,7 @@ import (
 	"sync"
 	"time"
 
+	"ops-monitor/server/internal/accessarchive"
 	"ops-monitor/server/internal/acl"
 	"ops-monitor/server/internal/alert"
 	"ops-monitor/server/internal/crypto"
@@ -28,11 +29,21 @@ type Scheduler struct {
 	encryptKey       string
 	offlineThreshold int
 	metricsKeepDays  int
+	accessArchiveDir string
+	accessHotDays    int
 	onCheckTLS       func()
 }
 
 func (s *Scheduler) SetTLSChecker(fn func()) {
 	s.onCheckTLS = fn
+}
+
+func (s *Scheduler) SetAccessArchive(dir string, hotDays int) {
+	s.accessArchiveDir = dir
+	if hotDays <= 0 {
+		hotDays = 7
+	}
+	s.accessHotDays = hotDays
 }
 
 func New(db *gorm.DB, hub *ws.Hub, alertEngine *alert.Engine, encryptKey string, offlineThreshold, metricsKeepDays int) *Scheduler {
@@ -52,6 +63,7 @@ func (s *Scheduler) Start() {
 	go s.loopEvery(30*time.Second, s.markTimedOutDeliveries)
 	go s.loopEvery(10*time.Minute, s.checkOverdueBackups)
 	go s.loopEvery(1*time.Hour, s.cleanupOldMetrics)
+	go s.loopEvery(1*time.Hour, s.archiveOldAccessLogs)
 	go s.loopEvery(1*time.Minute, s.checkDailyEmailReport)
 	go s.loopEvery(15*time.Minute, func() {
 		if s.onCheckTLS != nil {
@@ -902,4 +914,26 @@ func splitCSV(csv string) []string {
 		}
 	}
 	return out
+}
+
+func (s *Scheduler) archiveOldAccessLogs() {
+	if strings.TrimSpace(s.accessArchiveDir) == "" {
+		return
+	}
+	hotDays := s.accessHotDays
+	if hotDays <= 0 {
+		hotDays = 7
+	}
+	now := time.Now()
+	todayStart := time.Date(now.Year(), now.Month(), now.Day(), 0, 0, 0, 0, now.Location())
+	cutoff := todayStart.AddDate(0, 0, -(hotDays - 1))
+	res, err := accessarchive.CompressBefore(s.db, s.accessArchiveDir, cutoff)
+	if err != nil {
+		log.Printf("[SCHEDULER] archive old access logs failed: %v", err)
+		return
+	}
+	if res != nil && res.ArchivedRecords > 0 {
+		log.Printf("[SCHEDULER] auto-compressed %d IP access logs across %d day(s) into gzip archives (%d B -> %d B)",
+			res.ArchivedRecords, len(res.ArchivedDates), res.RawBytes, res.CompressedBytes)
+	}
 }

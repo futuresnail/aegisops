@@ -185,6 +185,7 @@ func main() {
 	alertEngine := alert.NewEngine(db, cfg.EncryptKey)
 	srv := api.NewServer(cfg, db, hub, alertEngine)
 	sched := scheduler.New(db, hub, alertEngine, cfg.EncryptKey, cfg.OfflineThreshold, cfg.MetricsKeepDays)
+	sched.SetAccessArchive(cfg.AccessArchiveDir, cfg.AccessHotDays)
 	sched.SetTLSChecker(func() {
 		ctx, cancel := context.WithTimeout(context.Background(), 3*time.Minute)
 		defer cancel()

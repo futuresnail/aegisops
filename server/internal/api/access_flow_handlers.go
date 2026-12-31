@@ -6,10 +6,12 @@ import (
 	"net"
 	"net/http"
 	"sort"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
 
+	"ops-monitor/server/internal/accessarchive"
 	"ops-monitor/server/internal/model"
 
 	"github.com/gin-gonic/gin"
@@ -354,8 +356,411 @@ func (s *Server) handleOverviewAccessFlows(c *gin.Context) {
 		}
 		return out[i].Count > out[j].Count
 	})
-	if len(out) > 24 {
-		out = out[:24]
+	if len(out) > 100 {
+		out = out[:100]
 	}
 	c.JSON(http.StatusOK, out)
+}
+
+type AccessLogItemDTO struct {
+	ID          uint   `json:"id"`
+	IP          string `json:"ip"`
+	Source      string `json:"source"`
+	Target      string `json:"target"`
+	TargetNode  string `json:"target_node"`
+	Service     string `json:"service"`
+	Action      string `json:"action"` // "allow" | "deny"
+	RawAction   string `json:"raw_action"`
+	Actor       string `json:"actor"`
+	Detail      string `json:"detail"`
+	LastSeenAt  string `json:"last_seen_at"`
+	FromArchive bool   `json:"from_archive"`
+	ArchiveDate string `json:"archive_date,omitempty"`
+}
+
+type AccessArchiveInfoDTO struct {
+	ArchiveDate      string  `json:"archive_date"`
+	FileName         string  `json:"file_name"`
+	RecordCount      int     `json:"record_count"`
+	RawBytes         int64   `json:"raw_bytes"`
+	CompressedBytes  int64   `json:"compressed_bytes"`
+	CompressionRatio float64 `json:"compression_ratio"`
+	UpdatedAt        string  `json:"updated_at"`
+}
+
+func inferAccessService(action, detail string) string {
+	lower := strings.ToLower(detail)
+	switch action {
+	case "gate_444_block", "ssh_brute", "intrusion_block":
+		if strings.Contains(lower, "git") {
+			return "Git 拦截"
+		}
+		if strings.Contains(lower, "ssh") || action == "ssh_brute" {
+			return "SSH 拦截"
+		}
+		if strings.Contains(lower, "jenkins") {
+			return "Jenkins 拦截"
+		}
+		return "444 拦截"
+	case "grant_ip":
+		return "动态放行"
+	case "grant_fixed_ip":
+		return "固定白名单"
+	case "login":
+		return "控制台登录"
+	default:
+		return "HTTPS"
+	}
+}
+
+func buildAccessArchiveDTO(a model.AccessLogArchive) AccessArchiveInfoDTO {
+	ratio := 1.0
+	if a.CompressedBytes > 0 && a.RawBytes > 0 {
+		ratio = float64(a.RawBytes) / float64(a.CompressedBytes)
+	}
+	return AccessArchiveInfoDTO{
+		ArchiveDate:      a.ArchiveDate,
+		FileName:         a.FileName,
+		RecordCount:      a.RecordCount,
+		RawBytes:         a.RawBytes,
+		CompressedBytes:  a.CompressedBytes,
+		CompressionRatio: ratio,
+		UpdatedAt:        a.UpdatedAt.Format("2006-01-02 15:04:05"),
+	}
+}
+
+// handleOverviewAccessLogs returns paginated IP access & block history.
+// When the requested date or time range overlaps compressed daily .jsonl.gz archives,
+// it automatically streams and decompresses those archives on the fly.
+func (s *Server) handleOverviewAccessLogs(c *gin.Context) {
+	page, _ := strconv.Atoi(strings.TrimSpace(c.DefaultQuery("page", "1")))
+	if page < 1 {
+		page = 1
+	}
+	pageSize, _ := strconv.Atoi(strings.TrimSpace(c.DefaultQuery("page_size", "20")))
+	if pageSize < 5 {
+		pageSize = 20
+	}
+	if pageSize > 100 {
+		pageSize = 100
+	}
+
+	actionFilter := strings.ToLower(strings.TrimSpace(c.DefaultQuery("action", "all"))) // all | allow | deny
+	queryStr := strings.ToLower(strings.TrimSpace(c.Query("q")))
+	dateFilter := strings.TrimSpace(c.Query("date")) // optional YYYY-MM-DD
+	rangeFilter := strings.ToLower(strings.TrimSpace(c.DefaultQuery("range", "7d")))
+
+	now := time.Now()
+	var startTime, endTime time.Time
+	hasStart := false
+	hasEnd := false
+
+	if dateFilter != "" {
+		if parsed, err := time.ParseInLocation("2006-01-02", dateFilter, now.Location()); err == nil {
+			startTime = parsed
+			endTime = parsed.AddDate(0, 0, 1)
+			hasStart = true
+			hasEnd = true
+		}
+	} else {
+		switch rangeFilter {
+		case "24h":
+			startTime = now.Add(-24 * time.Hour)
+			hasStart = true
+		case "7d":
+			startTime = now.AddDate(0, 0, -7)
+			hasStart = true
+		case "30d":
+			startTime = now.AddDate(0, 0, -30)
+			hasStart = true
+		case "all":
+			// no start bound
+		default:
+			startTime = now.AddDate(0, 0, -7)
+			hasStart = true
+		}
+	}
+
+	var nodes []model.Node
+	s.db.Order("id asc").Find(&nodes)
+	nodeByIP := make(map[string]model.Node, len(nodes))
+	nodeByName := make(map[string]model.Node, len(nodes))
+	nodeCity := make(map[uint]string, len(nodes))
+	for _, n := range nodes {
+		nodeByIP[strings.TrimSpace(n.PublicIP)] = n
+		nodeByName[strings.TrimSpace(n.Name)] = n
+		nodeCity[n.ID] = resolveNodeCity(n)
+	}
+	var defaultNode model.Node
+	if len(nodes) > 0 {
+		defaultNode = nodes[0]
+		for _, n := range nodes {
+			if n.Status == "online" {
+				defaultNode = n
+				break
+			}
+		}
+	}
+
+	type rawEntry struct {
+		id          uint
+		actor       string
+		action      string
+		target      string
+		clientIP    string
+		detail      string
+		ts          time.Time
+		fromArchive bool
+		archiveDate string
+	}
+
+	matchesFilter := func(e rawEntry) bool {
+		isDeny := accessarchive.IsDenyAction(e.action)
+		if actionFilter == "deny" && !isDeny {
+			return false
+		}
+		if actionFilter == "allow" && isDeny {
+			return false
+		}
+		if hasStart && e.ts.Before(startTime) {
+			return false
+		}
+		if hasEnd && !e.ts.Before(endTime) {
+			return false
+		}
+		if queryStr != "" {
+			if !strings.Contains(strings.ToLower(e.clientIP), queryStr) &&
+				!strings.Contains(strings.ToLower(e.target), queryStr) &&
+				!strings.Contains(strings.ToLower(e.actor), queryStr) &&
+				!strings.Contains(strings.ToLower(e.detail), queryStr) {
+				return false
+			}
+		}
+		return true
+	}
+
+	entries := make([]rawEntry, 0, 256)
+
+	// 1. Load matching hot records from SQLite
+	tx := s.db.Where("action IN ?", accessarchive.AccessLogActions)
+	if hasStart {
+		tx = tx.Where("created_at >= ?", startTime)
+	}
+	if hasEnd {
+		tx = tx.Where("created_at < ?", endTime)
+	}
+	var hotLogs []model.AuditLog
+	tx.Order("created_at desc").Limit(5000).Find(&hotLogs)
+	for _, lg := range hotLogs {
+		e := rawEntry{
+			id:       lg.ID,
+			actor:    lg.Actor,
+			action:   lg.Action,
+			target:   lg.Target,
+			clientIP: lg.ClientIP,
+			detail:   lg.Detail,
+			ts:       lg.CreatedAt,
+		}
+		if matchesFilter(e) {
+			entries = append(entries, e)
+		}
+	}
+
+	// 2. Automatically discover & transparently decompress matching .jsonl.gz history archives
+	var archives []model.AccessLogArchive
+	archTx := s.db.Order("archive_date desc")
+	if dateFilter != "" {
+		archTx = archTx.Where("archive_date = ?", dateFilter)
+	} else if hasStart {
+		archTx = archTx.Where("archive_date >= ?", startTime.Local().Format("2006-01-02"))
+	}
+	archTx.Find(&archives)
+
+	decompressedArchives := make([]AccessArchiveInfoDTO, 0)
+	for _, arch := range archives {
+		recs, err := accessarchive.ReadArchiveDate(s.cfg.AccessArchiveDir, arch.ArchiveDate)
+		if err != nil {
+			continue
+		}
+		decompressedArchives = append(decompressedArchives, buildAccessArchiveDTO(arch))
+		for _, rec := range recs {
+			ts, err := time.Parse(time.RFC3339, rec.CreatedAt)
+			if err != nil {
+				continue
+			}
+			e := rawEntry{
+				id:          rec.ID,
+				actor:       rec.Actor,
+				action:      rec.Action,
+				target:      rec.Target,
+				clientIP:    rec.ClientIP,
+				detail:      rec.Detail,
+				ts:          ts,
+				fromArchive: true,
+				archiveDate: arch.ArchiveDate,
+			}
+			if matchesFilter(e) {
+				entries = append(entries, e)
+			}
+		}
+	}
+
+	// Sort descending by timestamp (latest access first)
+	sort.Slice(entries, func(i, j int) bool {
+		if !entries[i].ts.Equal(entries[j].ts) {
+			return entries[i].ts.After(entries[j].ts)
+		}
+		return entries[i].id > entries[j].id
+	})
+
+	total := len(entries)
+	totalPages := (total + pageSize - 1) / pageSize
+	if totalPages < 1 {
+		totalPages = 1
+	}
+	if page > totalPages {
+		page = totalPages
+	}
+	startIdx := (page - 1) * pageSize
+	endIdx := startIdx + pageSize
+	if startIdx > total {
+		startIdx = total
+	}
+	if endIdx > total {
+		endIdx = total
+	}
+
+	// Only resolve geo city for the current page slice to keep response latency low
+	pageSlice := entries[startIdx:endIdx]
+	items := make([]AccessLogItemDTO, 0, len(pageSlice))
+	for _, e := range pageSlice {
+		tn := defaultNode
+		if n, ok := nodeByIP[strings.TrimSpace(e.target)]; ok {
+			tn = n
+		} else if n, ok := nodeByName[strings.TrimSpace(e.actor)]; ok {
+			tn = n
+		}
+		targetCity := nodeCity[tn.ID]
+		if targetCity == "" {
+			targetCity = "广州"
+		}
+		targetNodeName := tn.Name
+		if targetNodeName == "" {
+			targetNodeName = e.target
+		}
+
+		srcCity := "未知区域"
+		if ip := strings.TrimSpace(e.clientIP); ip != "" {
+			cName, _, _, _ := lookupIPGeo(ip)
+			if cName != "" {
+				srcCity = cName
+			}
+		}
+		act := "allow"
+		if accessarchive.IsDenyAction(e.action) {
+			act = "deny"
+		}
+
+		items = append(items, AccessLogItemDTO{
+			ID:          e.id,
+			IP:          e.clientIP,
+			Source:      srcCity,
+			Target:      targetCity,
+			TargetNode:  targetNodeName,
+			Service:     inferAccessService(e.action, e.detail),
+			Action:      act,
+			RawAction:   e.action,
+			Actor:       e.actor,
+			Detail:      e.detail,
+			LastSeenAt:  e.ts.Local().Format("2006-01-02 15:04:05"),
+			FromArchive: e.fromArchive,
+			ArchiveDate: e.archiveDate,
+		})
+	}
+
+	c.JSON(http.StatusOK, gin.H{
+		"items":                 items,
+		"total":                 total,
+		"page":                  page,
+		"page_size":             pageSize,
+		"total_pages":           totalPages,
+		"decompressed_archives": decompressedArchives,
+	})
+}
+
+// handleListAccessArchives returns hot DB stats and daily gzip-compressed archive metadata.
+func (s *Server) handleListAccessArchives(c *gin.Context) {
+	var hotCount int64
+	s.db.Model(&model.AuditLog{}).Where("action IN ?", accessarchive.AccessLogActions).Count(&hotCount)
+
+	var archives []model.AccessLogArchive
+	s.db.Order("archive_date desc").Find(&archives)
+
+	list := make([]AccessArchiveInfoDTO, 0, len(archives))
+	var totalRaw, totalComp int64
+	var totalArchivedRecords int
+	for _, a := range archives {
+		list = append(list, buildAccessArchiveDTO(a))
+		totalRaw += a.RawBytes
+		totalComp += a.CompressedBytes
+		totalArchivedRecords += a.RecordCount
+	}
+
+	savedPct := 0.0
+	if totalRaw > 0 && totalComp < totalRaw {
+		savedPct = float64(totalRaw-totalComp) / float64(totalRaw) * 100.0
+	}
+
+	c.JSON(http.StatusOK, gin.H{
+		"hot_record_count":       hotCount,
+		"hot_days":               s.cfg.AccessHotDays,
+		"archived_record_count":  totalArchivedRecords,
+		"total_raw_bytes":        totalRaw,
+		"total_compressed_bytes": totalComp,
+		"saved_percent":          savedPct,
+		"archives":               list,
+	})
+}
+
+// handleCompressAccessArchives triggers gzip compression of historical IP access logs into daily .jsonl.gz files.
+func (s *Server) handleCompressAccessArchives(c *gin.Context) {
+	var req struct {
+		BeforeDays *int `json:"before_days"`
+	}
+	_ = c.ShouldBindJSON(&req)
+
+	beforeDays := 1
+	if req.BeforeDays != nil {
+		beforeDays = *req.BeforeDays
+		if beforeDays < 0 {
+			beforeDays = 0
+		}
+		if beforeDays > 365 {
+			beforeDays = 365
+		}
+	}
+
+	now := time.Now()
+	var cutoff time.Time
+	if beforeDays == 0 {
+		// Compress all records up to now (useful for immediate testing / manual archival)
+		cutoff = now.Add(time.Second)
+	} else {
+		todayStart := time.Date(now.Year(), now.Month(), now.Day(), 0, 0, 0, 0, now.Location())
+		cutoff = todayStart.AddDate(0, 0, -(beforeDays - 1))
+	}
+
+	res, err := accessarchive.CompressBefore(s.db, s.cfg.AccessArchiveDir, cutoff)
+	if err != nil {
+		c.JSON(http.StatusInternalServerError, gin.H{"error": "历史日志压缩归档失败: " + err.Error()})
+		return
+	}
+
+	c.JSON(http.StatusOK, gin.H{
+		"message":          fmt.Sprintf("归档完成：压缩 %d 条记录（%d 天）", res.ArchivedRecords, len(res.ArchivedDates)),
+		"archived_dates":   res.ArchivedDates,
+		"archived_records": res.ArchivedRecords,
+		"raw_bytes":        res.RawBytes,
+		"compressed_bytes": res.CompressedBytes,
+	})
 }

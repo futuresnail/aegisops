@@ -139,6 +139,9 @@ func (s *Server) Router() *gin.Engine {
 		authGroup.PUT("/auth/contact", s.handleUpdateContact)
 		authGroup.GET("/overview", s.handleOverview)
 		authGroup.GET("/overview/access-flows", s.handleOverviewAccessFlows)
+		authGroup.GET("/overview/access-logs", s.handleOverviewAccessLogs)
+		authGroup.GET("/overview/access-archives", s.handleListAccessArchives)
+		authGroup.POST("/overview/access-archives/compress", s.requireAdmin(), s.handleCompressAccessArchives)
 
 		authGroup.GET("/nodes", s.handleListNodes)
 		authGroup.GET("/nodes/self-host", s.handleGetSelfHostStatus)

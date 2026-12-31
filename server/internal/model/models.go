@@ -315,6 +315,18 @@ type AuditLog struct {
 	CreatedAt  time.Time `gorm:"index" json:"created_at"`
 }
 
+// AccessLogArchive indexes daily gzip-compressed IP access history archives (<dataDir>/access-archives/YYYY-MM-DD.jsonl.gz).
+type AccessLogArchive struct {
+	ID              uint      `gorm:"primaryKey" json:"id"`
+	ArchiveDate     string    `gorm:"uniqueIndex;size:16;not null" json:"archive_date"` // YYYY-MM-DD
+	FileName        string    `gorm:"size:64;not null" json:"file_name"`
+	RecordCount     int       `json:"record_count"`
+	RawBytes        int64     `json:"raw_bytes"`
+	CompressedBytes int64     `json:"compressed_bytes"`
+	CreatedAt       time.Time `json:"created_at"`
+	UpdatedAt       time.Time `json:"updated_at"`
+}
+
 // SiteBranding stores white-label site name, subtitle, badge, ICP filing number, and custom logo (singleton ID=1).
 type SiteBranding struct {
 	ID           uint      `gorm:"primaryKey" json:"id"`
@@ -524,6 +536,7 @@ func InitDB(driver, dsn, adminUser, adminPass, adminPhone, adminEmail string) (*
 		&AlertRule{},
 		&AlertEvent{},
 		&AuditLog{},
+		&AccessLogArchive{},
 		&DNSAccount{},
 		&ManagedDomain{},
 		&DNSRecordCache{},

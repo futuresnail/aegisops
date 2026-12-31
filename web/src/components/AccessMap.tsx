@@ -1,6 +1,19 @@
 import { useState, useEffect, useMemo, useRef } from 'react';
-import { Globe, Pause, Play, ArrowRight, Radio, ShieldAlert, ShieldCheck } from 'lucide-react';
+import {
+  Globe,
+  Pause,
+  Play,
+  ArrowRight,
+  Radio,
+  ShieldAlert,
+  ShieldCheck,
+  Clock,
+  ChevronLeft,
+  ChevronRight,
+  FileArchive,
+} from 'lucide-react';
 import type { ServerNode, ThemeMode } from '../types';
+import { AccessHistoryModal } from './AccessHistoryModal';
 import './access-map.css';
 
 const cities: Record<string, [number, number]> = {
@@ -93,18 +106,19 @@ export interface AccessFlowRecord {
   action: 'allow' | 'deny';
   count: number;
   uniqueIps?: number;
+  lastSeenAt?: string;
 }
 
 const demoFlows: AccessFlowRecord[] = [
-  { source: '旧金山', target: '广州', ip: '198.51.100.67', service: 'Git 444', action: 'deny', count: 1480, uniqueIps: 26 },
-  { source: '纽约', target: '上海', ip: '198.51.100.26', service: 'SSH 拦截', action: 'deny', count: 326, uniqueIps: 9 },
-  { source: '伦敦', target: '广州', ip: '192.0.2.18', service: 'HTTPS', action: 'allow', count: 84, uniqueIps: 3 },
-  { source: '新加坡', target: '上海', ip: '203.0.113.7', service: 'HTTPS', action: 'allow', count: 42, uniqueIps: 2 },
-  { source: '北京', target: '广州', ip: '192.0.2.29', service: 'Git', action: 'allow', count: 215, uniqueIps: 5 },
-  { source: '成都', target: '上海', ip: '203.0.113.35', service: 'SSH 拦截', action: 'deny', count: 96, uniqueIps: 4 },
-  { source: '西安', target: '香港', ip: '198.51.100.5', service: 'SSH', action: 'allow', count: 18, uniqueIps: 1 },
-  { source: '武汉', target: '深圳', ip: '192.0.2.83', service: 'HTTPS', action: 'allow', count: 64, uniqueIps: 2 },
-  { source: '青岛', target: '广州', ip: '203.0.113.21', service: '444 拦截', action: 'deny', count: 520, uniqueIps: 11 },
+  { source: '旧金山', target: '广州', ip: '198.51.100.67', service: 'Git 444', action: 'deny', count: 1480, uniqueIps: 26, lastSeenAt: '2027-01-01 01:21:08' },
+  { source: '纽约', target: '上海', ip: '198.51.100.26', service: 'SSH 拦截', action: 'deny', count: 326, uniqueIps: 9, lastSeenAt: '2027-01-01 01:19:42' },
+  { source: '伦敦', target: '广州', ip: '192.0.2.18', service: 'HTTPS', action: 'allow', count: 84, uniqueIps: 3, lastSeenAt: '2027-01-01 01:16:15' },
+  { source: '新加坡', target: '上海', ip: '203.0.113.7', service: 'HTTPS', action: 'allow', count: 42, uniqueIps: 2, lastSeenAt: '2027-01-01 01:12:03' },
+  { source: '北京', target: '广州', ip: '192.0.2.29', service: 'Git', action: 'allow', count: 215, uniqueIps: 5, lastSeenAt: '2027-01-01 01:20:51' },
+  { source: '成都', target: '上海', ip: '203.0.113.35', service: 'SSH 拦截', action: 'deny', count: 96, uniqueIps: 4, lastSeenAt: '2027-01-01 01:14:27' },
+  { source: '西安', target: '香港', ip: '198.51.100.5', service: 'SSH', action: 'allow', count: 18, uniqueIps: 1, lastSeenAt: '2027-01-01 01:08:39' },
+  { source: '武汉', target: '深圳', ip: '192.0.2.83', service: 'HTTPS', action: 'allow', count: 64, uniqueIps: 2, lastSeenAt: '2027-01-01 01:05:11' },
+  { source: '青岛', target: '广州', ip: '203.0.113.21', service: '444 拦截', action: 'deny', count: 520, uniqueIps: 11, lastSeenAt: '2027-01-01 01:18:54' },
 ];
 
 const domesticDemoFlows = demoFlows.filter((f) => domesticCities.has(f.source));
@@ -113,6 +127,16 @@ function formatHitCount(n: number): string {
   if (n >= 10000) return `${(n / 10000).toFixed(1)}w`;
   if (n >= 1000) return `${(n / 1000).toFixed(1)}k`;
   return String(n);
+}
+
+function formatShortTime(ts?: string): string {
+  if (!ts) return '';
+  const trimmed = ts.trim();
+  // "2027-01-01 01:18:54" -> "01-01 01:18:54"
+  if (trimmed.length >= 19 && trimmed[4] === '-') {
+    return trimmed.slice(5, 19);
+  }
+  return trimmed;
 }
 
 interface AccessMapProps {
@@ -135,7 +159,10 @@ export function AccessMap({ nodes, live, theme, openHost, records = [] }: Access
   const cn = manual ?? allDomestic;
   const [paused, setPaused] = useState(() => matchMedia('(prefers-reduced-motion: reduce)').matches);
   const [pick, setPick] = useState(-1);
+  const [logPage, setLogPage] = useState(1);
+  const [historyOpen, setHistoryOpen] = useState(false);
   const svg = useRef<SVGSVGElement>(null);
+  const LOG_PAGE_SIZE = 6;
 
   useEffect(() => {
     if (paused) svg.current?.pauseAnimations();
@@ -184,14 +211,24 @@ export function AccessMap({ nodes, live, theme, openHost, records = [] }: Access
       if (existing) {
         existing.count += item.count || 1;
         existing.uniqueIps = (existing.uniqueIps || 1) + (item.uniqueIps || 1);
+        if (item.lastSeenAt && (!existing.lastSeenAt || item.lastSeenAt > existing.lastSeenAt)) {
+          existing.lastSeenAt = item.lastSeenAt;
+          existing.ip = item.ip;
+        }
       } else {
         merged.set(key, { ...item, count: Math.max(1, item.count || 1), uniqueIps: Math.max(1, item.uniqueIps || 1) });
       }
     }
-    return [...merged.values()]
-      .sort((a, b) => b.count - a.count)
-      .slice(0, 10);
+    return [...merged.values()].sort((a, b) => b.count - a.count);
   }, [candidates, actionFilter, cn, groups]);
+
+  const mapRoutes = useMemo(() => routes.slice(0, 16), [routes]);
+  const totalLogPages = Math.max(1, Math.ceil(routes.length / LOG_PAGE_SIZE));
+  const safeLogPage = Math.min(logPage, totalLogPages);
+  const pagedRoutes = useMemo(() => {
+    const start = (safeLogPage - 1) * LOG_PAGE_SIZE;
+    return routes.slice(start, start + LOG_PAGE_SIZE);
+  }, [routes, safeLogPage]);
 
   const visible = [...groups.keys()].filter((n) => {
     const pt = projectCity(n);
@@ -223,6 +260,7 @@ export function AccessMap({ nodes, live, theme, openHost, records = [] }: Access
                 onClick={() => {
                   setCn(!!i);
                   setPick(-1);
+                  setLogPage(1);
                 }}
               >
                 {name}
@@ -253,7 +291,7 @@ export function AccessMap({ nodes, live, theme, openHost, records = [] }: Access
             style={{ display: cn ? 'none' : 'inline' }}
           />
           <g key={cn ? 'cn-layer' : 'world-layer'}>
-            {routes.map((flow, i) => {
+            {mapRoutes.map((flow, i) => {
               const srcPt = projectCity(flow.source, flow.sourceLon, flow.sourceLat);
               const dstPt = projectCity(flow.target);
               if (!srcPt || !dstPt) return null;
@@ -446,6 +484,7 @@ export function AccessMap({ nodes, live, theme, openHost, records = [] }: Access
                 onClick={() => {
                   setActionFilter(tab.id);
                   setPick(-1);
+                  setLogPage(1);
                 }}
               >
                 {tab.label}
@@ -455,15 +494,16 @@ export function AccessMap({ nodes, live, theme, openHost, records = [] }: Access
         </div>
 
         <div className="geo-log-list">
-          {routes.length ? (
-            routes.map((flow, i) => {
+          {pagedRoutes.length ? (
+            pagedRoutes.map((flow, idx) => {
+              const globalIdx = (safeLogPage - 1) * LOG_PAGE_SIZE + idx;
               const isDeny = flow.action === 'deny';
               return (
                 <button
-                  key={`${flow.source}-${flow.target}-${flow.action}-${i}`}
+                  key={`${flow.source}-${flow.target}-${flow.action}-${globalIdx}`}
                   className={isDeny ? 'geo-row-deny' : 'geo-row-allow'}
-                  aria-pressed={pick === i}
-                  onClick={() => setPick(pick === i ? -1 : i)}
+                  aria-pressed={pick === globalIdx}
+                  onClick={() => setPick(pick === globalIdx ? -1 : globalIdx)}
                 >
                   <span>
                     <div className="geo-row-ip">
@@ -473,10 +513,18 @@ export function AccessMap({ nodes, live, theme, openHost, records = [] }: Access
                         {isDeny ? '拒绝' : '放行'}
                       </em>
                     </div>
-                    <small>
-                      {flow.service}
-                      {flow.count > 1 ? ` · 汇聚 ${formatHitCount(flow.count)} 次` : ''}
-                      {flow.uniqueIps && flow.uniqueIps > 1 ? ` (${flow.uniqueIps} IP)` : ''}
+                    <small className="geo-row-meta">
+                      <span>
+                        {flow.service}
+                        {flow.count > 1 ? ` · 汇聚 ${formatHitCount(flow.count)} 次` : ''}
+                        {flow.uniqueIps && flow.uniqueIps > 1 ? ` (${flow.uniqueIps} IP)` : ''}
+                      </span>
+                      {flow.lastSeenAt && (
+                        <span className="geo-row-time" title={`最后访问时间：${flow.lastSeenAt}`}>
+                          <Clock size={10} />
+                          {formatShortTime(flow.lastSeenAt)}
+                        </span>
+                      )}
                     </small>
                   </span>
                   <span className="geo-row-route">
@@ -491,7 +539,50 @@ export function AccessMap({ nodes, live, theme, openHost, records = [] }: Access
             <p>暂无含来源区域及目标主机的访问或拦截记录</p>
           )}
         </div>
+
+        <div className="geo-log-pager">
+          <span className="geo-pager-info">
+            共 {routes.length} 条 · {safeLogPage}/{totalLogPages} 页
+          </span>
+          <div className="geo-pager-actions">
+            <button
+              type="button"
+              className="geo-pager-btn"
+              disabled={safeLogPage <= 1}
+              onClick={() => {
+                setLogPage((p) => Math.max(1, p - 1));
+                setPick(-1);
+              }}
+              title="上一页"
+            >
+              <ChevronLeft size={13} />
+            </button>
+            <button
+              type="button"
+              className="geo-pager-btn"
+              disabled={safeLogPage >= totalLogPages}
+              onClick={() => {
+                setLogPage((p) => Math.min(totalLogPages, p + 1));
+                setPick(-1);
+              }}
+              title="下一页"
+            >
+              <ChevronRight size={13} />
+            </button>
+            <button
+              type="button"
+              className="geo-archive-btn"
+              onClick={() => setHistoryOpen(true)}
+              title="查看完整分页历史并自动解压 Gzip 归档"
+            >
+              <FileArchive size={12} />
+              历史归档
+            </button>
+          </div>
+        </div>
       </div>
+
+      <AccessHistoryModal open={historyOpen} live={live} onClose={() => setHistoryOpen(false)} />
     </section>
   );
 }

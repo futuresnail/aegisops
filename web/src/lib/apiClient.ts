@@ -487,6 +487,88 @@ export async function fetchOverviewAccessFlows(): Promise<AccessFlowDTO[]> {
   return apiFetch<AccessFlowDTO[]>('/api/overview/access-flows');
 }
 
+export interface AccessLogItemDTO {
+  id: number;
+  ip: string;
+  source: string;
+  target: string;
+  target_node: string;
+  service: string;
+  action: 'allow' | 'deny';
+  raw_action: string;
+  actor: string;
+  detail: string;
+  last_seen_at: string;
+  from_archive: boolean;
+  archive_date?: string;
+}
+
+export interface AccessArchiveInfoDTO {
+  archive_date: string;
+  file_name: string;
+  record_count: number;
+  raw_bytes: number;
+  compressed_bytes: number;
+  compression_ratio: number;
+  updated_at: string;
+}
+
+export interface AccessLogPageResponse {
+  items: AccessLogItemDTO[];
+  total: number;
+  page: number;
+  page_size: number;
+  total_pages: number;
+  decompressed_archives: AccessArchiveInfoDTO[];
+}
+
+export interface AccessArchiveSummaryResponse {
+  hot_record_count: number;
+  hot_days: number;
+  archived_record_count: number;
+  total_raw_bytes: number;
+  total_compressed_bytes: number;
+  saved_percent: number;
+  archives: AccessArchiveInfoDTO[];
+}
+
+export interface CompressAccessArchiveResponse {
+  message: string;
+  archived_dates: string[];
+  archived_records: number;
+  raw_bytes: number;
+  compressed_bytes: number;
+}
+
+export async function fetchOverviewAccessLogs(params: {
+  page?: number;
+  page_size?: number;
+  action?: 'all' | 'allow' | 'deny';
+  q?: string;
+  date?: string;
+  range?: '24h' | '7d' | '30d' | 'all';
+}): Promise<AccessLogPageResponse> {
+  const qs = new URLSearchParams();
+  if (params.page) qs.set('page', String(params.page));
+  if (params.page_size) qs.set('page_size', String(params.page_size));
+  if (params.action && params.action !== 'all') qs.set('action', params.action);
+  if (params.q && params.q.trim()) qs.set('q', params.q.trim());
+  if (params.date) qs.set('date', params.date);
+  else if (params.range) qs.set('range', params.range);
+  return apiFetch<AccessLogPageResponse>(`/api/overview/access-logs?${qs.toString()}`);
+}
+
+export async function fetchAccessArchives(): Promise<AccessArchiveSummaryResponse> {
+  return apiFetch<AccessArchiveSummaryResponse>('/api/overview/access-archives');
+}
+
+export async function compressAccessArchives(beforeDays = 1): Promise<CompressAccessArchiveResponse> {
+  return apiFetch<CompressAccessArchiveResponse>('/api/overview/access-archives/compress', {
+    method: 'POST',
+    body: JSON.stringify({ before_days: beforeDays }),
+  });
+}
+
 export async function fetchNodeMetrics(nodeId: number, range: NodeMetricRange = '1h'): Promise<NodeMetricPoint[]> {
   const rows = await apiFetch<NodeMetricPoint[]>(`/api/nodes/${nodeId}/metrics?range=${encodeURIComponent(range)}`);
   return [...(rows ?? [])].reverse();
