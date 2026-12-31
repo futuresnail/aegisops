@@ -42,8 +42,8 @@ interface LoginPageProps {
   onLoginSuccess: (username: string, used2FA: boolean, channel: 'sms' | 'email', clientIp?: string) => void;
 }
 
-const FIXED_BOUND_PHONE_MASKED = '188****3856';
-const BOUND_EMAIL_MASKED = 'ad***@company.com';
+const FIXED_BOUND_PHONE_MASKED = '138****0000';
+const BOUND_EMAIL_MASKED = 'ad***@example.com';
 
 export const LoginPage: React.FC<LoginPageProps> = ({
   theme,
