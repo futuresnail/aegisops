@@ -257,7 +257,8 @@ export function AccessMap({ nodes, live, theme, openHost, records = [] }: Access
                     stroke={color}
                     strokeWidth={strokeWidth}
                     strokeDasharray={isDeny ? '6 4' : undefined}
-                    opacity={isDark ? (isDeny ? '.88' : '.78') : '.88'}
+                    className={isDeny ? 'geo-deny-path' : undefined}
+                    opacity={isDeny ? undefined : isDark ? '.78' : '.88'}
                     fill="none"
                   />
                   {i === pick && (
