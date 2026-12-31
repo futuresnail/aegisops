@@ -26,6 +26,7 @@ import { EChartBox } from '../components/EChartBox';
 import { NetworkTopologyModal } from '../components/NetworkTopologyModal';
 import { WebSSHTerminalModal } from '../components/WebSSHTerminalModal';
 import { enrollSelfHost, fetchNodeMetrics, fetchSelfHostStatus, NodeMetricPoint, NodeMetricRange, SelfHostStatusDTO } from '../lib/apiClient';
+import { clearNodeSSHCred, loadNodeSSHCred, saveNodeSSHCred } from '../lib/sshVault';
 import { AccessGrant, CloudProvider, ServerNode, ThemeMode } from '../types';
 
 const CLOUD_PROVIDERS: CloudProvider[] = ['腾讯云', '阿里云', '华为云', '火山引擎', '百度智能云', '其他云'];
@@ -302,6 +303,7 @@ export const NodesPage: React.FC<NodesPageProps> = ({
   const [sshKeyInput, setSshKeyInput] = useState('');
   const [sshKeyFileName, setSshKeyFileName] = useState('');
   const [sshPassphraseInput, setSshPassphraseInput] = useState('');
+  const [sshRememberCred, setSshRememberCred] = useState(true);
   const [sshRunning, setSshRunning] = useState(false);
   const [sshResult, setSshResult] = useState<{ ok: boolean; text: string; output?: string } | null>(null);
 
@@ -439,7 +441,20 @@ export const NodesPage: React.FC<NodesPageProps> = ({
     setSshKeyInput('');
     setSshKeyFileName('');
     setSshPassphraseInput('');
+    setSshRememberCred(true);
     setSshResult(null);
+    void loadNodeSSHCred(node.id).then((saved) => {
+      if (!saved) return;
+      if (saved.sshHost) setSshHostInput(saved.sshHost);
+      if (saved.sshPort) setSshPortInput(saved.sshPort);
+      if (saved.sshUser) setSshUserInput(saved.sshUser);
+      setSshAuthType(saved.authType === 'key' ? 'key' : 'password');
+      if (saved.sshPass) setSshPassInput(saved.sshPass);
+      if (saved.sshKey) setSshKeyInput(saved.sshKey);
+      if (saved.sshKeyFileName) setSshKeyFileName(saved.sshKeyFileName);
+      if (saved.sshPassphrase) setSshPassphraseInput(saved.sshPassphrase);
+      setSshRememberCred(true);
+    });
   };
 
   const handleRunSSHInstall = async (e: React.FormEvent) => {
@@ -464,10 +479,25 @@ export const NodesPage: React.FC<NodesPageProps> = ({
         ssh_private_key: sshAuthType === 'key' ? sshKeyInput.trim() : undefined,
         ssh_passphrase: sshAuthType === 'key' && sshPassphraseInput ? sshPassphraseInput : undefined,
       });
-      setSshPassInput('');
-      setSshKeyInput('');
-      setSshKeyFileName('');
-      setSshPassphraseInput('');
+      if (sshRememberCred) {
+        void saveNodeSSHCred(sshTargetNode.id, {
+          sshHost: sshHostInput.trim(),
+          sshPort: String(Number(sshPortInput) || 22),
+          sshUser: sshUserInput.trim() || 'root',
+          authType: sshAuthType,
+          sshPass: sshAuthType === 'password' ? sshPassInput : '',
+          sshKey: sshAuthType === 'key' ? sshKeyInput.trim() : '',
+          sshKeyFileName: sshAuthType === 'key' ? sshKeyFileName : '',
+          sshPassphrase: sshAuthType === 'key' ? sshPassphraseInput : '',
+          savedAt: Date.now(),
+        });
+      } else {
+        clearNodeSSHCred(sshTargetNode.id);
+        setSshPassInput('');
+        setSshKeyInput('');
+        setSshKeyFileName('');
+        setSshPassphraseInput('');
+      }
       setSshResult({
         ok: Boolean(res.ok),
         text: res.ok ? res.message || 'SSH 自动安装成功，节点即将上线' : res.error || 'SSH 自动安装失败',
@@ -2021,7 +2051,7 @@ export const NodesPage: React.FC<NodesPageProps> = ({
 
               {sshAuthType === 'password' ? (
                 <div>
-                  <label className="mb-1 block text-slate-500 dark:text-slate-400">SSH 登录密码（仅本次使用不保存）</label>
+                  <label className="mb-1 block text-slate-500 dark:text-slate-400">SSH 登录密码</label>
                   <input
                     type="password"
                     value={sshPassInput}
@@ -2095,6 +2125,23 @@ export const NodesPage: React.FC<NodesPageProps> = ({
                   />
                 </div>
               )}
+
+              <label
+                className="inline-flex cursor-pointer items-center gap-1.5 text-[11px] text-slate-600 dark:text-slate-300"
+                title="使用浏览器 Web Crypto AES-256-GCM 加密保存在本机，与 SSH 终端共用且绝不上传明文落库"
+              >
+                <input
+                  type="checkbox"
+                  checked={sshRememberCred}
+                  onChange={(e) => {
+                    const next = e.target.checked;
+                    setSshRememberCred(next);
+                    if (!next && sshTargetNode) clearNodeSSHCred(sshTargetNode.id);
+                  }}
+                  className="h-3.5 w-3.5 accent-emerald-600"
+                />
+                记住{sshAuthType === 'password' ? '密码' : '密钥'}（本机加密存储，下次自动填充）
+              </label>
 
               {sshResult && (
                 <div
