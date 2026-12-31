@@ -357,10 +357,10 @@
 @keyframes ov-deny-breathe {
   0%,
   100% {
-    opacity: 0.35;
+    opacity: 0.62;
   }
   50% {
-    opacity: 0.98;
+    opacity: 1;
   }
 }
 

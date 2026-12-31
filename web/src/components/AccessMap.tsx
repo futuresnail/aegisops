@@ -296,7 +296,7 @@ export function AccessMap({ nodes, live, theme, openHost, records = [] }: Access
                       : '#0d9488';
 
               // Keep lines sleek & refined; express traffic volume via 1x-5x flow speed (default 1x, >=1000 hits -> 5x)
-              const baseStroke = isDeny ? 1.15 : 1.25;
+              const baseStroke = isDeny ? 1.35 : 1.25;
               const strokeWidth = i === pick ? baseStroke + 0.55 : baseStroke;
               const particleCount = flow.count >= 200 ? 3 : flow.count >= 20 ? 2 : 1;
               const speedMultiplier =
@@ -309,7 +309,6 @@ export function AccessMap({ nodes, live, theme, openHost, records = [] }: Access
                     d={path}
                     stroke={color}
                     strokeWidth={strokeWidth}
-                    strokeDasharray={isDeny ? '4 3.5' : undefined}
                     className={isDeny ? 'geo-deny-path' : undefined}
                     opacity={isDeny ? undefined : isDark ? '.78' : '.88'}
                     fill="none"
