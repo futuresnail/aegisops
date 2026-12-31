@@ -7,6 +7,7 @@ import {
   Cloud,
   DatabaseBackup,
   Edit3,
+  FolderTree,
   History,
   Lock,
   Play,
@@ -19,6 +20,7 @@ import {
 } from 'lucide-react';
 import type { EChartsCoreOption } from 'echarts/core';
 import { EChartBox } from '../components/EChartBox';
+import { RemoteFilePickerModal } from '../components/RemoteFilePickerModal';
 import {
   createBackupJob,
   createBackupStorage,
@@ -151,6 +153,7 @@ export const BackupsPage: React.FC<BackupsPageProps> = ({
   const [jobPrefix, setJobPrefix] = useState('');
   const [jobSaving, setJobSaving] = useState(false);
   const [jobModalError, setJobModalError] = useState('');
+  const [fsPickerOpen, setFsPickerOpen] = useState(false);
 
   const loadStorages = async () => {
     if (!isLiveMode) return;
@@ -1284,9 +1287,23 @@ export const BackupsPage: React.FC<BackupsPageProps> = ({
                   </select>
                 </div>
                 <div>
-                  <label className="mb-1 block text-slate-500 dark:text-slate-400">
-                    {jobType === 'mysql' ? '数据库名 *' : '文件 / 文件夹路径（多路径用逗号分隔）*'}
-                  </label>
+                  <div className="mb-1 flex items-center justify-between gap-2">
+                    <label className="text-slate-500 dark:text-slate-400">
+                      {jobType === 'mysql' ? '数据库名 *' : '文件 / 文件夹路径（多路径用逗号分隔）*'}
+                    </label>
+                    {jobType === 'directory' && isLiveMode && (
+                      <button
+                        type="button"
+                        disabled={!jobNodeId}
+                        onClick={() => setFsPickerOpen(true)}
+                        title={jobNodeId ? '连接目标服务器树形多选文件/文件夹并配置忽略规则' : '请先在上方选择执行节点'}
+                        className="inline-flex items-center gap-1 rounded-md border border-sky-500/40 bg-sky-500/10 px-2 py-0.5 text-[11px] font-semibold text-sky-700 transition hover:bg-sky-500/20 disabled:cursor-not-allowed disabled:opacity-45 dark:text-cyan-300"
+                      >
+                        <FolderTree className="h-3 w-3" />
+                        浏览服务器文件
+                      </button>
+                    )}
+                  </div>
                   <input
                     value={jobTarget}
                     onChange={(e) => setJobTarget(e.target.value)}
@@ -1334,13 +1351,24 @@ export const BackupsPage: React.FC<BackupsPageProps> = ({
                 </div>
                 {jobType === 'directory' && (
                   <div className="mt-2.5">
-                    <label className="mb-1 block text-[11px] text-slate-500 dark:text-slate-400">
-                      排除规则（可选，逗号分隔，避免日志/依赖撑爆备份）
-                    </label>
+                    <div className="mb-1 flex items-center justify-between gap-2">
+                      <label className="text-[11px] text-slate-500 dark:text-slate-400">
+                        排除规则（类 .gitignore 语法，逗号或换行分隔，支持目录与后缀通配符）
+                      </label>
+                      {isLiveMode && jobNodeId > 0 && (
+                        <button
+                          type="button"
+                          onClick={() => setFsPickerOpen(true)}
+                          className="text-[10.5px] font-medium text-sky-600 hover:underline dark:text-cyan-400"
+                        >
+                          可视化配置忽略项 →
+                        </button>
+                      )}
+                    </div>
                     <input
                       value={jobExcludePatterns}
                       onChange={(e) => setJobExcludePatterns(e.target.value)}
-                      placeholder="例如：node_modules, *.log, .git, tmp"
+                      placeholder="例如：node_modules/, *.log, .git/, dist/, *.tmp"
                       className="w-full rounded-md border border-slate-300 bg-white px-2.5 py-1.5 font-mono text-xs text-slate-900 outline-none focus:border-sky-500 dark:border-slate-700 dark:bg-slate-900 dark:text-white"
                     />
                   </div>
@@ -1454,6 +1482,23 @@ export const BackupsPage: React.FC<BackupsPageProps> = ({
           </div>
         </div>
       )}
+
+      {/* Remote Server Tree-Transfer File Picker & .gitignore Modal */}
+      <RemoteFilePickerModal
+        open={fsPickerOpen}
+        node={nodes.find((n) => n.id === jobNodeId)}
+        initialPaths={jobTarget
+          .split(/[,\n]/)
+          .map((s) => s.trim())
+          .filter(Boolean)}
+        initialIgnoreText={jobExcludePatterns}
+        onClose={() => setFsPickerOpen(false)}
+        onConfirm={(paths, excludeCsv) => {
+          setJobTarget(paths.join(', '));
+          setJobExcludePatterns(excludeCsv);
+          setFsPickerOpen(false);
+        }}
+      />
     </div>
   );
 };

@@ -209,11 +209,17 @@ func splitTargetPaths(raw string) []string {
 
 func splitExcludes(raw string) []string {
 	raw = strings.ReplaceAll(raw, "\r\n", "\n")
-	raw = strings.ReplaceAll(raw, "\n", ",")
 	var out []string
-	for _, p := range strings.Split(raw, ",") {
-		p = strings.TrimSpace(p)
-		if p != "" {
+	for _, line := range strings.Split(raw, "\n") {
+		line = strings.TrimSpace(line)
+		if line == "" || strings.HasPrefix(line, "#") {
+			continue
+		}
+		for _, p := range strings.Split(line, ",") {
+			p = strings.TrimSpace(p)
+			if p == "" || strings.HasPrefix(p, "#") {
+				continue
+			}
 			out = append(out, p)
 		}
 	}
@@ -257,7 +263,15 @@ func (r *Runner) packTargets(targetSpec, outPath, comp string, level int, exclud
 			args := []string{"-r", fmt.Sprintf("-%d", level), outPath}
 			args = append(args, paths...)
 			for _, ex := range excludes {
-				args = append(args, "-x", ex)
+				clean := strings.TrimPrefix(ex, "/")
+				if strings.HasSuffix(clean, "/") {
+					dir := strings.TrimSuffix(clean, "/")
+					args = append(args, "-x", "*/"+dir+"/*", "-x", dir+"/*")
+				} else if !strings.Contains(clean, "/") {
+					args = append(args, "-x", clean, "-x", "*/"+clean)
+				} else {
+					args = append(args, "-x", clean, "-x", "*/"+clean)
+				}
 			}
 			out, err := exec.Command("zip", args...).CombinedOutput()
 			if err != nil {
@@ -272,7 +286,10 @@ func (r *Runner) packTargets(targetSpec, outPath, comp string, level int, exclud
 
 	args := []string{}
 	for _, ex := range excludes {
-		args = append(args, "--exclude="+ex)
+		clean := strings.TrimSuffix(strings.TrimPrefix(ex, "/"), "/")
+		if clean != "" {
+			args = append(args, "--exclude="+clean)
+		}
 	}
 	env := os.Environ()
 	switch comp {

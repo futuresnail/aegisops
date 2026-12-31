@@ -5,6 +5,8 @@ import (
 	"encoding/json"
 	"fmt"
 	"net/http"
+	"path"
+	"sort"
 	"strconv"
 	"strings"
 	"sync"
@@ -322,4 +324,222 @@ func (s *Server) handleExecNodeTerminal(c *gin.Context) {
 	case <-time.After(35 * time.Second):
 		c.JSON(http.StatusGatewayTimeout, gin.H{"ok": false, "error": "虚拟终端执行超时（请确认该节点已升级至最新版 Agent）"})
 	}
+}
+
+type RemoteFSEntry struct {
+	Name    string `json:"name"`
+	Path    string `json:"path"`
+	IsDir   bool   `json:"is_dir"`
+	IsLink  bool   `json:"is_link"`
+	Size    int64  `json:"size"`
+	ModTime string `json:"mod_time"`
+}
+
+func parseRemoteFSOutput(baseDir, raw string, showHidden bool) []RemoteFSEntry {
+	entries := make([]RemoteFSEntry, 0, 64)
+	seen := make(map[string]bool)
+	for _, line := range strings.Split(raw, "\n") {
+		line = strings.TrimRight(line, "\r")
+		if line == "" {
+			continue
+		}
+		parts := strings.SplitN(line, "\t", 4)
+		if len(parts) != 4 {
+			continue
+		}
+		typ := strings.TrimSpace(parts[0])
+		sizeVal, _ := strconv.ParseInt(strings.TrimSpace(parts[1]), 10, 64)
+		mtimeSec := strings.Split(strings.TrimSpace(parts[2]), ".")[0]
+		mtUnix, _ := strconv.ParseInt(mtimeSec, 10, 64)
+		name := strings.TrimSpace(parts[3])
+		if name == "" || name == "." || name == ".." {
+			continue
+		}
+		if !showHidden && strings.HasPrefix(name, ".") {
+			continue
+		}
+		fullPath := path.Join(baseDir, name)
+		if seen[fullPath] {
+			continue
+		}
+		seen[fullPath] = true
+		modStr := ""
+		if mtUnix > 0 {
+			modStr = time.Unix(mtUnix, 0).Local().Format("2006-01-02 15:04")
+		}
+		entries = append(entries, RemoteFSEntry{
+			Name:    name,
+			Path:    fullPath,
+			IsDir:   typ == "d",
+			IsLink:  typ == "l",
+			Size:    sizeVal,
+			ModTime: modStr,
+		})
+	}
+	sort.Slice(entries, func(i, j int) bool {
+		if entries[i].IsDir != entries[j].IsDir {
+			return entries[i].IsDir
+		}
+		return strings.ToLower(entries[i].Name) < strings.ToLower(entries[j].Name)
+	})
+	return entries
+}
+
+// handleListNodeFS lists files and directories on a managed node (via WSS免密通道 or SSH密码/密钥)
+// for the visual backup tree-transfer file picker.
+func (s *Server) handleListNodeFS(c *gin.Context) {
+	nodeID, err := strconv.Atoi(c.Param("id"))
+	if err != nil {
+		c.JSON(http.StatusBadRequest, gin.H{"ok": false, "error": "invalid node id"})
+		return
+	}
+	var node model.Node
+	if err := s.db.First(&node, nodeID).Error; err != nil {
+		c.JSON(http.StatusNotFound, gin.H{"ok": false, "error": "node not found"})
+		return
+	}
+
+	var req struct {
+		Path          string `json:"path"`
+		ShowHidden    *bool  `json:"show_hidden"`
+		Mode          string `json:"mode"` // "auto" (default: wss then ssh) | "agent" | "ssh"
+		SSHHost       string `json:"ssh_host"`
+		SSHPort       int    `json:"ssh_port"`
+		SSHUser       string `json:"ssh_user"`
+		SSHPassword   string `json:"ssh_password"`
+		SSHPrivateKey string `json:"ssh_private_key"`
+		SSHPassphrase string `json:"ssh_passphrase"`
+	}
+	if err := c.ShouldBindJSON(&req); err != nil {
+		c.JSON(http.StatusBadRequest, gin.H{"ok": false, "error": "参数格式错误"})
+		return
+	}
+
+	dirPath := strings.TrimSpace(req.Path)
+	if dirPath == "" {
+		dirPath = "/"
+	}
+	if strings.ContainsRune(dirPath, '\x00') {
+		c.JSON(http.StatusBadRequest, gin.H{"ok": false, "error": "非法路径"})
+		return
+	}
+	dirPath = path.Clean(dirPath)
+	if !strings.HasPrefix(dirPath, "/") {
+		dirPath = "/" + dirPath
+	}
+	showHidden := true
+	if req.ShowHidden != nil {
+		showHidden = *req.ShowHidden
+	}
+
+	escapedDir := strings.ReplaceAll(dirPath, "'", "'\"'\"'")
+	// Read-only listing: emit "type\tsize\tmtime\tname", treating symlink-to-dir as "d" when stat confirms directory
+	listCmd := fmt.Sprintf(
+		"if [ ! -d '%s' ]; then echo '__AEGISOPS_FS_ERR__:目录不存在或无访问权限'; exit 2; fi; "+
+			"LC_ALL=C find '%s' -maxdepth 1 -mindepth 1 -printf '%%y\\t%%s\\t%%T@\\t%%f\\n' 2>/dev/null | head -n 500",
+		escapedDir, escapedDir,
+	)
+
+	useSSH := strings.EqualFold(strings.TrimSpace(req.Mode), "ssh") ||
+		strings.TrimSpace(req.SSHPassword) != "" ||
+		strings.TrimSpace(req.SSHPrivateKey) != ""
+
+	var rawOut string
+	channel := "wss"
+
+	if useSSH {
+		channel = "ssh"
+		client, _, addr, dialErr := dialNodeSSH(&node, sshDialParams{
+			Host:       req.SSHHost,
+			Port:       req.SSHPort,
+			User:       req.SSHUser,
+			Password:   req.SSHPassword,
+			PrivateKey: req.SSHPrivateKey,
+			Passphrase: req.SSHPassphrase,
+		})
+		if dialErr != nil {
+			status := http.StatusBadGateway
+			if addr == "" {
+				status = http.StatusBadRequest
+			}
+			c.JSON(status, gin.H{"ok": false, "error": dialErr.Error()})
+			return
+		}
+		defer client.Close()
+
+		session, sessErr := client.NewSession()
+		if sessErr != nil {
+			c.JSON(http.StatusBadGateway, gin.H{"ok": false, "error": "创建 SSH 会话失败: " + sessErr.Error()})
+			return
+		}
+		defer session.Close()
+
+		var outBuf bytes.Buffer
+		session.Stdout = &outBuf
+		session.Stderr = &outBuf
+
+		done := make(chan error, 1)
+		go func() { done <- session.Run(listCmd) }()
+		select {
+		case <-done:
+		case <-time.After(15 * time.Second):
+			_ = session.Signal(ssh.SIGKILL)
+			c.JSON(http.StatusGatewayTimeout, gin.H{"ok": false, "error": "SSH 读取目录超时（15 秒）"})
+			return
+		}
+		rawOut = outBuf.String()
+	} else {
+		reqID := "fs_" + crypto.GenerateRandomToken(10)
+		ch := make(chan terminalExecReply, 1)
+		nodeOpsMu.Lock()
+		terminalWaiter[reqID] = ch
+		nodeOpsMu.Unlock()
+		defer func() {
+			nodeOpsMu.Lock()
+			delete(terminalWaiter, reqID)
+			nodeOpsMu.Unlock()
+		}()
+
+		if !s.hub.SendToNode(node.ID, "exec_terminal", map[string]any{
+			"request_id": reqID,
+			"command":    listCmd,
+			"cwd":        "/",
+		}) {
+			c.JSON(http.StatusBadGateway, gin.H{
+				"ok":        false,
+				"need_ssh":  true,
+				"error":     "节点 WSS 免密通道未在线，可点击上方「SSH 登录」使用密码或密钥浏览文件",
+			})
+			return
+		}
+
+		select {
+		case rep := <-ch:
+			rawOut = rep.Output
+		case <-time.After(15 * time.Second):
+			c.JSON(http.StatusGatewayTimeout, gin.H{
+				"ok":       false,
+				"need_ssh": true,
+				"error":    "读取远程目录超时，可尝试切换「SSH 登录」方式浏览",
+			})
+			return
+		}
+	}
+
+	if idx := strings.Index(rawOut, "__AEGISOPS_FS_ERR__:"); idx >= 0 {
+		msg := strings.TrimSpace(rawOut[idx+len("__AEGISOPS_FS_ERR__:"):])
+		if nl := strings.IndexByte(msg, '\n'); nl >= 0 {
+			msg = strings.TrimSpace(msg[:nl])
+		}
+		c.JSON(http.StatusBadRequest, gin.H{"ok": false, "error": msg})
+		return
+	}
+
+	entries := parseRemoteFSOutput(dirPath, rawOut, showHidden)
+	c.JSON(http.StatusOK, gin.H{
+		"ok":      true,
+		"path":    dirPath,
+		"channel": channel,
+		"entries": entries,
+	})
 }

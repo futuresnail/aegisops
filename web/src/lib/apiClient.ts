@@ -590,6 +590,44 @@ export async function compressAccessArchives(beforeDays = 1): Promise<CompressAc
   });
 }
 
+export interface RemoteFSEntryDTO {
+  name: string;
+  path: string;
+  is_dir: boolean;
+  is_link: boolean;
+  size: number;
+  mod_time: string;
+}
+
+export interface ListNodeFSResponse {
+  ok: boolean;
+  path: string;
+  channel: 'wss' | 'ssh';
+  entries: RemoteFSEntryDTO[];
+  need_ssh?: boolean;
+  error?: string;
+}
+
+export async function listNodeFS(
+  nodeId: number,
+  payload: {
+    path: string;
+    show_hidden?: boolean;
+    mode?: 'auto' | 'agent' | 'ssh';
+    ssh_host?: string;
+    ssh_port?: number;
+    ssh_user?: string;
+    ssh_password?: string;
+    ssh_private_key?: string;
+    ssh_passphrase?: string;
+  },
+): Promise<ListNodeFSResponse> {
+  return apiFetch<ListNodeFSResponse>(`/api/nodes/${nodeId}/fs/list`, {
+    method: 'POST',
+    body: JSON.stringify(payload),
+  });
+}
+
 export async function fetchNodeMetrics(nodeId: number, range: NodeMetricRange = '1h'): Promise<NodeMetricPoint[]> {
   const rows = await apiFetch<NodeMetricPoint[]>(`/api/nodes/${nodeId}/metrics?range=${encodeURIComponent(range)}`);
   return [...(rows ?? [])].reverse();
