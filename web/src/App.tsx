@@ -1366,6 +1366,7 @@ export default function App() {
               <NodesPage
                 theme={theme}
                 isLiveMode={isLiveMode}
+                centerVersion={versionInfo?.current_version || 'v0.1.2'}
                 nodes={nodes}
                 initialSelectedId={selectedNodeId}
                 onAddNode={handleAddNode}

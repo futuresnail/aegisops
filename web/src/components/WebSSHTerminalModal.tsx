@@ -2,12 +2,13 @@ import React, { useEffect, useRef, useState } from 'react';
 import { Terminal as XTerm } from '@xterm/xterm';
 import { FitAddon } from '@xterm/addon-fit';
 import '@xterm/xterm/css/xterm.css';
-import { ArrowUpCircle, KeyRound, Plug, Power, Terminal, Upload, X } from 'lucide-react';
+import { ArrowUpCircle, CheckCircle2, KeyRound, Plug, Power, Terminal, Upload, X } from 'lucide-react';
 import { execNodeTerminal, getAuthToken } from '../lib/apiClient';
 import { ServerNode } from '../types';
 
 interface WebSSHTerminalModalProps {
   node: ServerNode;
+  centerVersion?: string;
   isLiveMode?: boolean;
   onUpgradeNodeWSS?: (nodeId: number) => Promise<{ ok: boolean; message?: string; error?: string }>;
   onClose: () => void;
@@ -24,11 +25,13 @@ const QUICK_COMMANDS = [
 
 export const WebSSHTerminalModal: React.FC<WebSSHTerminalModalProps> = ({
   node,
+  centerVersion = 'v0.1.2',
   isLiveMode = true,
   onUpgradeNodeWSS,
   onClose,
 }) => {
   const wsOnline = node.controlChannel === 'ws';
+  const isAgentLatest = Boolean(centerVersion && node.agentVersion && node.agentVersion === centerVersion);
   const [channel, setChannel] = useState<'agent' | 'ssh'>(wsOnline ? 'agent' : 'ssh');
 
   // SSH PTY connection form state
@@ -559,12 +562,14 @@ export const WebSSHTerminalModal: React.FC<WebSSHTerminalModalProps> = ({
             <div className="inline-flex rounded-lg border border-slate-700 bg-slate-900 p-0.5 text-[11px]">
               <button
                 type="button"
+                disabled={!wsOnline}
+                title={wsOnline ? '复用当前在线加密通道，无需密码直连' : '该节点当前离线，请先接入监控或使用右侧密码/密钥登录'}
                 onClick={() => switchChannel('agent')}
-                className={`rounded-md px-2.5 py-1 font-medium transition ${
+                className={`rounded-md px-2.5 py-1 font-medium transition disabled:cursor-not-allowed disabled:opacity-40 ${
                   channel === 'agent' ? 'bg-cyan-500/20 text-cyan-300' : 'text-slate-400 hover:text-slate-200'
                 }`}
               >
-                Agent WSS 免密
+                免密直连
               </button>
               <button
                 type="button"
@@ -573,11 +578,16 @@ export const WebSSHTerminalModal: React.FC<WebSSHTerminalModalProps> = ({
                   channel === 'ssh' ? 'bg-emerald-500/20 text-emerald-300' : 'text-slate-400 hover:text-slate-200'
                 }`}
               >
-                SSH PTY（密码/密钥）
+                SSH 密码 / 密钥
               </button>
             </div>
 
-            {onUpgradeNodeWSS && wsOnline && (
+            {wsOnline && isAgentLatest ? (
+              <span className="inline-flex items-center gap-1 rounded-md border border-emerald-500/30 bg-emerald-500/10 px-2 py-1 text-[11px] font-medium text-emerald-300">
+                <CheckCircle2 className="h-3.5 w-3.5" />
+                已是最新 ({node.agentVersion})
+              </span>
+            ) : onUpgradeNodeWSS && wsOnline ? (
               <button
                 type="button"
                 disabled={upgrading}
@@ -585,9 +595,9 @@ export const WebSSHTerminalModal: React.FC<WebSSHTerminalModalProps> = ({
                 className="inline-flex items-center gap-1 rounded-md border border-amber-500/40 bg-amber-500/15 px-2.5 py-1 text-[11px] font-medium text-amber-300 hover:bg-amber-500/25 disabled:opacity-50"
               >
                 <ArrowUpCircle className="h-3.5 w-3.5" />
-                {upgrading ? '下发中...' : 'WSS 升级 Agent'}
+                {upgrading ? '下发中...' : `升级至 ${centerVersion}`}
               </button>
-            )}
+            ) : null}
 
             {channel === 'ssh' && status === 'connected' && (
               <button

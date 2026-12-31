@@ -81,6 +81,7 @@ interface ProtectedPortRule {
 interface NodesPageProps {
   theme: ThemeMode;
   isLiveMode?: boolean;
+  centerVersion?: string;
   nodes: ServerNode[];
   initialSelectedId?: number;
   onAddNode: (node: ServerNode) => Promise<NodeActionResult> | NodeActionResult | void;
@@ -118,6 +119,7 @@ interface NodesPageProps {
 export const NodesPage: React.FC<NodesPageProps> = ({
   theme,
   isLiveMode = false,
+  centerVersion = 'v0.1.2',
   nodes,
   initialSelectedId,
   onAddNode,
@@ -196,6 +198,7 @@ export const NodesPage: React.FC<NodesPageProps> = ({
   const [gateServiceMap, setGateServiceMap] = useState<Record<string, string>>({});
   const [gateMsg, setGateMsg] = useState<{ type: 'ok' | 'err'; text: string } | null>(null);
   const [wssUpgradingId, setWssUpgradingId] = useState<number | null>(null);
+  const [showAdvancedNodeOps, setShowAdvancedNodeOps] = useState(false);
 
   const handleWSSUpgradeNode = async (nodeId: number) => {
     if (!onUpgradeNodeWSS || wssUpgradingId !== null) return;
@@ -818,64 +821,42 @@ export const NodesPage: React.FC<NodesPageProps> = ({
           {selectedNode ? (
             <>
               <NodeDetailContent node={selectedNode} option={buildDetailOption(selectedNode)} />
-              {(onUpdateNode || onExecTerminal || onSSHInstallNode || onRotateNodeToken || onRevokeNodeToken || onDeleteNode) && (
-                <div className="mt-4 flex flex-nowrap items-center gap-1.5 overflow-x-auto border-t border-slate-200 pt-3 dark:border-slate-800">
+              {(onUpdateNode || onExecTerminal || onSSHInstallNode || onDeleteNode) && (
+                <div className="mt-4 flex flex-nowrap items-center gap-2 overflow-x-auto border-t border-slate-200 pt-3 dark:border-slate-800">
+                  {onExecTerminal && (
+                    <button
+                      type="button"
+                      title={
+                        selectedNode.controlChannel === 'ws'
+                          ? '打开远程终端（在线节点默认免密直连）'
+                          : '打开远程终端（支持密码与密钥文件登录）'
+                      }
+                      onClick={() => openTerminalModal(selectedNode)}
+                      className="inline-flex shrink-0 items-center gap-1 whitespace-nowrap rounded-lg bg-sky-600 px-3 py-1.5 text-[11px] font-semibold text-white hover:bg-sky-500 dark:bg-cyan-500 dark:text-slate-950 dark:hover:bg-cyan-400"
+                    >
+                      <Terminal className="h-3.5 w-3.5 shrink-0" />
+                      远程终端
+                    </button>
+                  )}
+                  {onSSHInstallNode && selectedNode.controlChannel !== 'ws' && (
+                    <button
+                      type="button"
+                      title="输入服务器密码或上传密钥文件，一键安装监控组件上线"
+                      onClick={() => openSSHInstallModal(selectedNode)}
+                      className="inline-flex shrink-0 items-center gap-1 whitespace-nowrap rounded-lg border border-emerald-500/40 bg-emerald-500/10 px-2.5 py-1.5 text-[11px] font-semibold text-emerald-700 hover:bg-emerald-500/20 dark:text-emerald-300"
+                    >
+                      一键接入监控
+                    </button>
+                  )}
                   {onUpdateNode && (
                     <button
                       type="button"
                       title="编辑服务器信息"
                       onClick={() => openEditModal(selectedNode)}
-                      className="inline-flex shrink-0 items-center gap-1 whitespace-nowrap rounded-lg border border-slate-300 bg-white px-2 py-1.5 text-[11px] font-medium text-slate-700 hover:bg-slate-50 dark:border-slate-700 dark:bg-slate-900 dark:text-slate-200 dark:hover:bg-slate-800"
+                      className="inline-flex shrink-0 items-center gap-1 whitespace-nowrap rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 text-[11px] font-medium text-slate-700 hover:bg-slate-50 dark:border-slate-700 dark:bg-slate-900 dark:text-slate-200 dark:hover:bg-slate-800"
                     >
                       <Edit3 className="h-3 w-3 shrink-0" />
                       编辑
-                    </button>
-                  )}
-                  {onExecTerminal && (
-                    <button
-                      type="button"
-                      title="打开交互式 SSH PTY 虚拟终端（支持密码与密钥文件）"
-                      onClick={() => openTerminalModal(selectedNode)}
-                      className="inline-flex shrink-0 items-center gap-1 whitespace-nowrap rounded-lg border border-indigo-500/40 bg-indigo-500/10 px-2 py-1.5 text-[11px] font-semibold text-indigo-700 hover:bg-indigo-500/20 dark:text-indigo-300"
-                    >
-                      <Terminal className="h-3 w-3 shrink-0" />
-                      终端
-                    </button>
-                  )}
-                  {onSSHInstallNode && (
-                    <button
-                      type="button"
-                      title="通过 SSH 账号密码一键安装/更新 Agent"
-                      onClick={() => openSSHInstallModal(selectedNode)}
-                      className="inline-flex shrink-0 items-center gap-1 whitespace-nowrap rounded-lg border border-emerald-500/40 bg-emerald-500/10 px-2 py-1.5 text-[11px] font-semibold text-emerald-700 hover:bg-emerald-500/20 dark:text-emerald-300"
-                    >
-                      SSH装Agent
-                    </button>
-                  )}
-                  {onRotateNodeToken && (
-                    <button
-                      type="button"
-                      title="轮换节点凭据"
-                      onClick={async () => {
-                        const res = await onRotateNodeToken(selectedNode.id);
-                        setCreateError(res.ok ? null : res.error || '轮换凭据失败');
-                        setIssuedCmd(res.ok && res.installCmd ? res.installCmd : null);
-                        setIssuedExpiresAt(res.expiresAt ?? null);
-                        setShowAddModal(true);
-                      }}
-                      className="shrink-0 whitespace-nowrap rounded-lg border border-sky-500/35 bg-sky-500/10 px-2 py-1.5 text-[11px] font-medium text-sky-700 hover:bg-sky-500/20 dark:text-cyan-300"
-                    >
-                      轮换
-                    </button>
-                  )}
-                  {onRevokeNodeToken && (
-                    <button
-                      type="button"
-                      title="吊销节点凭据"
-                      onClick={() => void onRevokeNodeToken(selectedNode.id)}
-                      className="shrink-0 whitespace-nowrap rounded-lg border border-amber-500/35 bg-amber-500/10 px-2 py-1.5 text-[11px] font-medium text-amber-700 hover:bg-amber-500/20 dark:text-amber-300"
-                    >
-                      吊销
                     </button>
                   )}
                   {onDeleteNode && (
@@ -883,7 +864,7 @@ export const NodesPage: React.FC<NodesPageProps> = ({
                       type="button"
                       title="删除服务器节点"
                       onClick={() => setDeletingNode(selectedNode)}
-                      className="inline-flex shrink-0 items-center gap-1 whitespace-nowrap rounded-lg border border-rose-500/35 bg-rose-500/10 px-2 py-1.5 text-[11px] font-medium text-rose-700 hover:bg-rose-500/20 dark:text-rose-300"
+                      className="ml-auto inline-flex shrink-0 items-center gap-1 whitespace-nowrap rounded-lg border border-rose-500/35 bg-rose-500/10 px-2.5 py-1.5 text-[11px] font-medium text-rose-700 hover:bg-rose-500/20 dark:text-rose-300"
                     >
                       <Trash2 className="h-3 w-3 shrink-0" />
                       删除
@@ -892,20 +873,30 @@ export const NodesPage: React.FC<NodesPageProps> = ({
                 </div>
               )}
 
-              {/* One-Click Nginx 444 Stealth Gate Manager (Auto-discovered sites) */}
-              {onToggleNginxGate && (
+              {/* One-Click Website Access Protection (Auto-discovered Nginx sites) */}
+              {onToggleNginxGate && (() => {
+                const isAgentLatest = Boolean(
+                  centerVersion && selectedNode.agentVersion && selectedNode.agentVersion === centerVersion,
+                );
+                return (
                 <div className="mt-4 rounded-lg border border-slate-200 bg-slate-50/80 p-3 dark:border-slate-800 dark:bg-slate-950/60">
                   <div className="flex items-center justify-between gap-2">
                     <span className="inline-flex items-center gap-1.5 text-xs font-semibold text-slate-800 dark:text-slate-100">
                       <Shield className="h-3.5 w-3.5 text-sky-500 dark:text-cyan-400" />
-                      Nginx 444 站点隐身门禁（一键开关）
+                      网站访问保护（一键开关）
                     </span>
-                    <span className="rounded bg-emerald-500/15 px-1.5 py-0.5 text-[10px] font-medium text-emerald-700 dark:text-emerald-300">
-                      自动备份 · 失败回滚
-                    </span>
+                    {selectedNode.controlChannel === 'ws' && isAgentLatest ? (
+                      <span className="rounded bg-emerald-500/15 px-1.5 py-0.5 text-[10px] font-medium text-emerald-700 dark:text-emerald-300">
+                        已与中心端一致 ({selectedNode.agentVersion})
+                      </span>
+                    ) : (
+                      <span className="rounded bg-sky-500/15 px-1.5 py-0.5 text-[10px] font-medium text-sky-700 dark:text-cyan-300">
+                        自动备份 · 失败回滚
+                      </span>
+                    )}
                   </div>
                   <p className="mt-1 text-[11px] text-slate-500 dark:text-slate-400">
-                    自动发现宝塔 / 标准 Nginx 站点；开启后未授权 IP 访问该域名直接 444 静默断连并上报拦截日志，零手改配置。
+                    自动识别本机宝塔 / Nginx 网站；开启后仅允许已放行 IP 访问，其他人无法打开且自动记录拦截日志。
                   </p>
                   {selectedNode.nginxSites && selectedNode.nginxSites.length > 0 ? (
                     <div className="mt-2.5 space-y-2">
@@ -950,26 +941,34 @@ export const NodesPage: React.FC<NodesPageProps> = ({
                                     : 'bg-sky-600 text-white hover:bg-sky-500 dark:bg-cyan-500 dark:text-slate-950'
                                 }`}
                               >
-                                {busy ? '处理中...' : site.enabled ? '已隐身 · 关闭' : '一键开启 444'}
+                                {busy ? '处理中...' : site.enabled ? '保护中 · 关闭' : '一键开启保护'}
                               </button>
                             </div>
                           </div>
                         );
                       })}
                     </div>
+                  ) : selectedNode.controlChannel !== 'ws' ? (
+                    <div className="mt-2 rounded-md border border-dashed border-slate-300/80 px-2.5 py-2 text-[11px] text-slate-500 dark:border-slate-700 dark:text-slate-400">
+                      该服务器尚未上线监控，请点击上方「一键接入监控」后自动扫描本机网站。
+                    </div>
+                  ) : isAgentLatest ? (
+                    <div className="mt-2 rounded-md border border-dashed border-slate-300/80 px-2.5 py-2 text-[11px] text-slate-500 dark:border-slate-700 dark:text-slate-400">
+                      节点组件已是最新版本（{selectedNode.agentVersion}），当前未检测到本机 Nginx 网站配置。
+                    </div>
                   ) : (
-                    <div className="mt-2 flex flex-wrap items-center justify-between gap-2 rounded-md border border-dashed border-slate-300/80 px-2.5 py-2 text-[11px] text-slate-500 dark:border-slate-700 dark:text-slate-400">
+                    <div className="mt-2 flex flex-wrap items-center justify-between gap-2 rounded-md border border-amber-500/30 bg-amber-500/5 px-2.5 py-2 text-[11px] text-amber-800 dark:text-amber-200">
                       <span>
-                        暂未发现 Nginx 站点（支持通过现有 WSS 通道免密自我升级 Agent，约 10 秒后自动上报站点列表）。
+                        检测到节点组件可升级（{selectedNode.agentVersion || '旧版'} → {centerVersion}），升级后自动扫描本机网站。
                       </span>
-                      {onUpgradeNodeWSS && selectedNode.controlChannel === 'ws' && (
+                      {onUpgradeNodeWSS && (
                         <button
                           type="button"
                           disabled={wssUpgradingId === selectedNode.id}
                           onClick={() => void handleWSSUpgradeNode(selectedNode.id)}
                           className="shrink-0 rounded-md bg-sky-600 px-2.5 py-1 text-[11px] font-semibold text-white hover:bg-sky-500 disabled:opacity-50 dark:bg-cyan-500 dark:text-slate-950"
                         >
-                          {wssUpgradingId === selectedNode.id ? '下发中...' : 'WSS 一键升级 Agent'}
+                          {wssUpgradingId === selectedNode.id ? '下发中...' : `一键升级至 ${centerVersion}`}
                         </button>
                       )}
                     </div>
@@ -986,74 +985,121 @@ export const NodesPage: React.FC<NodesPageProps> = ({
                     </div>
                   )}
                 </div>
-              )}
+                );
+              })()}
 
-              {/* Explicit Protected Ports Management (IPv4 INPUT iptables scope) */}
-              {onUpdateProtectedPorts && (
-                <div className="mt-4 rounded-lg border border-slate-200 bg-slate-50/80 p-3 dark:border-slate-800 dark:bg-slate-950/60">
-                  <div className="flex flex-wrap items-center justify-between gap-1">
-                    <span className="text-xs font-semibold text-slate-800 dark:text-slate-100">
-                      受保护端口配置 (Protected Ports)
-                    </span>
-                    <span className="rounded bg-amber-500/15 px-1.5 py-0.5 text-[10px] font-medium text-amber-700 dark:text-amber-300">
-                      仅接管 IPv4 INPUT (iptables)
-                    </span>
-                  </div>
-                  <p className="mt-1 text-[11px] text-slate-500 dark:text-slate-400">
-                    除默认 SSH/Git 端口外，自定义 TCP/UDP 授权仅对此处登记的受保护端口生效；IPv6、纯 nftables 与 Docker FORWARD 链不在当前自动接管范围。
-                  </p>
-                  <div className="mt-2 flex flex-wrap gap-1.5">
-                    {parseProtectedPorts(selectedNode.protectedPortsJson).length === 0 ? (
-                      <span className="text-[11px] text-slate-400">暂未配置额外受保护端口（仅保护 SSH {selectedNode.sshPort}）</span>
-                    ) : (
-                      parseProtectedPorts(selectedNode.protectedPortsJson).map((r, idx) => (
-                        <span
-                          key={idx}
-                          className="inline-flex items-center gap-1 rounded-md border border-sky-500/30 bg-sky-500/10 px-2 py-0.5 font-mono text-[11px] text-sky-700 dark:text-cyan-300"
-                        >
-                          {r.protocol.toUpperCase()}{' '}
-                          {r.all_ports
-                            ? '1-65535'
-                            : (r.ranges || []).map((rg) => (rg.start === rg.end ? `${rg.start}` : `${rg.start}-${rg.end}`)).join(',')}
+              {/* Collapsible Advanced Security Settings (Firewall Ports & Credentials) */}
+              {(onUpdateProtectedPorts || onSSHInstallNode || onRotateNodeToken || onRevokeNodeToken) && (
+                <div className="mt-3 rounded-lg border border-slate-200/90 bg-slate-50/50 dark:border-slate-800 dark:bg-slate-950/40">
+                  <button
+                    type="button"
+                    onClick={() => setShowAdvancedNodeOps((v) => !v)}
+                    className="flex w-full items-center justify-between px-3 py-2 text-[11px] font-medium text-slate-600 hover:text-slate-900 dark:text-slate-400 dark:hover:text-slate-200"
+                  >
+                    <span>高级安全设置（端口防火墙 / 重装 / 凭据管理）</span>
+                    {showAdvancedNodeOps ? <ChevronUp className="h-3.5 w-3.5" /> : <ChevronDown className="h-3.5 w-3.5" />}
+                  </button>
+                  {showAdvancedNodeOps && (
+                    <div className="space-y-3 border-t border-slate-200/80 p-3 dark:border-slate-800">
+                      <div className="flex flex-wrap items-center gap-1.5">
+                        {onSSHInstallNode && (
                           <button
                             type="button"
-                            disabled={ppSaving}
-                            onClick={() => void handleRemoveProtectedPort(selectedNode, idx)}
-                            className="ml-0.5 text-slate-400 hover:text-rose-500"
-                            title="移除该受保护端口"
+                            onClick={() => openSSHInstallModal(selectedNode)}
+                            className="rounded-md border border-emerald-500/35 bg-emerald-500/10 px-2.5 py-1 text-[11px] font-medium text-emerald-700 hover:bg-emerald-500/20 dark:text-emerald-300"
                           >
-                            <X className="h-3 w-3" />
+                            SSH 重装 Agent
                           </button>
-                        </span>
-                      ))
-                    )}
-                  </div>
-                  <div className="mt-2.5 flex items-center gap-1.5">
-                    <select
-                      value={ppProto}
-                      onChange={(e) => setPpProto(e.target.value as 'tcp' | 'udp' | 'both')}
-                      className="rounded-md border border-slate-300 bg-white px-2 py-1 text-[11px] text-slate-900 dark:border-slate-700 dark:bg-slate-900 dark:text-white"
-                    >
-                      <option value="tcp">TCP</option>
-                      <option value="udp">UDP</option>
-                      <option value="both">TCP+UDP</option>
-                    </select>
-                    <input
-                      value={ppPortText}
-                      onChange={(e) => setPpPortText(e.target.value)}
-                      placeholder="端口或段，如 3306 或 3000-3010"
-                      className="min-w-0 flex-1 rounded-md border border-slate-300 bg-white px-2 py-1 font-mono text-[11px] text-slate-900 dark:border-slate-700 dark:bg-slate-900 dark:text-white"
-                    />
-                    <button
-                      type="button"
-                      disabled={ppSaving}
-                      onClick={() => void handleAddProtectedPort(selectedNode)}
-                      className="rounded-md bg-sky-600 px-2.5 py-1 text-[11px] font-medium text-white hover:bg-sky-500 disabled:opacity-60 dark:bg-cyan-500 dark:text-slate-950"
-                    >
-                      添加并下发
-                    </button>
-                  </div>
-                  {ppError && <p className="mt-1.5 text-[11px] text-rose-500">{ppError}</p>}
+                        )}
+                        {onRotateNodeToken && (
+                          <button
+                            type="button"
+                            onClick={async () => {
+                              const res = await onRotateNodeToken(selectedNode.id);
+                              setCreateError(res.ok ? null : res.error || '轮换凭据失败');
+                              setIssuedCmd(res.ok && res.installCmd ? res.installCmd : null);
+                              setIssuedExpiresAt(res.expiresAt ?? null);
+                              setShowAddModal(true);
+                            }}
+                            className="rounded-md border border-sky-500/35 bg-sky-500/10 px-2.5 py-1 text-[11px] font-medium text-sky-700 hover:bg-sky-500/20 dark:text-cyan-300"
+                          >
+                            轮换节点凭据
+                          </button>
+                        )}
+                        {onRevokeNodeToken && (
+                          <button
+                            type="button"
+                            onClick={() => void onRevokeNodeToken(selectedNode.id)}
+                            className="rounded-md border border-amber-500/35 bg-amber-500/10 px-2.5 py-1 text-[11px] font-medium text-amber-700 hover:bg-amber-500/20 dark:text-amber-300"
+                          >
+                            吊销凭据
+                          </button>
+                        )}
+                      </div>
+
+                      {onUpdateProtectedPorts && (
+                        <div className="rounded-lg border border-slate-200 bg-white/80 p-2.5 dark:border-slate-800 dark:bg-slate-900/60">
+                          <div className="flex flex-wrap items-center justify-between gap-1">
+                            <span className="text-[11px] font-semibold text-slate-800 dark:text-slate-100">
+                              受保护端口配置 (IPv4 iptables)
+                            </span>
+                          </div>
+                          <div className="mt-1.5 flex flex-wrap gap-1.5">
+                            {parseProtectedPorts(selectedNode.protectedPortsJson).length === 0 ? (
+                              <span className="text-[11px] text-slate-400">暂未配置额外受保护端口（默认仅保护 SSH {selectedNode.sshPort}）</span>
+                            ) : (
+                              parseProtectedPorts(selectedNode.protectedPortsJson).map((r, idx) => (
+                                <span
+                                  key={idx}
+                                  className="inline-flex items-center gap-1 rounded-md border border-sky-500/30 bg-sky-500/10 px-2 py-0.5 font-mono text-[11px] text-sky-700 dark:text-cyan-300"
+                                >
+                                  {r.protocol.toUpperCase()}{' '}
+                                  {r.all_ports
+                                    ? '1-65535'
+                                    : (r.ranges || []).map((rg) => (rg.start === rg.end ? `${rg.start}` : `${rg.start}-${rg.end}`)).join(',')}
+                                  <button
+                                    type="button"
+                                    disabled={ppSaving}
+                                    onClick={() => void handleRemoveProtectedPort(selectedNode, idx)}
+                                    className="ml-0.5 text-slate-400 hover:text-rose-500"
+                                    title="移除该受保护端口"
+                                  >
+                                    <X className="h-3 w-3" />
+                                  </button>
+                                </span>
+                              ))
+                            )}
+                          </div>
+                          <div className="mt-2 flex items-center gap-1.5">
+                            <select
+                              value={ppProto}
+                              onChange={(e) => setPpProto(e.target.value as 'tcp' | 'udp' | 'both')}
+                              className="rounded-md border border-slate-300 bg-white px-2 py-1 text-[11px] text-slate-900 dark:border-slate-700 dark:bg-slate-900 dark:text-white"
+                            >
+                              <option value="tcp">TCP</option>
+                              <option value="udp">UDP</option>
+                              <option value="both">TCP+UDP</option>
+                            </select>
+                            <input
+                              value={ppPortText}
+                              onChange={(e) => setPpPortText(e.target.value)}
+                              placeholder="端口或段，如 3306"
+                              className="min-w-0 flex-1 rounded-md border border-slate-300 bg-white px-2 py-1 font-mono text-[11px] text-slate-900 dark:border-slate-700 dark:bg-slate-900 dark:text-white"
+                            />
+                            <button
+                              type="button"
+                              disabled={ppSaving}
+                              onClick={() => void handleAddProtectedPort(selectedNode)}
+                              className="rounded-md bg-sky-600 px-2.5 py-1 text-[11px] font-medium text-white hover:bg-sky-500 disabled:opacity-60 dark:bg-cyan-500 dark:text-slate-950"
+                            >
+                              添加并下发
+                            </button>
+                          </div>
+                          {ppError && <p className="mt-1.5 text-[11px] text-rose-500">{ppError}</p>}
+                        </div>
+                      )}
+                    </div>
+                  )}
                 </div>
               )}
             </>
@@ -1662,6 +1708,7 @@ export const NodesPage: React.FC<NodesPageProps> = ({
       {terminalNode && (
         <WebSSHTerminalModal
           node={terminalNode}
+          centerVersion={centerVersion}
           isLiveMode={isLiveMode}
           onUpgradeNodeWSS={onUpgradeNodeWSS}
           onClose={() => setTerminalNode(null)}
