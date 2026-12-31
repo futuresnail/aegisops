@@ -451,6 +451,21 @@ export async function stageCenterUpgradeBundle(formOrJson: FormData | {
   });
 }
 
+export interface NodeMetricPoint {
+  recorded_at: string;
+  cpu_usage: number;
+  mem_usage: number;
+  disk_usage: number;
+  load_1: number;
+  net_in_kbps: number;
+  net_out_kbps: number;
+}
+
+export async function fetchNodeMetrics(nodeId: number): Promise<NodeMetricPoint[]> {
+  const rows = await apiFetch<NodeMetricPoint[]>(`/api/nodes/${nodeId}/metrics`);
+  return [...(rows ?? [])].reverse();
+}
+
 export async function updateNodeInfo(
   nodeId: number,
   payload: {

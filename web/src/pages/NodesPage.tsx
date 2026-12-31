@@ -16,6 +16,7 @@ import {
 } from 'lucide-react';
 import type { EChartsCoreOption } from 'echarts/core';
 import { EChartBox } from '../components/EChartBox';
+import { fetchNodeMetrics, NodeMetricPoint } from '../lib/apiClient';
 import { CloudProvider, ServerNode, ThemeMode } from '../types';
 
 const CLOUD_PROVIDERS: CloudProvider[] = ['腾讯云', '阿里云', '华为云', '火山引擎', '百度智能云', '其他云'];
@@ -61,6 +62,7 @@ interface ProtectedPortRule {
 
 interface NodesPageProps {
   theme: ThemeMode;
+  isLiveMode?: boolean;
   nodes: ServerNode[];
   initialSelectedId?: number;
   onAddNode: (node: ServerNode) => Promise<NodeActionResult> | NodeActionResult | void;
@@ -88,6 +90,7 @@ interface NodesPageProps {
 
 export const NodesPage: React.FC<NodesPageProps> = ({
   theme,
+  isLiveMode = false,
   nodes,
   initialSelectedId,
   onAddNode,
@@ -313,6 +316,38 @@ export const NodesPage: React.FC<NodesPageProps> = ({
   const filtered = nodes.filter((n) => providerFilter === '全部' || n.provider === providerFilter);
   const selectedNode = filtered.find((n) => n.id === selectedId) ?? filtered[0] ?? null;
 
+  // Real 1h time-series metrics for selected node
+  const [liveMetrics, setLiveMetrics] = useState<NodeMetricPoint[]>([]);
+  const selectedNodeIdVal = selectedNode?.id ?? 0;
+
+  useEffect(() => {
+    if (!isLiveMode || !selectedNodeIdVal) {
+      setLiveMetrics([]);
+      return;
+    }
+    let cancelled = false;
+    const load = () => {
+      fetchNodeMetrics(selectedNodeIdVal)
+        .then((pts) => {
+          if (!cancelled) {
+            const cutoff = Date.now() - 3600 * 1000;
+            const recent = pts.filter((p) => {
+              const t = new Date(p.recorded_at).getTime();
+              return Number.isFinite(t) && t >= cutoff;
+            });
+            setLiveMetrics(recent.length > 0 ? recent : pts.slice(-60));
+          }
+        })
+        .catch(() => {});
+    };
+    load();
+    const timer = setInterval(load, 15000);
+    return () => {
+      cancelled = true;
+      clearInterval(timer);
+    };
+  }, [isLiveMode, selectedNodeIdVal]);
+
   const handleCopy = async (text: string) => {
     try {
       await navigator.clipboard.writeText(text);
@@ -398,46 +433,79 @@ export const NodesPage: React.FC<NodesPageProps> = ({
     }
   };
 
-  const buildDetailOption = (node: ServerNode): EChartsCoreOption => ({
-    backgroundColor: 'transparent',
-    tooltip: {
-      trigger: 'axis',
-      backgroundColor: isDark ? '#0F172A' : '#FFFFFF',
-      borderColor: isDark ? '#334155' : '#CBD5E1',
-      textStyle: { color: isDark ? '#F1F5F9' : '#0F172A', fontSize: 12 },
-    },
-    grid: { left: 36, right: 10, top: 18, bottom: 22 },
-    xAxis: {
-      type: 'category',
-      data: ['-55m', '-50m', '-45m', '-40m', '-35m', '-30m', '-25m', '-20m', '-15m', '-10m', '-5m', '现在'],
-      axisLine: { lineStyle: { color: isDark ? '#1E293B' : '#E2E8F0' } },
-      axisLabel: { color: '#64748B', fontSize: 10 },
-    },
-    yAxis: {
-      type: 'value',
-      max: 100,
-      splitLine: { lineStyle: { color: isDark ? '#1E293B' : '#E2E8F0', type: 'dashed' } },
-      axisLabel: { color: '#64748B', fontSize: 10, formatter: '{value}%' },
-    },
-    series: [
-      {
-        name: 'CPU',
-        type: 'line',
-        smooth: true,
-        showSymbol: false,
-        lineStyle: { color: '#0EA5E9', width: 2 },
-        data: node.cpuHistory,
+  const cpuColor = isDark ? '#38BDF8' : '#0284C7';
+  const memColor = isDark ? '#A78BFA' : '#6366F1';
+
+  const buildDetailOption = (node: ServerNode): EChartsCoreOption => {
+    const useLive = isLiveMode && liveMetrics.length > 0;
+    const xLabels = useLive
+      ? liveMetrics.map((p) => {
+          const d = new Date(p.recorded_at);
+          return Number.isFinite(d.getTime())
+            ? d.toLocaleTimeString('zh-CN', { hour12: false, hour: '2-digit', minute: '2-digit', second: '2-digit' })
+            : String(p.recorded_at).slice(11, 19);
+        })
+      : ['-55m', '-50m', '-45m', '-40m', '-35m', '-30m', '-25m', '-20m', '-15m', '-10m', '-5m', '现在'];
+    const cpuData = useLive ? liveMetrics.map((p) => Number(p.cpu_usage.toFixed(1))) : node.cpuHistory;
+    const memData = useLive ? liveMetrics.map((p) => Number(p.mem_usage.toFixed(1))) : node.memHistory;
+
+    return {
+      backgroundColor: 'transparent',
+      color: [cpuColor, memColor],
+      tooltip: {
+        trigger: 'axis',
+        backgroundColor: isDark ? '#0F172A' : '#FFFFFF',
+        borderColor: isDark ? '#334155' : '#CBD5E1',
+        textStyle: { color: isDark ? '#F1F5F9' : '#0F172A', fontSize: 12 },
+        valueFormatter: (v: unknown) => (typeof v === 'number' ? `${v.toFixed(1)}%` : String(v)),
       },
-      {
-        name: '内存',
-        type: 'line',
-        smooth: true,
-        showSymbol: false,
-        lineStyle: { color: '#6366F1', width: 2 },
-        data: node.memHistory,
+      legend: {
+        top: 0,
+        right: 0,
+        icon: 'circle',
+        itemWidth: 8,
+        itemHeight: 8,
+        textStyle: { color: isDark ? '#CBD5E1' : '#475569', fontSize: 11 },
       },
-    ],
-  });
+      grid: { left: 36, right: 10, top: 28, bottom: 22 },
+      xAxis: {
+        type: 'category',
+        boundaryGap: false,
+        data: xLabels,
+        axisLine: { lineStyle: { color: isDark ? '#1E293B' : '#E2E8F0' } },
+        axisLabel: { color: '#64748B', fontSize: 10, hideOverlap: true },
+      },
+      yAxis: {
+        type: 'value',
+        min: 0,
+        max: 100,
+        splitLine: { lineStyle: { color: isDark ? '#1E293B' : '#E2E8F0', type: 'dashed' } },
+        axisLabel: { color: '#64748B', fontSize: 10, formatter: '{value}%' },
+      },
+      series: [
+        {
+          name: 'CPU',
+          type: 'line',
+          smooth: true,
+          showSymbol: false,
+          itemStyle: { color: cpuColor },
+          lineStyle: { color: cpuColor, width: 2 },
+          areaStyle: { color: isDark ? 'rgba(56, 189, 248, 0.14)' : 'rgba(2, 132, 199, 0.12)' },
+          data: cpuData,
+        },
+        {
+          name: '内存',
+          type: 'line',
+          smooth: true,
+          showSymbol: false,
+          itemStyle: { color: memColor },
+          lineStyle: { color: memColor, width: 2 },
+          areaStyle: { color: isDark ? 'rgba(167, 139, 250, 0.14)' : 'rgba(99, 102, 241, 0.12)' },
+          data: memData,
+        },
+      ],
+    };
+  };
 
   const statusBadge = (status: ServerNode['status']) => {
     if (status === 'warning')

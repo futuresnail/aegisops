@@ -1354,6 +1354,7 @@ export default function App() {
             {activeTab === 'nodes' && (
               <NodesPage
                 theme={theme}
+                isLiveMode={isLiveMode}
                 nodes={nodes}
                 initialSelectedId={selectedNodeId}
                 onAddNode={handleAddNode}
