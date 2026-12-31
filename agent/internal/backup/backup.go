@@ -23,9 +23,12 @@ type JobCommand struct {
 	RunToken      string `json:"run_token"`
 	JobID         uint   `json:"job_id"`
 	Name          string `json:"name"`
-	BackupType    string `json:"backup_type"` // mysql, directory
-	Target        string `json:"target"`
-	LocalKeepDays int    `json:"local_keep_days"`
+	BackupType       string `json:"backup_type"` // mysql, directory
+	Target           string `json:"target"`
+	Compression      string `json:"compression,omitempty"`       // tar.gz | zip | tar.xz | none
+	CompressionLevel int    `json:"compression_level,omitempty"` // 1 | 6 | 9
+	ExcludePatterns  string `json:"exclude_patterns,omitempty"`  // comma-separated globs
+	LocalKeepDays    int    `json:"local_keep_days"`
 	Bucket        string `json:"bucket"`
 	Endpoint      string `json:"endpoint"` // e.g. https://mybucket-1250000000.cos.ap-guangzhou.myqcloud.com
 	Region        string `json:"region"`
@@ -86,15 +89,37 @@ func (r *Runner) Execute(cmd JobCommand) error {
 
 	ts := start.Format("20060102_150405")
 	safeName := strings.ReplaceAll(strings.TrimSpace(cmd.Name), " ", "_")
-	archiveName := fmt.Sprintf("%s_%s.tar.gz", safeName, ts)
+	comp := strings.ToLower(strings.TrimSpace(cmd.Compression))
+	if comp == "" {
+		comp = "tar.gz"
+	}
+	level := cmd.CompressionLevel
+	if level < 1 || level > 9 {
+		level = 6
+	}
+	ext := ".tar.gz"
+	switch comp {
+	case "zip":
+		ext = ".zip"
+	case "tar.xz":
+		ext = ".tar.xz"
+	case "none":
+		ext = ".tar"
+	}
+	archiveName := fmt.Sprintf("%s_%s%s", safeName, ts, ext)
 	localPath := filepath.Join(jobDir, archiveName)
 
 	var err error
 	switch cmd.BackupType {
 	case "mysql":
-		err = r.dumpMySQL(cmd.Target, localPath)
+		err = r.dumpMySQL(cmd.Target, localPath, comp, level)
 	default:
-		err = r.packDirectory(cmd.Target, localPath)
+		var actualPath string
+		actualPath, err = r.packTargets(cmd.Target, localPath, comp, level, cmd.ExcludePatterns)
+		if err == nil && actualPath != "" {
+			localPath = actualPath
+			archiveName = filepath.Base(actualPath)
+		}
 	}
 	if err != nil {
 		report.ErrorMessage = fmt.Sprintf("package failed: %v", err)
@@ -145,8 +170,8 @@ func (r *Runner) Execute(cmd JobCommand) error {
 	return nil
 }
 
-func (r *Runner) dumpMySQL(dbName, outPath string) error {
-	sqlPath := strings.TrimSuffix(outPath, ".tar.gz") + ".sql"
+func (r *Runner) dumpMySQL(dbName, outPath, comp string, level int) error {
+	sqlPath := strings.TrimSuffix(outPath, filepath.Ext(outPath)) + ".sql"
 	dumpCmd := exec.Command("mysqldump", "--single-transaction", "--quick", dbName)
 	f, err := os.Create(sqlPath)
 	if err != nil {
@@ -162,15 +187,112 @@ func (r *Runner) dumpMySQL(dbName, outPath string) error {
 	}
 	_ = f.Close()
 	defer os.Remove(sqlPath)
-	return exec.Command("tar", "-czf", outPath, "-C", filepath.Dir(sqlPath), filepath.Base(sqlPath)).Run()
+	if comp == "none" {
+		return os.Rename(sqlPath, outPath)
+	}
+	_, err = r.packTargets(sqlPath, outPath, comp, level, "")
+	return err
 }
 
-func (r *Runner) packDirectory(targetDir, outPath string) error {
-	out, err := exec.Command("tar", "-czf", outPath, targetDir).CombinedOutput()
-	if err != nil {
-		return fmt.Errorf("%v: %s", err, strings.TrimSpace(string(out)))
+func splitTargetPaths(raw string) []string {
+	raw = strings.ReplaceAll(raw, "\r\n", "\n")
+	raw = strings.ReplaceAll(raw, "\n", ",")
+	var out []string
+	for _, p := range strings.Split(raw, ",") {
+		p = strings.TrimSpace(p)
+		if p != "" {
+			out = append(out, p)
+		}
 	}
-	return nil
+	return out
+}
+
+func splitExcludes(raw string) []string {
+	raw = strings.ReplaceAll(raw, "\r\n", "\n")
+	raw = strings.ReplaceAll(raw, "\n", ",")
+	var out []string
+	for _, p := range strings.Split(raw, ",") {
+		p = strings.TrimSpace(p)
+		if p != "" {
+			out = append(out, p)
+		}
+	}
+	return out
+}
+
+// packTargets supports single file, multiple files, or directories with configurable compression (tar.gz, zip, tar.xz, none) and excludes.
+func (r *Runner) packTargets(targetSpec, outPath, comp string, level int, excludeSpec string) (string, error) {
+	paths := splitTargetPaths(targetSpec)
+	if len(paths) == 0 {
+		return "", fmt.Errorf("backup target path is empty")
+	}
+	excludes := splitExcludes(excludeSpec)
+
+	// Single regular file with compression="none": copy directly without double-wrapping in tar!
+	if comp == "none" && len(paths) == 1 {
+		if st, err := os.Stat(paths[0]); err == nil && !st.IsDir() {
+			directPath := strings.TrimSuffix(outPath, ".tar") + filepath.Ext(paths[0])
+			src, err := os.Open(paths[0])
+			if err != nil {
+				return "", err
+			}
+			defer src.Close()
+			dst, err := os.Create(directPath)
+			if err != nil {
+				return "", err
+			}
+			if _, err := io.Copy(dst, src); err != nil {
+				_ = dst.Close()
+				return "", err
+			}
+			if err := dst.Close(); err != nil {
+				return "", err
+			}
+			return directPath, nil
+		}
+	}
+
+	if comp == "zip" {
+		if _, err := exec.LookPath("zip"); err == nil {
+			args := []string{"-r", fmt.Sprintf("-%d", level), outPath}
+			args = append(args, paths...)
+			for _, ex := range excludes {
+				args = append(args, "-x", ex)
+			}
+			out, err := exec.Command("zip", args...).CombinedOutput()
+			if err != nil {
+				return "", fmt.Errorf("zip %v: %s", err, strings.TrimSpace(string(out)))
+			}
+			return outPath, nil
+		}
+		// Fallback to tar.gz if zip binary is missing on host
+		outPath = strings.TrimSuffix(outPath, ".zip") + ".tar.gz"
+		comp = "tar.gz"
+	}
+
+	args := []string{}
+	for _, ex := range excludes {
+		args = append(args, "--exclude="+ex)
+	}
+	env := os.Environ()
+	switch comp {
+	case "none":
+		args = append(args, "-cf", outPath)
+	case "tar.xz":
+		args = append(args, "-cJf", outPath)
+		env = append(env, fmt.Sprintf("XZ_OPT=-%d", level))
+	default:
+		args = append(args, "-czf", outPath)
+		env = append(env, fmt.Sprintf("GZIP=-%d", level))
+	}
+	args = append(args, paths...)
+	cmd := exec.Command("tar", args...)
+	cmd.Env = env
+	out, err := cmd.CombinedOutput()
+	if err != nil {
+		return "", fmt.Errorf("%v: %s", err, strings.TrimSpace(string(out)))
+	}
+	return outPath, nil
 }
 
 // uploadS3SigV4 performs an AWS SigV4 / Tencent COS compatible write-only PutObject.

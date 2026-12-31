@@ -49,9 +49,12 @@ type BackupCommandPayload struct {
 	JobID         uint   `json:"job_id"`
 	RunToken      string `json:"run_token"`
 	Name          string `json:"name"`
-	BackupType    string `json:"backup_type"`
-	Target        string `json:"target"`
-	LocalKeepDays int    `json:"local_keep_days"`
+	BackupType       string `json:"backup_type"`
+	Target           string `json:"target"`
+	Compression      string `json:"compression,omitempty"`
+	CompressionLevel int    `json:"compression_level,omitempty"`
+	ExcludePatterns  string `json:"exclude_patterns,omitempty"`
+	LocalKeepDays    int    `json:"local_keep_days"`
 	Bucket        string `json:"bucket"`
 	Endpoint      string `json:"endpoint"`
 	Region        string `json:"region"`

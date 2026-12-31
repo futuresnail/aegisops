@@ -154,8 +154,11 @@ export interface BackupJob {
   provider: CloudProvider;
   name: string;
   shortName: string;
-  backupType: 'MySQL' | '目录打包';
+  backupType: 'MySQL' | '文件/目录';
   target: string;
+  compression?: 'tar.gz' | 'zip' | 'tar.xz' | 'none';
+  compressionLevel?: number;
+  excludePatterns?: string;
   cronExpr: string;
   expectedBy: string;
   localKeepDays?: number;

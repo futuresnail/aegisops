@@ -755,8 +755,13 @@ export function mapBackupJob(raw: Record<string, unknown>): BackupJob {
     provider: '腾讯云',
     name: String(raw.name ?? ''),
     shortName: String(raw.name ?? '').slice(0, 8),
-    backupType: raw.backup_type === 'mysql' ? 'MySQL' : '目录打包',
+    backupType: raw.backup_type === 'mysql' ? 'MySQL' : '文件/目录',
     target: String(raw.target ?? ''),
+    compression: (['tar.gz', 'zip', 'tar.xz', 'none'].includes(String(raw.compression ?? ''))
+      ? String(raw.compression)
+      : 'tar.gz') as BackupJob['compression'],
+    compressionLevel: Number(raw.compression_level ?? 6) || 6,
+    excludePatterns: String(raw.exclude_patterns ?? ''),
     cronExpr: String(raw.cron_expr ?? '0 3 * * *'),
     expectedBy: `${String(raw.expected_by_hour ?? 5).padStart(2, '0')}:00`,
     localKeepDays: Number(raw.local_keep_days ?? 2),
@@ -862,6 +867,9 @@ export async function createBackupJob(payload: {
   name: string;
   backup_type: 'mysql' | 'directory';
   target: string;
+  compression?: string;
+  compression_level?: number;
+  exclude_patterns?: string;
   cron_expr: string;
   expected_by_hour: number;
   local_keep_days: number;
@@ -882,6 +890,9 @@ export async function updateBackupJob(
     name: string;
     backup_type: 'mysql' | 'directory';
     target: string;
+    compression?: string;
+    compression_level?: number;
+    exclude_patterns?: string;
     cron_expr: string;
     expected_by_hour: number;
     local_keep_days: number;

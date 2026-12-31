@@ -636,6 +636,9 @@ func (s *Server) handleUpdateBackupJob(c *gin.Context) {
 		Name              string  `json:"name" binding:"required"`
 		BackupType        string  `json:"backup_type" binding:"required"`
 		Target            string  `json:"target" binding:"required"`
+		Compression       string  `json:"compression"`
+		CompressionLevel  int     `json:"compression_level"`
+		ExcludePatterns   string  `json:"exclude_patterns"`
 		CronExpr          string  `json:"cron_expr"`
 		ExpectedByHour    int     `json:"expected_by_hour"`
 		LocalKeepDays     int     `json:"local_keep_days"`
@@ -652,6 +655,9 @@ func (s *Server) handleUpdateBackupJob(c *gin.Context) {
 		"name":                strings.TrimSpace(req.Name),
 		"backup_type":         strings.TrimSpace(req.BackupType),
 		"target":              strings.TrimSpace(req.Target),
+		"compression":         defaultStr(strings.TrimSpace(req.Compression), "tar.gz"),
+		"compression_level":   defaultInt(req.CompressionLevel, 6),
+		"exclude_patterns":    strings.TrimSpace(req.ExcludePatterns),
 		"cron_expr":           defaultStr(strings.TrimSpace(req.CronExpr), "0 3 * * *"),
 		"expected_by_hour":    defaultInt(req.ExpectedByHour, 5),
 		"local_keep_days":     defaultInt(req.LocalKeepDays, 2),

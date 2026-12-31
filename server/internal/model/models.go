@@ -218,7 +218,10 @@ type BackupJob struct {
 	StorageID         *uint      `gorm:"index" json:"storage_id"`
 	Name              string     `gorm:"size:100;not null" json:"name"`
 	BackupType        string     `gorm:"size:32;not null" json:"backup_type"` // mysql, directory, custom
-	Target            string     `gorm:"size:255;not null" json:"target"`     // db name or directory path
+	Target            string     `gorm:"size:512;not null" json:"target"`     // db name or file/directory paths (comma/newline separated)
+	Compression       string     `gorm:"size:16;default:tar.gz" json:"compression"` // tar.gz | zip | tar.xz | none
+	CompressionLevel  int        `gorm:"default:6" json:"compression_level"`        // 1 (fast) | 6 (standard) | 9 (max)
+	ExcludePatterns   string     `gorm:"size:512;default:''" json:"exclude_patterns"` // comma-separated exclude globs, e.g. node_modules,*.log
 	CronExpr          string     `gorm:"size:64;default:0 3 * * *" json:"cron_expr"`
 	ExpectedByHour    int        `gorm:"default:5" json:"expected_by_hour"` // alert if no success by 05:00
 	LocalKeepDays     int        `gorm:"default:2" json:"local_keep_days"`

@@ -101,6 +101,7 @@ export const BackupsPage: React.FC<BackupsPageProps> = ({
 }) => {
   const [runningIds, setRunningIds] = useState<number[]>([]);
   const [showPolicy, setShowPolicy] = useState(false);
+  const [showStoragePool, setShowStoragePool] = useState(false);
   const isDark = theme === 'dark';
 
   // Object Storage Pool state
@@ -140,6 +141,9 @@ export const BackupsPage: React.FC<BackupsPageProps> = ({
   const [jobStorageId, setJobStorageId] = useState<number>(0);
   const [jobType, setJobType] = useState<'mysql' | 'directory'>('mysql');
   const [jobTarget, setJobTarget] = useState('');
+  const [jobCompression, setJobCompression] = useState<'tar.gz' | 'zip' | 'tar.xz' | 'none'>('tar.gz');
+  const [jobCompressionLevel, setJobCompressionLevel] = useState<number>(6);
+  const [jobExcludePatterns, setJobExcludePatterns] = useState('');
   const [jobCron, setJobCron] = useState('0 3 * * *');
   const [jobExpectedHour, setJobExpectedHour] = useState(5);
   const [jobLocalKeepDays, setJobLocalKeepDays] = useState(2);
@@ -346,6 +350,9 @@ export const BackupsPage: React.FC<BackupsPageProps> = ({
     setJobStorageId(storages[0]?.id ?? 0);
     setJobType('mysql');
     setJobTarget('');
+    setJobCompression('tar.gz');
+    setJobCompressionLevel(6);
+    setJobExcludePatterns('');
     setJobCron('0 3 * * *');
     setJobExpectedHour(5);
     setJobLocalKeepDays(2);
@@ -362,6 +369,9 @@ export const BackupsPage: React.FC<BackupsPageProps> = ({
     setJobStorageId(job.storageId || storages[0]?.id || 0);
     setJobType(job.backupType === 'MySQL' ? 'mysql' : 'directory');
     setJobTarget(job.target);
+    setJobCompression(job.compression || 'tar.gz');
+    setJobCompressionLevel(job.compressionLevel || 6);
+    setJobExcludePatterns(job.excludePatterns || '');
     setJobCron(job.cronExpr || '0 3 * * *');
     setJobExpectedHour(parseInt((job.expectedBy || '05:00').split(':')[0], 10) || 5);
     setJobLocalKeepDays(job.localKeepDays ?? 2);
@@ -390,6 +400,9 @@ export const BackupsPage: React.FC<BackupsPageProps> = ({
         name: jobName.trim(),
         backup_type: jobType,
         target: jobTarget.trim(),
+        compression: jobCompression,
+        compression_level: jobCompressionLevel,
+        exclude_patterns: jobExcludePatterns.trim(),
         cron_expr: jobCron.trim() || '0 3 * * *',
         expected_by_hour: jobExpectedHour,
         local_keep_days: jobLocalKeepDays,
@@ -555,43 +568,79 @@ export const BackupsPage: React.FC<BackupsPageProps> = ({
         </div>
       )}
 
-      {/* 0. Object Storage Pool (Multi-Bucket + Anti-Ransomware Permission Audit) */}
+      {/* 0. Collapsible Object Storage Pool (Multi-Bucket + Anti-Ransomware Permission Audit) */}
       <section className="ops-card rounded-[10px] p-4 md:p-5">
-        <div className="flex flex-wrap items-center justify-between gap-2 border-b border-slate-200 pb-3 dark:border-slate-800">
-          <div className="flex items-center gap-2">
-            <Cloud className="h-4 w-4 text-sky-600 dark:text-cyan-400" />
-            <div>
-              <h3 className="text-sm font-semibold text-slate-900 dark:text-white">
-                对象存储池（支持配置多个云厂商存储桶）
-              </h3>
-              <p className="text-[11px] text-slate-500 dark:text-slate-400">
-                支持腾讯云 COS、阿里云 OSS、华为云 OBS、七牛云、Cloudflare R2、AWS S3 与自建 MinIO；测试连通性时将自动审计是否误授予「删除/编辑」权限。
-              </p>
+        <div className={`flex flex-wrap items-center justify-between gap-2 ${showStoragePool ? 'border-b border-slate-200 pb-3 dark:border-slate-800' : ''}`}>
+          <button
+            type="button"
+            onClick={() => setShowStoragePool((v) => !v)}
+            className="flex min-w-0 flex-1 items-center gap-2 text-left"
+          >
+            <Cloud className="h-4 w-4 shrink-0 text-sky-600 dark:text-cyan-400" />
+            <div className="min-w-0">
+              <div className="flex flex-wrap items-center gap-2">
+                <h3 className="text-sm font-semibold text-slate-900 dark:text-white">
+                  对象存储池（支持配置多个云厂商存储桶）
+                </h3>
+                <span className="rounded-full bg-slate-100 px-2 py-0.5 font-mono text-[10.5px] font-medium text-slate-600 dark:bg-slate-800 dark:text-slate-300">
+                  {storages.length} 个存储桶
+                </span>
+                {dangerousStorageCount > 0 ? (
+                  <span className="inline-flex items-center gap-1 rounded-full bg-rose-500/15 px-2 py-0.5 text-[10px] font-semibold text-rose-700 dark:text-rose-300">
+                    <ShieldAlert className="h-3 w-3" />
+                    {dangerousStorageCount} 个含删除权限
+                  </span>
+                ) : storages.length > 0 ? (
+                  <span className="inline-flex items-center gap-1 rounded-full bg-emerald-500/15 px-2 py-0.5 text-[10px] font-semibold text-emerald-700 dark:text-emerald-300">
+                    <ShieldCheck className="h-3 w-3" />
+                    防勒索基线正常
+                  </span>
+                ) : null}
+              </div>
+              {showStoragePool && (
+                <p className="mt-0.5 text-[11px] text-slate-500 dark:text-slate-400">
+                  支持腾讯云 COS、阿里云 OSS、华为云 OBS、七牛云、Cloudflare R2、AWS S3 与自建 MinIO；测试连通性时将自动审计是否误授予删除权限。
+                </p>
+              )}
             </div>
-          </div>
-          <div className="flex items-center gap-2">
-            <button
-              type="button"
-              disabled={loadingStorages || !isLiveMode}
-              onClick={() => void loadStorages()}
-              className="inline-flex items-center gap-1 rounded-lg border border-slate-300 px-2.5 py-1.5 text-xs text-slate-600 hover:bg-slate-100 disabled:opacity-50 dark:border-slate-700 dark:text-slate-300 dark:hover:bg-slate-800"
-            >
-              <RefreshCw className={`h-3.5 w-3.5 ${loadingStorages ? 'animate-spin' : ''}`} />
-              刷新
-            </button>
+          </button>
+          <div className="flex shrink-0 items-center gap-2">
+            {showStoragePool && (
+              <button
+                type="button"
+                disabled={loadingStorages || !isLiveMode}
+                onClick={() => void loadStorages()}
+                className="inline-flex items-center gap-1 rounded-lg border border-slate-300 px-2.5 py-1.5 text-xs text-slate-600 hover:bg-slate-100 disabled:opacity-50 dark:border-slate-700 dark:text-slate-300 dark:hover:bg-slate-800"
+              >
+                <RefreshCw className={`h-3.5 w-3.5 ${loadingStorages ? 'animate-spin' : ''}`} />
+                刷新
+              </button>
+            )}
             <button
               type="button"
               disabled={!isLiveMode}
-              onClick={openCreateStorageModal}
+              onClick={() => {
+                setShowStoragePool(true);
+                openCreateStorageModal();
+              }}
               className="btn-primary inline-flex items-center gap-1.5 rounded-lg px-3 py-1.5 text-xs font-semibold disabled:opacity-50"
             >
               <Plus className="h-3.5 w-3.5" />
               添加对象存储
             </button>
+            <button
+              type="button"
+              onClick={() => setShowStoragePool((v) => !v)}
+              title={showStoragePool ? '收起对象存储池' : '展开对象存储池'}
+              className="inline-flex items-center gap-1 rounded-lg border border-slate-300 px-2 py-1.5 text-xs text-slate-600 hover:bg-slate-100 dark:border-slate-700 dark:text-slate-300 dark:hover:bg-slate-800"
+            >
+              {showStoragePool ? <ChevronUp className="h-3.5 w-3.5" /> : <ChevronDown className="h-3.5 w-3.5" />}
+              {showStoragePool ? '收起' : '展开'}
+            </button>
           </div>
         </div>
 
-        {storages.length === 0 ? (
+        {showStoragePool && (storages.length === 0 ? (
           <div className="mt-4 rounded-lg border border-dashed border-slate-300 py-6 text-center text-xs text-slate-500 dark:border-slate-700 dark:text-slate-400">
             暂未配置对象存储桶。请先点击右上角「添加对象存储」，再创建备份任务并下拉绑定。
           </div>
@@ -735,7 +784,7 @@ export const BackupsPage: React.FC<BackupsPageProps> = ({
               );
             })}
           </div>
-        )}
+        ))}
       </section>
 
       {/* 1. Backup Job Header + Cards (Anomalies pinned first!) */}
@@ -793,6 +842,12 @@ export const BackupsPage: React.FC<BackupsPageProps> = ({
                     <p className="mt-1 break-all text-xs text-slate-500 dark:text-slate-400">
                       目标节点 <span className="font-mono text-slate-700 dark:text-slate-200">{displayNodeName}</span> · {job.backupType} ·{' '}
                       <span className="font-mono">{job.target}</span>
+                      {' · '}
+                      <span className="rounded bg-slate-200/70 px-1.5 py-0.5 font-mono text-[10px] text-slate-700 dark:bg-slate-800 dark:text-slate-300">
+                        {job.compression === 'none'
+                          ? '不压缩直传'
+                          : `${job.compression || 'tar.gz'} · L${job.compressionLevel || 6}`}
+                      </span>
                     </p>
                   </div>
 
@@ -1225,21 +1280,71 @@ export const BackupsPage: React.FC<BackupsPageProps> = ({
                     className="w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-slate-900 outline-none focus:border-sky-500 dark:border-slate-700 dark:bg-slate-900 dark:text-white"
                   >
                     <option value="mysql">MySQL 数据库 (mysqldump)</option>
-                    <option value="directory">目录 / 文件打包 (.tar.gz)</option>
+                    <option value="directory">文件 / 文件夹（支持多路径与压缩计划）</option>
                   </select>
                 </div>
                 <div>
                   <label className="mb-1 block text-slate-500 dark:text-slate-400">
-                    {jobType === 'mysql' ? '数据库名 *' : '目录绝对路径 *'}
+                    {jobType === 'mysql' ? '数据库名 *' : '文件 / 文件夹路径（多路径用逗号分隔）*'}
                   </label>
                   <input
                     value={jobTarget}
                     onChange={(e) => setJobTarget(e.target.value)}
                     required
-                    placeholder={jobType === 'mysql' ? '如：app_prod 或 --all-databases' : '如：/www/wwwroot/site'}
+                    placeholder={
+                      jobType === 'mysql'
+                        ? '如：app_prod 或 --all-databases'
+                        : '如：/www/wwwroot/site, /etc/nginx/conf.d, /data/app.db'
+                    }
                     className="w-full rounded-lg border border-slate-300 bg-white px-3 py-2 font-mono text-slate-900 outline-none focus:border-sky-500 dark:border-slate-700 dark:bg-slate-900 dark:text-white"
                   />
                 </div>
+              </div>
+
+              {/* Compression Plan */}
+              <div className="rounded-lg border border-slate-200 bg-slate-50/80 p-3 dark:border-slate-800 dark:bg-slate-900/60">
+                <div className="mb-2 font-semibold text-slate-700 dark:text-slate-200">压缩计划与排除规则</div>
+                <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-2">
+                  <div>
+                    <label className="mb-1 block text-[11px] text-slate-500 dark:text-slate-400">压缩格式</label>
+                    <select
+                      value={jobCompression}
+                      onChange={(e) => setJobCompression(e.target.value as 'tar.gz' | 'zip' | 'tar.xz' | 'none')}
+                      className="w-full rounded-md border border-slate-300 bg-white px-2.5 py-1.5 text-xs text-slate-900 outline-none focus:border-sky-500 dark:border-slate-700 dark:bg-slate-900 dark:text-white"
+                    >
+                      <option value="tar.gz">tar.gz（通用 gzip 压缩 · 推荐）</option>
+                      <option value="zip">zip（Windows 友好，可直接解压）</option>
+                      <option value="tar.xz">tar.xz（高压缩率，更省存储空间）</option>
+                      <option value="none">不压缩（单文件直传 / 仅打包 .tar）</option>
+                    </select>
+                  </div>
+                  <div>
+                    <label className="mb-1 block text-[11px] text-slate-500 dark:text-slate-400">压缩级别</label>
+                    <select
+                      disabled={jobCompression === 'none'}
+                      value={jobCompressionLevel}
+                      onChange={(e) => setJobCompressionLevel(Number(e.target.value))}
+                      className="w-full rounded-md border border-slate-300 bg-white px-2.5 py-1.5 text-xs text-slate-900 outline-none focus:border-sky-500 disabled:opacity-50 dark:border-slate-700 dark:bg-slate-900 dark:text-white"
+                    >
+                      <option value={1}>快速压缩 (-1 · 低 CPU 占用)</option>
+                      <option value={6}>标准压缩 (-6 · 均衡推荐)</option>
+                      <option value={9}>极限压缩 (-9 · 最小体积)</option>
+                    </select>
+                  </div>
+                </div>
+                {jobType === 'directory' && (
+                  <div className="mt-2.5">
+                    <label className="mb-1 block text-[11px] text-slate-500 dark:text-slate-400">
+                      排除规则（可选，逗号分隔，避免日志/依赖撑爆备份）
+                    </label>
+                    <input
+                      value={jobExcludePatterns}
+                      onChange={(e) => setJobExcludePatterns(e.target.value)}
+                      placeholder="例如：node_modules, *.log, .git, tmp"
+                      className="w-full rounded-md border border-slate-300 bg-white px-2.5 py-1.5 font-mono text-xs text-slate-900 outline-none focus:border-sky-500 dark:border-slate-700 dark:bg-slate-900 dark:text-white"
+                    />
+                  </div>
+                )}
               </div>
 
               <div>

@@ -2100,6 +2100,9 @@ func (s *Server) handleCreateBackupJob(c *gin.Context) {
 		Name              string  `json:"name" binding:"required"`
 		BackupType        string  `json:"backup_type" binding:"required"`
 		Target            string  `json:"target" binding:"required"`
+		Compression       string  `json:"compression"`
+		CompressionLevel  int     `json:"compression_level"`
+		ExcludePatterns   string  `json:"exclude_patterns"`
 		CronExpr          string  `json:"cron_expr"`
 		ExpectedByHour    int     `json:"expected_by_hour"`
 		LocalKeepDays     int     `json:"local_keep_days"`
@@ -2165,6 +2168,9 @@ func (s *Server) handleCreateBackupJob(c *gin.Context) {
 		Name:              strings.TrimSpace(req.Name),
 		BackupType:        strings.TrimSpace(req.BackupType),
 		Target:            strings.TrimSpace(req.Target),
+		Compression:       defaultStr(strings.TrimSpace(req.Compression), "tar.gz"),
+		CompressionLevel:  defaultInt(req.CompressionLevel, 6),
+		ExcludePatterns:   strings.TrimSpace(req.ExcludePatterns),
 		CronExpr:          defaultStr(req.CronExpr, "0 3 * * *"),
 		ExpectedByHour:    defaultInt(req.ExpectedByHour, 5),
 		LocalKeepDays:     defaultInt(req.LocalKeepDays, 2),
@@ -2244,9 +2250,12 @@ func (s *Server) dispatchBackupJob(job *model.BackupJob) (bool, string, string, 
 		JobID:         job.ID,
 		RunToken:      cmdID,
 		Name:          job.Name,
-		BackupType:    job.BackupType,
-		Target:        job.Target,
-		LocalKeepDays: job.LocalKeepDays,
+		BackupType:       job.BackupType,
+		Target:           job.Target,
+		Compression:      defaultStr(strings.TrimSpace(job.Compression), "tar.gz"),
+		CompressionLevel: defaultInt(job.CompressionLevel, 6),
+		ExcludePatterns:  strings.TrimSpace(job.ExcludePatterns),
+		LocalKeepDays:    job.LocalKeepDays,
 		Bucket:        bucket,
 		Endpoint:      endpoint,
 		Region:        region,
