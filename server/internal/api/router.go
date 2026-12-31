@@ -143,6 +143,7 @@ func (s *Server) Router() *gin.Engine {
 		authGroup.GET("/nodes", s.handleListNodes)
 		authGroup.GET("/nodes/self-host", s.handleGetSelfHostStatus)
 		authGroup.POST("/nodes/enroll-self", s.requireAdmin(), s.handleEnrollSelfHost)
+		authGroup.PUT("/nodes/reorder", s.requireAdmin(), s.handleReorderNodes)
 		authGroup.POST("/nodes", s.requireAdmin(), s.handleCreateNode)
 		authGroup.PUT("/nodes/:id", s.requireAdmin(), s.handleUpdateNode)
 		authGroup.POST("/nodes/:id/ssh-install", s.requireAdmin(), s.handleSSHInstallNodeAgent)
@@ -1236,12 +1237,35 @@ func (s *Server) handleOverview(c *gin.Context) {
 
 func (s *Server) handleListNodes(c *gin.Context) {
 	var nodes []model.Node
-	s.db.Order("id asc").Find(&nodes)
+	s.db.Order("sort_order asc, id asc").Find(&nodes)
 	// Strip node tokens from list responses (tokens are only shown once at creation)
 	for i := range nodes {
 		nodes[i].Token = ""
 	}
 	c.JSON(http.StatusOK, nodes)
+}
+
+func (s *Server) handleReorderNodes(c *gin.Context) {
+	var req struct {
+		NodeIDs []uint `json:"node_ids" binding:"required"`
+	}
+	if err := c.ShouldBindJSON(&req); err != nil || len(req.NodeIDs) == 0 {
+		c.JSON(http.StatusBadRequest, gin.H{"error": "请提供有效的节点排序列表"})
+		return
+	}
+	err := s.db.Transaction(func(tx *gorm.DB) error {
+		for idx, id := range req.NodeIDs {
+			if err := tx.Model(&model.Node{}).Where("id = ?", id).Update("sort_order", idx+1).Error; err != nil {
+				return err
+			}
+		}
+		return nil
+	})
+	if err != nil {
+		c.JSON(http.StatusInternalServerError, gin.H{"error": "保存节点排序失败"})
+		return
+	}
+	c.JSON(http.StatusOK, gin.H{"status": "ok", "count": len(req.NodeIDs)})
 }
 
 func (s *Server) handleCreateNode(c *gin.Context) {

@@ -1513,6 +1513,24 @@ export default function App() {
                 }}
                 onRotateNodeToken={handleRotateNodeToken}
                 onRevokeNodeToken={handleRevokeNodeToken}
+                onReorderNodes={async (orderedIds) => {
+                  setNodes((prev) => {
+                    const orderMap = new Map(orderedIds.map((id, i) => [id, i]));
+                    return [...prev].sort((a, b) => (orderMap.get(a.id) ?? 9999) - (orderMap.get(b.id) ?? 9999));
+                  });
+                  if (isLiveMode) {
+                    try {
+                      await apiFetch('/api/nodes/reorder', {
+                        method: 'PUT',
+                        body: JSON.stringify({ node_ids: orderedIds }),
+                      });
+                      showToast('已保存服务器主机排序');
+                    } catch (err) {
+                      showToast(err instanceof Error ? err.message : '保存排序失败');
+                      await refreshLiveClusterData();
+                    }
+                  }
+                }}
                 onUpdateFirewallMode={async (nodeId, mode, openPorts) => {
                   if (isLiveMode) {
                     try {

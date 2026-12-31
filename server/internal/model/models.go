@@ -41,6 +41,7 @@ type User struct {
 
 type Node struct {
 	ID            uint       `gorm:"primaryKey" json:"id"`
+	SortOrder     int        `gorm:"default:0;index" json:"sort_order"`
 	Name          string     `gorm:"size:100;not null" json:"name"`     // User-defined host alias
 	Hostname      string     `gorm:"size:128" json:"hostname"`          // Real OS hostname auto-reported by Agent
 	Provider      string     `gorm:"size:64;index" json:"provider"`     // tencent, aliyun, huawei, volcengine, baidu, other

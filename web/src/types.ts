@@ -19,6 +19,7 @@ export type CloudProvider = '腾讯云' | '阿里云' | '华为云' | '火山引
 
 export interface ServerNode {
   id: number;
+  sortOrder?: number;
   name: string;
   hostname?: string;
   provider: CloudProvider;

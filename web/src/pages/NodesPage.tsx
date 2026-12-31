@@ -7,6 +7,7 @@ import {
   Cpu,
   Edit3,
   Globe,
+  GripVertical,
   HardDrive,
   HelpCircle,
   KeyRound,
@@ -119,6 +120,7 @@ interface NodesPageProps {
   ) => Promise<{ ok: boolean; output: string; cwd: string; exit_code: number; channel?: string; error?: string }>;
   onRotateNodeToken?: (nodeId: number) => Promise<NodeActionResult>;
   onRevokeNodeToken?: (nodeId: number) => Promise<{ ok: boolean; error?: string }>;
+  onReorderNodes?: (orderedNodeIds: number[]) => Promise<void> | void;
   onUpdateFirewallMode?: (
     nodeId: number,
     mode: 'monitor' | 'partial' | 'full',
@@ -146,6 +148,7 @@ export const NodesPage: React.FC<NodesPageProps> = ({
   onExecTerminal,
   onRotateNodeToken,
   onRevokeNodeToken,
+  onReorderNodes,
   onUpdateFirewallMode,
   onUpdateProtectedPorts,
   onRefreshNodes,
@@ -153,6 +156,49 @@ export const NodesPage: React.FC<NodesPageProps> = ({
   const [fwModeBusy, setFwModeBusy] = useState(false);
   const [fwOpenPortsDraft, setFwOpenPortsDraft] = useState('80,443');
   const [showTopology, setShowTopology] = useState(false);
+  const [draggingNodeId, setDraggingNodeId] = useState<number | null>(null);
+  const [dragOverNodeId, setDragOverNodeId] = useState<number | null>(null);
+  const [inlineEditNodeId, setInlineEditNodeId] = useState<number | null>(null);
+  const [inlineEditName, setInlineEditName] = useState('');
+  const [inlineSaving, setInlineSaving] = useState(false);
+
+  const commitInlineNameEdit = async (node: ServerNode) => {
+    const trimmed = inlineEditName.trim();
+    setInlineEditNodeId(null);
+    if (!trimmed || trimmed === node.name || !onUpdateNode || inlineSaving) return;
+    setInlineSaving(true);
+    try {
+      await onUpdateNode(node.id, {
+        name: trimmed,
+        provider: node.provider,
+        region: node.region,
+        role_tag: node.roleTag,
+        public_ip: node.publicIp,
+        ssh_port: node.sshPort,
+      });
+    } finally {
+      setInlineSaving(false);
+    }
+  };
+
+  const handleDropOnNode = (targetId: number) => {
+    if (draggingNodeId === null || draggingNodeId === targetId || !onReorderNodes) {
+      setDraggingNodeId(null);
+      setDragOverNodeId(null);
+      return;
+    }
+    const ids = nodes.map((n) => n.id);
+    const fromIdx = ids.indexOf(draggingNodeId);
+    const toIdx = ids.indexOf(targetId);
+    if (fromIdx !== -1 && toIdx !== -1) {
+      const next = [...ids];
+      const [moved] = next.splice(fromIdx, 1);
+      next.splice(toIdx, 0, moved);
+      void onReorderNodes(next);
+    }
+    setDraggingNodeId(null);
+    setDragOverNodeId(null);
+  };
   const [providerFilter, setProviderFilter] = useState<'全部' | CloudProvider>('全部');
   const [selectedId, setSelectedId] = useState<number>(initialSelectedId ?? nodes[0]?.id ?? 0);
 
@@ -796,19 +842,67 @@ export const NodesPage: React.FC<NodesPageProps> = ({
           )}
           {filtered.map((node) => {
             const isSelected = selectedNode?.id === node.id;
+            const isDragging = draggingNodeId === node.id;
+            const isDragOver = dragOverNodeId === node.id && draggingNodeId !== node.id;
             const badge = statusBadge(node.status);
             return (
               <div
                 key={node.id}
-                onClick={() => setSelectedId(node.id)}
+                draggable={Boolean(onReorderNodes) && inlineEditNodeId !== node.id}
+                onDragStart={(e) => {
+                  setDraggingNodeId(node.id);
+                  e.dataTransfer.effectAllowed = 'move';
+                  e.dataTransfer.setData('text/plain', String(node.id));
+                }}
+                onDragOver={(e) => {
+                  if (draggingNodeId === null) return;
+                  e.preventDefault();
+                  e.dataTransfer.dropEffect = 'move';
+                  if (dragOverNodeId !== node.id) setDragOverNodeId(node.id);
+                }}
+                onDragLeave={() => {
+                  if (dragOverNodeId === node.id) setDragOverNodeId(null);
+                }}
+                onDrop={(e) => {
+                  e.preventDefault();
+                  handleDropOnNode(node.id);
+                }}
+                onDragEnd={() => {
+                  setDraggingNodeId(null);
+                  setDragOverNodeId(null);
+                }}
+                onClick={() => {
+                  if (inlineEditNodeId === node.id) return;
+                  if (isSelected && onUpdateNode) {
+                    openEditModal(node);
+                  } else {
+                    setSelectedId(node.id);
+                  }
+                }}
+                onDoubleClick={() => {
+                  if (onUpdateNode) openEditModal(node);
+                }}
                 className={`ops-card cursor-pointer rounded-[10px] p-4 transition-all ${
-                  isSelected
-                    ? 'border-l-4 border-l-sky-500 ring-1 ring-sky-500/30 dark:border-l-cyan-400 dark:ring-cyan-500/30'
-                    : 'ops-card-hover'
+                  isDragging
+                    ? 'scale-[0.99] opacity-55 ring-2 ring-sky-400/50'
+                    : isDragOver
+                      ? 'ring-2 ring-sky-500 dark:ring-cyan-400'
+                      : isSelected
+                        ? 'border-l-4 border-l-sky-500 ring-1 ring-sky-500/30 dark:border-l-cyan-400 dark:ring-cyan-500/30'
+                        : 'ops-card-hover'
                 }`}
               >
                 <div className="flex items-start justify-between gap-3">
-                  <div className="flex min-w-0 items-start gap-3">
+                  <div className="flex min-w-0 items-start gap-2.5">
+                    {onReorderNodes && (
+                      <div
+                        title="按住拖拽调整主机排序"
+                        onClick={(e) => e.stopPropagation()}
+                        className="mt-2 shrink-0 cursor-grab text-slate-300 transition hover:text-slate-500 active:cursor-grabbing dark:text-slate-600 dark:hover:text-slate-300"
+                      >
+                        <GripVertical className="h-4 w-4" />
+                      </div>
+                    )}
                     <div
                       className={`mt-0.5 flex h-9 w-9 shrink-0 items-center justify-center rounded-lg ${
                         node.status === 'warning'
@@ -822,9 +916,41 @@ export const NodesPage: React.FC<NodesPageProps> = ({
                     </div>
                     <div className="min-w-0">
                       <div className="flex flex-wrap items-center gap-1.5">
-                        <span className="break-all font-mono text-sm font-semibold text-slate-900 dark:text-white">
-                          {node.name}
-                        </span>
+                        {inlineEditNodeId === node.id ? (
+                          <input
+                            autoFocus
+                            value={inlineEditName}
+                            onClick={(e) => e.stopPropagation()}
+                            onChange={(e) => setInlineEditName(e.target.value)}
+                            onBlur={() => void commitInlineNameEdit(node)}
+                            onKeyDown={(e) => {
+                              if (e.key === 'Enter') {
+                                e.preventDefault();
+                                void commitInlineNameEdit(node);
+                              } else if (e.key === 'Escape') {
+                                setInlineEditNodeId(null);
+                              }
+                            }}
+                            className="w-40 rounded-md border border-sky-500 bg-white px-2 py-0.5 font-mono text-sm font-semibold text-slate-900 outline-none ring-2 ring-sky-500/20 dark:bg-slate-900 dark:text-white"
+                          />
+                        ) : (
+                          <span
+                            title="点击直接快速修改主机别名；再次点击卡片编辑完整信息"
+                            onClick={(e) => {
+                              if (!onUpdateNode) return;
+                              e.stopPropagation();
+                              setSelectedId(node.id);
+                              setInlineEditNodeId(node.id);
+                              setInlineEditName(node.name);
+                            }}
+                            className="group/name inline-flex items-center gap-1 break-all rounded px-0.5 font-mono text-sm font-semibold text-slate-900 transition hover:bg-sky-500/10 hover:text-sky-700 dark:text-white dark:hover:text-cyan-300"
+                          >
+                            {node.name}
+                            {onUpdateNode && (
+                              <Edit3 className="h-3 w-3 opacity-0 transition group-hover/name:opacity-70" />
+                            )}
+                          </span>
+                        )}
                         <span className={`rounded-lg px-1.5 py-0.5 text-[11px] font-medium ${providerBadgeClass(node.provider)}`}>
                           {node.region ? `${node.provider} · ${node.region}` : node.provider}
                         </span>
