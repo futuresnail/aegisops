@@ -198,6 +198,7 @@ export const NodesPage: React.FC<NodesPageProps> = ({
   const [gateServiceMap, setGateServiceMap] = useState<Record<string, string>>({});
   const [gateMsg, setGateMsg] = useState<{ type: 'ok' | 'err'; text: string } | null>(null);
   const [wssUpgradingId, setWssUpgradingId] = useState<number | null>(null);
+  const [showSiteProtect, setShowSiteProtect] = useState(false);
   const [showAdvancedNodeOps, setShowAdvancedNodeOps] = useState(false);
 
   const handleWSSUpgradeNode = async (nodeId: number) => {
@@ -873,29 +874,49 @@ export const NodesPage: React.FC<NodesPageProps> = ({
                 </div>
               )}
 
-              {/* One-Click Website Access Protection (Auto-discovered Nginx sites) */}
+              {/* Collapsible One-Click Website Access Protection (Auto-discovered Nginx sites) */}
               {onToggleNginxGate && (() => {
                 const isAgentLatest = Boolean(
                   centerVersion && selectedNode.agentVersion && selectedNode.agentVersion === centerVersion,
                 );
+                const siteCount = selectedNode.nginxSites?.length ?? 0;
+                const enabledCount = selectedNode.nginxSites?.filter((s) => s.enabled).length ?? 0;
                 return (
-                <div className="mt-4 rounded-lg border border-slate-200 bg-slate-50/80 p-3 dark:border-slate-800 dark:bg-slate-950/60">
-                  <div className="flex items-center justify-between gap-2">
-                    <span className="inline-flex items-center gap-1.5 text-xs font-semibold text-slate-800 dark:text-slate-100">
-                      <Shield className="h-3.5 w-3.5 text-sky-500 dark:text-cyan-400" />
-                      网站访问保护（一键开关）
+                <div className="mt-4 rounded-lg border border-slate-200 bg-slate-50/80 dark:border-slate-800 dark:bg-slate-950/60">
+                  <button
+                    type="button"
+                    onClick={() => setShowSiteProtect((v) => !v)}
+                    className="flex w-full items-center justify-between gap-2 px-3 py-2.5 text-left"
+                  >
+                    <span className="inline-flex min-w-0 items-center gap-1.5 text-xs font-semibold text-slate-800 dark:text-slate-100">
+                      <Shield className="h-3.5 w-3.5 shrink-0 text-sky-500 dark:text-cyan-400" />
+                      <span className="truncate">网站访问保护（一键开关）</span>
+                      {siteCount > 0 && (
+                        <span className="shrink-0 rounded bg-sky-500/15 px-1.5 py-0.5 font-mono text-[10px] font-medium text-sky-700 dark:text-cyan-300">
+                          {enabledCount}/{siteCount}
+                        </span>
+                      )}
                     </span>
-                    {selectedNode.controlChannel === 'ws' && isAgentLatest ? (
-                      <span className="rounded bg-emerald-500/15 px-1.5 py-0.5 text-[10px] font-medium text-emerald-700 dark:text-emerald-300">
-                        已与中心端一致 ({selectedNode.agentVersion})
-                      </span>
-                    ) : (
-                      <span className="rounded bg-sky-500/15 px-1.5 py-0.5 text-[10px] font-medium text-sky-700 dark:text-cyan-300">
-                        自动备份 · 失败回滚
-                      </span>
-                    )}
-                  </div>
-                  <p className="mt-1 text-[11px] text-slate-500 dark:text-slate-400">
+                    <span className="flex shrink-0 items-center gap-1.5">
+                      {selectedNode.controlChannel === 'ws' && isAgentLatest ? (
+                        <span className="rounded bg-emerald-500/15 px-1.5 py-0.5 text-[10px] font-medium text-emerald-700 dark:text-emerald-300">
+                          已是最新 ({selectedNode.agentVersion})
+                        </span>
+                      ) : selectedNode.controlChannel === 'ws' ? (
+                        <span className="rounded bg-amber-500/15 px-1.5 py-0.5 text-[10px] font-medium text-amber-700 dark:text-amber-300">
+                          可升级 {centerVersion}
+                        </span>
+                      ) : null}
+                      {showSiteProtect ? (
+                        <ChevronUp className="h-3.5 w-3.5 text-slate-400" />
+                      ) : (
+                        <ChevronDown className="h-3.5 w-3.5 text-slate-400" />
+                      )}
+                    </span>
+                  </button>
+                  {showSiteProtect && (
+                  <div className="border-t border-slate-200/80 px-3 pb-3 pt-2.5 dark:border-slate-800">
+                  <p className="text-[11px] text-slate-500 dark:text-slate-400">
                     自动识别本机宝塔 / Nginx 网站；开启后仅允许已放行 IP 访问，其他人无法打开且自动记录拦截日志。
                   </p>
                   {selectedNode.nginxSites && selectedNode.nginxSites.length > 0 ? (
@@ -983,6 +1004,8 @@ export const NodesPage: React.FC<NodesPageProps> = ({
                     >
                       {gateMsg.text}
                     </div>
+                  )}
+                  </div>
                   )}
                 </div>
                 );
