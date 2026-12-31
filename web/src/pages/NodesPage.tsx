@@ -136,7 +136,7 @@ interface NodesPageProps {
 export const NodesPage: React.FC<NodesPageProps> = ({
   theme,
   isLiveMode = false,
-  centerVersion = 'v0.1.4',
+  centerVersion = 'v0.1.5',
   siteName = 'AegisOps 海滩云卫',
   clientIp = '',
   nodes,
@@ -1028,9 +1028,43 @@ export const NodesPage: React.FC<NodesPageProps> = ({
 
                 {/* Resource Bars */}
                 <div className="mt-3.5 grid grid-cols-3 gap-2.5">
-                  <MetricBar icon={<Cpu className="h-3 w-3" />} label="CPU" value={node.cpuUsage} />
-                  <MetricBar icon={<MemoryStick className="h-3 w-3" />} label="内存" value={node.memUsage} />
-                  <MetricBar icon={<HardDrive className="h-3 w-3" />} label="磁盘" value={node.diskUsage} />
+                  <MetricBar
+                    icon={<Cpu className="h-3 w-3" />}
+                    label="CPU"
+                    spec={node.cpuCores ? `${node.cpuCores}核` : undefined}
+                    title={node.cpuCores ? `CPU 核心数：${node.cpuCores} 核` : undefined}
+                    value={node.cpuUsage}
+                  />
+                  <MetricBar
+                    icon={<MemoryStick className="h-3 w-3" />}
+                    label="内存"
+                    spec={
+                      node.memTotalMb
+                        ? node.memTotalMb >= 1024
+                          ? `${Math.max(1, Math.round(node.memTotalMb / 1024))}G`
+                          : `${node.memTotalMb}M`
+                        : undefined
+                    }
+                    title={
+                      node.memTotalMb
+                        ? `总内存：${(node.memTotalMb / 1024).toFixed(1)} GB (${node.memTotalMb} MB)`
+                        : undefined
+                    }
+                    value={node.memUsage}
+                  />
+                  <MetricBar
+                    icon={<HardDrive className="h-3 w-3" />}
+                    label="磁盘"
+                    spec={
+                      node.diskTotalGb
+                        ? node.diskTotalGb >= 1024
+                          ? `${(node.diskTotalGb / 1024).toFixed(1)}T`
+                          : `${Math.round(node.diskTotalGb)}G`
+                        : undefined
+                    }
+                    title={node.diskTotalGb ? `根分区总容量：${node.diskTotalGb.toFixed(1)} GB` : undefined}
+                    value={node.diskUsage}
+                  />
                 </div>
 
                 {/* Services (only actual listening ports reported by Agent) */}
@@ -2501,20 +2535,27 @@ const NodeDetailContent: React.FC<{
   );
 };
 
-const MetricBar: React.FC<{ icon: React.ReactNode; label: string; value: number }> = ({
+const MetricBar: React.FC<{ icon: React.ReactNode; label: string; spec?: string; title?: string; value: number }> = ({
   icon,
   label,
+  spec,
+  title,
   value,
 }) => {
   const color = value >= 80 ? 'bg-rose-500' : value >= 65 ? 'bg-amber-500' : 'bg-sky-500 dark:bg-cyan-400';
   return (
-    <div className="rounded-lg bg-slate-100/80 p-2 dark:bg-slate-900/70">
-      <div className="flex items-center justify-between text-[11px]">
-        <span className="flex items-center gap-1 text-slate-500 dark:text-slate-400">
+    <div title={title} className="rounded-lg bg-slate-100/80 p-2 dark:bg-slate-900/70">
+      <div className="flex items-center justify-between gap-1 text-[11px]">
+        <span className="flex min-w-0 items-center gap-1 truncate text-slate-500 dark:text-slate-400">
           {icon}
-          {label}
+          <span className="truncate">
+            {label}
+            {spec ? (
+              <span className="ml-0.5 font-mono text-[10px] text-slate-400 dark:text-slate-500">· {spec}</span>
+            ) : null}
+          </span>
         </span>
-        <span className="font-mono font-semibold text-slate-800 dark:text-slate-200 tabular-nums">{value}%</span>
+        <span className="shrink-0 font-mono font-semibold text-slate-800 dark:text-slate-200 tabular-nums">{value}%</span>
       </div>
       <div className="mt-1.5 h-1.5 w-full overflow-hidden rounded-full bg-slate-200 dark:bg-slate-800">
         <div className={`h-full rounded-full transition-all ${color}`} style={{ width: `${Math.min(value, 100)}%` }} />

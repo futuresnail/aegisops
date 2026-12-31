@@ -26,6 +26,9 @@ type MetricsPayload struct {
 	Hostname       string  `json:"hostname"`
 	OSInfo         string  `json:"os_info"`
 	AgentVersion   string  `json:"agent_version"`
+	CPUCores       int     `json:"cpu_cores"`
+	MemTotalMB     uint64  `json:"mem_total_mb"`
+	DiskTotalGB    float64 `json:"disk_total_gb"`
 	CPUUsage       float64 `json:"cpu_usage"`
 	MemUsage       float64 `json:"mem_usage"`
 	DiskUsage      float64 `json:"disk_usage"`
@@ -85,13 +88,19 @@ func (c *Collector) Collect() MetricsPayload {
 	nginxJSON, _ := json.Marshal(nginxSites)
 	hostname, _ := os.Hostname()
 
+	memPct, memTotalMB := readMemStats()
+	diskPct, diskTotalGB := readDiskStats()
+
 	return MetricsPayload{
 		Hostname:       strings.TrimSpace(hostname),
 		OSInfo:         runtime.GOOS + "/" + runtime.GOARCH,
-		AgentVersion:   "v0.1.4",
+		AgentVersion:   "v0.1.5",
+		CPUCores:       runtime.NumCPU(),
+		MemTotalMB:     memTotalMB,
+		DiskTotalGB:    diskTotalGB,
 		CPUUsage:       round1(cpuPct),
-		MemUsage:       round1(readMemUsage()),
-		DiskUsage:      round1(readDiskUsage()),
+		MemUsage:       round1(memPct),
+		DiskUsage:      round1(diskPct),
 		Load1:          round1(readLoad1()),
 		NetInKBps:      round1(inKBps),
 		NetOutKBps:     round1(outKBps),
@@ -284,10 +293,10 @@ func readProcStat() (idle, total uint64) {
 	return idle, total
 }
 
-func readMemUsage() float64 {
+func readMemStats() (float64, uint64) {
 	f, err := os.Open("/proc/meminfo")
 	if err != nil {
-		return 0
+		return 0, 0
 	}
 	defer f.Close()
 	var total, avail uint64
@@ -306,9 +315,9 @@ func readMemUsage() float64 {
 		}
 	}
 	if total == 0 {
-		return 0
+		return 0, 0
 	}
-	return float64(total-avail) / float64(total) * 100
+	return float64(total-avail) / float64(total) * 100, total / 1024
 }
 
 func readLoad1() float64 {
@@ -361,22 +370,24 @@ func readProcNetDev() (rx, tx uint64) {
 	return rx, tx
 }
 
-func readDiskUsage() float64 {
-	out, err := exec.Command("df", "-P", "/").Output()
+func readDiskStats() (float64, float64) {
+	out, err := exec.Command("df", "-Pk", "/").Output()
 	if err != nil {
-		return 0
+		return 0, 0
 	}
 	lines := strings.Split(strings.TrimSpace(string(out)), "\n")
 	if len(lines) < 2 {
-		return 0
+		return 0, 0
 	}
 	fields := strings.Fields(lines[1])
 	if len(fields) < 5 {
-		return 0
+		return 0, 0
 	}
+	totalKB, _ := strconv.ParseFloat(fields[1], 64)
+	totalGB := round1(totalKB / 1024.0 / 1024.0)
 	pctStr := strings.TrimSuffix(fields[4], "%")
 	v, _ := strconv.ParseFloat(pctStr, 64)
-	return v
+	return v, totalGB
 }
 
 func round1(v float64) float64 {

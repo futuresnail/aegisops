@@ -2314,10 +2314,13 @@ type agentMetricsPayload struct {
 	BootID        string  `json:"boot_id"`
 	Seq           uint64  `json:"seq"`
 	RecordedAt    int64   `json:"recorded_at"` // optional Unix timestamp for offline buffered replay
-	Hostname      string  `json:"hostname"`
-	OSInfo        string  `json:"os_info"`
-	AgentVersion  string  `json:"agent_version"`
-	CPUUsage      float64 `json:"cpu_usage"`
+	Hostname       string  `json:"hostname"`
+	OSInfo         string  `json:"os_info"`
+	AgentVersion   string  `json:"agent_version"`
+	CPUCores       int     `json:"cpu_cores"`
+	MemTotalMB     uint64  `json:"mem_total_mb"`
+	DiskTotalGB    float64 `json:"disk_total_gb"`
+	CPUUsage       float64 `json:"cpu_usage"`
 	MemUsage      float64 `json:"mem_usage"`
 	DiskUsage     float64 `json:"disk_usage"`
 	Load1         float64 `json:"load_1"`
@@ -2389,6 +2392,18 @@ func (s *Server) ingestNodeMetrics(node *model.Node, req agentMetricsPayload) er
 				ServicesJSON:  req.ServicesJSON,
 				LastSeenAt:    &now,
 				LastMetricAt:  &sampleTime,
+			}
+			if req.CPUCores > 0 {
+				updateObj.CPUCores = req.CPUCores
+				updateCols = append(updateCols, "CPUCores")
+			}
+			if req.MemTotalMB > 0 {
+				updateObj.MemTotalMB = req.MemTotalMB
+				updateCols = append(updateCols, "MemTotalMB")
+			}
+			if req.DiskTotalGB > 0 {
+				updateObj.DiskTotalGB = req.DiskTotalGB
+				updateCols = append(updateCols, "DiskTotalGB")
 			}
 			if hn := strings.TrimSpace(req.Hostname); hn != "" {
 				updateObj.Hostname = hn

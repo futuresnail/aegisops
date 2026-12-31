@@ -44,6 +44,9 @@ export interface ServerNode {
   lastHeartbeatAt?: string;
   reconnectCount?: number;
   rttMs?: number;
+  cpuCores?: number;
+  memTotalMb?: number;
+  diskTotalGb?: number;
   cpuUsage: number;
   memUsage: number;
   diskUsage: number;

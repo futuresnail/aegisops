@@ -67,6 +67,9 @@ type MetricsEnvelope struct {
 	Hostname       string  `json:"hostname"`
 	OSInfo         string  `json:"os_info"`
 	AgentVersion   string  `json:"agent_version"`
+	CPUCores       int     `json:"cpu_cores"`
+	MemTotalMB     uint64  `json:"mem_total_mb"`
+	DiskTotalGB    float64 `json:"disk_total_gb"`
 	CPUUsage       float64 `json:"cpu_usage"`
 	MemUsage       float64 `json:"mem_usage"`
 	DiskUsage      float64 `json:"disk_usage"`
@@ -505,7 +508,7 @@ func exchangeRegisterToken(cfg *config.Config, tlsCfg *tls.Config, regToken stri
 	payload, _ := json.Marshal(map[string]string{
 		"register_token": regToken,
 		"os_info":        fmt.Sprintf("%s/%s", runtime.GOOS, runtime.GOARCH),
-		"agent_version":  "v0.1.4",
+		"agent_version":  "v0.1.5",
 	})
 	req, err := http.NewRequest(http.MethodPost, cfg.ServerURL+"/api/agent/register", bytes.NewReader(payload))
 	if err != nil {
@@ -1052,6 +1055,9 @@ func reportMetricsLoop(cfg *config.Config, t *AgentTransport, buf *OfflineMetric
 			Hostname:       m.Hostname,
 			OSInfo:         m.OSInfo,
 			AgentVersion:   m.AgentVersion,
+			CPUCores:       m.CPUCores,
+			MemTotalMB:     m.MemTotalMB,
+			DiskTotalGB:    m.DiskTotalGB,
 			CPUUsage:       m.CPUUsage,
 			MemUsage:       m.MemUsage,
 			DiskUsage:      m.DiskUsage,

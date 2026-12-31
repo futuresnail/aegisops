@@ -26,7 +26,7 @@ const QUICK_COMMANDS = [
 
 export const WebSSHTerminalModal: React.FC<WebSSHTerminalModalProps> = ({
   node,
-  centerVersion = 'v0.1.4',
+  centerVersion = 'v0.1.5',
   isLiveMode = true,
   onUpgradeNodeWSS,
   onClose,

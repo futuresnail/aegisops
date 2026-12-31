@@ -1182,7 +1182,7 @@ export default function App() {
                       // fallback to cached current version toast
                     }
                   }
-                  showToast(`当前已是最新版本（${versionInfo?.current_version || 'v0.1.4'}）`);
+                  showToast(`当前已是最新版本（${versionInfo?.current_version || 'v0.1.5'}）`);
                 }}
                 className="flex min-w-0 flex-1 items-center justify-between rounded-md px-1.5 py-1 text-[11px] transition hover:bg-slate-200/60 dark:hover:bg-slate-800/70"
                 title={
@@ -1193,7 +1193,7 @@ export default function App() {
               >
                 <span className="flex items-center gap-1.5 font-mono text-slate-500 dark:text-slate-400">
                   <ArrowUpCircle className="h-3.5 w-3.5 text-sky-500 dark:text-cyan-400" />
-                  <span>{versionInfo?.current_version || 'v0.1.4'}</span>
+                  <span>{versionInfo?.current_version || 'v0.1.5'}</span>
                 </span>
                 {versionInfo?.has_update ? (
                   <span className="inline-flex items-center gap-1 rounded-full bg-rose-500/15 px-1.5 py-0.5 text-[10px] font-semibold text-rose-600 dark:text-rose-300">
@@ -1361,7 +1361,7 @@ export default function App() {
               <NodesPage
                 theme={theme}
                 isLiveMode={isLiveMode}
-                centerVersion={versionInfo?.current_version || 'v0.1.4'}
+                centerVersion={versionInfo?.current_version || 'v0.1.5'}
                 siteName={branding.site_name}
                 clientIp={clientIp}
                 nodes={nodes}

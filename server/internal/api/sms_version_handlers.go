@@ -332,7 +332,7 @@ func compareSemver(latest, current string) bool {
 }
 
 func (s *Server) handleCheckLatestVersion(c *gin.Context) {
-	currentVer := defaultStr(s.cfg.CenterVersion, "v0.1.4")
+	currentVer := defaultStr(s.cfg.CenterVersion, "v0.1.5")
 	force := c.Query("force") == "1"
 
 	globalVersionCache.mu.Lock()

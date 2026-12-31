@@ -60,6 +60,9 @@ type Node struct {
 	Status             string     `gorm:"size:24;default:offline;index" json:"status"` // online, offline, warning
 	ControlChannel     string     `gorm:"size:24;default:offline" json:"control_channel"` // ws, https_poll, offline
 	ControlConnected   bool       `gorm:"default:false" json:"control_connected"`
+	CPUCores           int        `gorm:"default:0" json:"cpu_cores"`
+	MemTotalMB         uint64     `gorm:"default:0" json:"mem_total_mb"`
+	DiskTotalGB        float64    `gorm:"default:0" json:"disk_total_gb"`
 	CPUUsage           float64    `json:"cpu_usage"`
 	MemUsage           float64    `json:"mem_usage"`
 	DiskUsage          float64    `json:"disk_usage"`
