@@ -103,8 +103,41 @@ export interface AccessInvite {
   createdAt: string;
 }
 
+export interface BackupStorageItem {
+  id: number;
+  name: string;
+  provider: string;
+  bucket: string;
+  endpoint: string;
+  region: string;
+  prefix: string;
+  access_key_masked?: string;
+  last_test_status: 'untested' | 'ok_safe' | 'ok_dangerous' | 'failed';
+  last_test_message?: string;
+  write_only_verified: boolean;
+  can_delete: boolean;
+  can_overwrite: boolean;
+  last_tested_at?: string | null;
+}
+
+export interface StorageTestResult {
+  ok: boolean;
+  status: 'ok_safe' | 'ok_dangerous' | 'failed';
+  can_write: boolean;
+  can_read: boolean;
+  can_overwrite: boolean;
+  can_delete: boolean;
+  write_only_verified: boolean;
+  dangerous_warning?: string;
+  message: string;
+  probe_key?: string;
+  duration_ms: number;
+}
+
 export interface BackupJob {
   id: number;
+  nodeId?: number;
+  storageId?: number | null;
   nodeName: string;
   provider: CloudProvider;
   name: string;
@@ -113,6 +146,9 @@ export interface BackupJob {
   target: string;
   cronExpr: string;
   expectedBy: string;
+  localKeepDays?: number;
+  prefix?: string;
+  sizeDropThreshold?: number;
   bucket: string;
   writeOnlyVerified: boolean;
   wormEnabled: boolean;

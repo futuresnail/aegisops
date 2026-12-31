@@ -1,29 +1,378 @@
-import React, { useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 import {
   AlertTriangle,
   CheckCircle2,
   ChevronDown,
   ChevronUp,
+  Cloud,
   DatabaseBackup,
+  Edit3,
   History,
   Lock,
   Play,
+  Plus,
+  RefreshCw,
+  ShieldAlert,
   ShieldCheck,
+  Trash2,
+  X,
 } from 'lucide-react';
 import type { EChartsCoreOption } from 'echarts/core';
 import { EChartBox } from '../components/EChartBox';
-import { BackupJob, ThemeMode } from '../types';
+import {
+  createBackupJob,
+  createBackupStorage,
+  deleteBackupJob,
+  deleteBackupStorage,
+  fetchBackupStorages,
+  testBackupStorage,
+  testBackupStorageDraft,
+  updateBackupJob,
+  updateBackupStorage,
+} from '../lib/apiClient';
+import { BackupJob, BackupStorageItem, ServerNode, StorageTestResult, ThemeMode } from '../types';
 
 interface BackupsPageProps {
   theme: ThemeMode;
   jobs: BackupJob[];
+  nodes?: ServerNode[];
+  isLiveMode?: boolean;
   onTriggerBackup: (id: number) => void;
+  onRefreshJobs?: () => Promise<void> | void;
 }
 
-export const BackupsPage: React.FC<BackupsPageProps> = ({ theme, jobs, onTriggerBackup }) => {
+const STORAGE_PROVIDERS: Array<{ value: string; label: string; endpointHint: string; regionHint: string }> = [
+  {
+    value: 'tencent_cos',
+    label: '腾讯云 COS',
+    endpointHint: 'https://<bucket>-<appid>.cos.ap-beijing.myqcloud.com',
+    regionHint: 'ap-beijing',
+  },
+  {
+    value: 'aliyun_oss',
+    label: '阿里云 OSS',
+    endpointHint: 'https://<bucket>.oss-cn-beijing.aliyuncs.com',
+    regionHint: 'cn-beijing',
+  },
+  {
+    value: 'huawei_obs',
+    label: '华为云 OBS',
+    endpointHint: 'https://<bucket>.obs.cn-north-4.myhuaweicloud.com',
+    regionHint: 'cn-north-4',
+  },
+  {
+    value: 'qiniu_kodo',
+    label: '七牛云 Kodo (S3)',
+    endpointHint: 'https://s3-cn-east-1.qiniucs.com',
+    regionHint: 'cn-east-1',
+  },
+  {
+    value: 'cloudflare_r2',
+    label: 'Cloudflare R2',
+    endpointHint: 'https://<account_id>.r2.cloudflarestorage.com',
+    regionHint: 'auto',
+  },
+  {
+    value: 'aws_s3',
+    label: 'AWS S3',
+    endpointHint: 'https://<bucket>.s3.ap-southeast-1.amazonaws.com',
+    regionHint: 'ap-southeast-1',
+  },
+  {
+    value: 'minio',
+    label: '自建 MinIO / 兼容 S3',
+    endpointHint: 'https://s3.example.com:9000',
+    regionHint: 'us-east-1',
+  },
+];
+
+function providerLabel(val: string): string {
+  return STORAGE_PROVIDERS.find((p) => p.value === val)?.label || val || '兼容 S3';
+}
+
+export const BackupsPage: React.FC<BackupsPageProps> = ({
+  theme,
+  jobs,
+  nodes = [],
+  isLiveMode = false,
+  onTriggerBackup,
+  onRefreshJobs,
+}) => {
   const [runningIds, setRunningIds] = useState<number[]>([]);
   const [showPolicy, setShowPolicy] = useState(false);
   const isDark = theme === 'dark';
+
+  // Object Storage Pool state
+  const [storages, setStorages] = useState<BackupStorageItem[]>([]);
+  const [loadingStorages, setLoadingStorages] = useState(false);
+  const [testingStorageId, setTestingStorageId] = useState<number | null>(null);
+  const [storageTestMap, setStorageTestMap] = useState<Record<number, StorageTestResult>>({});
+  const [bannerError, setBannerError] = useState('');
+
+  // Storage Modal state
+  const [storageModalOpen, setStorageModalOpen] = useState(false);
+  const [editingStorage, setEditingStorage] = useState<BackupStorageItem | null>(null);
+  const [stName, setStName] = useState('');
+  const [stProvider, setStProvider] = useState('tencent_cos');
+  const [stBucket, setStBucket] = useState('');
+  const [stEndpoint, setStEndpoint] = useState('');
+  const [stRegion, setStRegion] = useState('ap-beijing');
+  const [stPrefix, setStPrefix] = useState('aegisops-backups');
+  const [stAK, setStAK] = useState('');
+  const [stSK, setStSK] = useState('');
+  const [stSaving, setStSaving] = useState(false);
+  const [stTesting, setStTesting] = useState(false);
+  const [stModalTestResult, setStModalTestResult] = useState<StorageTestResult | null>(null);
+  const [stModalError, setStModalError] = useState('');
+
+  // Backup Job Modal state
+  const [jobModalOpen, setJobModalOpen] = useState(false);
+  const [editingJob, setEditingJob] = useState<BackupJob | null>(null);
+  const [jobName, setJobName] = useState('');
+  const [jobNodeId, setJobNodeId] = useState<number>(0);
+  const [jobStorageId, setJobStorageId] = useState<number>(0);
+  const [jobType, setJobType] = useState<'mysql' | 'directory'>('mysql');
+  const [jobTarget, setJobTarget] = useState('');
+  const [jobCron, setJobCron] = useState('0 3 * * *');
+  const [jobExpectedHour, setJobExpectedHour] = useState(5);
+  const [jobLocalKeepDays, setJobLocalKeepDays] = useState(2);
+  const [jobSizeDropPct, setJobSizeDropPct] = useState(30);
+  const [jobPrefix, setJobPrefix] = useState('');
+  const [jobSaving, setJobSaving] = useState(false);
+  const [jobModalError, setJobModalError] = useState('');
+
+  const loadStorages = async () => {
+    if (!isLiveMode) return;
+    setLoadingStorages(true);
+    try {
+      const list = await fetchBackupStorages();
+      setStorages(list);
+    } catch (err) {
+      setBannerError(err instanceof Error ? err.message : '加载对象存储列表失败');
+    } finally {
+      setLoadingStorages(false);
+    }
+  };
+
+  useEffect(() => {
+    void loadStorages();
+  }, [isLiveMode]);
+
+  const openCreateStorageModal = () => {
+    setEditingStorage(null);
+    setStName('');
+    setStProvider('tencent_cos');
+    setStBucket('');
+    setStEndpoint('');
+    setStRegion('ap-beijing');
+    setStPrefix('aegisops-backups');
+    setStAK('');
+    setStSK('');
+    setStModalTestResult(null);
+    setStModalError('');
+    setStorageModalOpen(true);
+  };
+
+  const openEditStorageModal = (st: BackupStorageItem) => {
+    setEditingStorage(st);
+    setStName(st.name);
+    setStProvider(st.provider || 'tencent_cos');
+    setStBucket(st.bucket);
+    setStEndpoint(st.endpoint);
+    setStRegion(st.region || '');
+    setStPrefix(st.prefix || 'aegisops-backups');
+    setStAK('');
+    setStSK('');
+    setStModalTestResult(null);
+    setStModalError('');
+    setStorageModalOpen(true);
+  };
+
+  const handleTestDraftInModal = async () => {
+    if (!stBucket.trim() || !stEndpoint.trim()) {
+      setStModalError('请先填写 Bucket 与 Endpoint');
+      return;
+    }
+    if (!editingStorage && (!stAK.trim() || !stSK.trim())) {
+      setStModalError('请先填写 AccessKey 与 SecretKey');
+      return;
+    }
+    setStTesting(true);
+    setStModalError('');
+    setStModalTestResult(null);
+    try {
+      const res = await testBackupStorageDraft({
+        id: editingStorage?.id,
+        bucket: stBucket.trim(),
+        endpoint: stEndpoint.trim(),
+        region: stRegion.trim(),
+        prefix: stPrefix.trim(),
+        access_key: stAK.trim() || undefined,
+        secret_key: stSK.trim() || undefined,
+      });
+      setStModalTestResult(res);
+      if (editingStorage?.id) {
+        await loadStorages();
+      }
+    } catch (err) {
+      setStModalError(err instanceof Error ? err.message : '连通性测试请求失败');
+    } finally {
+      setStTesting(false);
+    }
+  };
+
+  const handleSaveStorage = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!stName.trim() || !stBucket.trim() || !stEndpoint.trim()) {
+      setStModalError('请填写存储名称、Bucket 与 Endpoint');
+      return;
+    }
+    if (!editingStorage && (!stAK.trim() || !stSK.trim())) {
+      setStModalError('新建对象存储必须填写 AccessKey 与 SecretKey');
+      return;
+    }
+    setStSaving(true);
+    setStModalError('');
+    try {
+      if (editingStorage) {
+        await updateBackupStorage(editingStorage.id, {
+          name: stName.trim(),
+          provider: stProvider,
+          bucket: stBucket.trim(),
+          endpoint: stEndpoint.trim(),
+          region: stRegion.trim(),
+          prefix: stPrefix.trim(),
+          access_key: stAK.trim() || undefined,
+          secret_key: stSK.trim() || undefined,
+        });
+      } else {
+        await createBackupStorage({
+          name: stName.trim(),
+          provider: stProvider,
+          bucket: stBucket.trim(),
+          endpoint: stEndpoint.trim(),
+          region: stRegion.trim(),
+          prefix: stPrefix.trim(),
+          access_key: stAK.trim(),
+          secret_key: stSK.trim(),
+        });
+      }
+      setStorageModalOpen(false);
+      await loadStorages();
+    } catch (err) {
+      setStModalError(err instanceof Error ? err.message : '保存对象存储失败');
+    } finally {
+      setStSaving(false);
+    }
+  };
+
+  const handleTestSavedStorage = async (st: BackupStorageItem) => {
+    setTestingStorageId(st.id);
+    setBannerError('');
+    try {
+      const res = await testBackupStorage(st.id);
+      setStorageTestMap((prev) => ({ ...prev, [st.id]: res }));
+      await loadStorages();
+      await onRefreshJobs?.();
+    } catch (err) {
+      setBannerError(err instanceof Error ? err.message : '测试连通性失败');
+    } finally {
+      setTestingStorageId(null);
+    }
+  };
+
+  const handleDeleteStorage = async (st: BackupStorageItem) => {
+    if (!window.confirm(`确定删除对象存储「${st.name}」吗？`)) return;
+    setBannerError('');
+    try {
+      await deleteBackupStorage(st.id);
+      await loadStorages();
+    } catch (err) {
+      setBannerError(err instanceof Error ? err.message : '删除对象存储失败');
+    }
+  };
+
+  const openCreateJobModal = () => {
+    setEditingJob(null);
+    setJobName('');
+    setJobNodeId(nodes[0]?.id ?? 0);
+    setJobStorageId(storages[0]?.id ?? 0);
+    setJobType('mysql');
+    setJobTarget('');
+    setJobCron('0 3 * * *');
+    setJobExpectedHour(5);
+    setJobLocalKeepDays(2);
+    setJobSizeDropPct(30);
+    setJobPrefix('');
+    setJobModalError('');
+    setJobModalOpen(true);
+  };
+
+  const openEditJobModal = (job: BackupJob) => {
+    setEditingJob(job);
+    setJobName(job.name);
+    setJobNodeId(job.nodeId || nodes[0]?.id || 0);
+    setJobStorageId(job.storageId || storages[0]?.id || 0);
+    setJobType(job.backupType === 'MySQL' ? 'mysql' : 'directory');
+    setJobTarget(job.target);
+    setJobCron(job.cronExpr || '0 3 * * *');
+    setJobExpectedHour(parseInt((job.expectedBy || '05:00').split(':')[0], 10) || 5);
+    setJobLocalKeepDays(job.localKeepDays ?? 2);
+    setJobSizeDropPct(job.sizeDropThreshold ?? 30);
+    setJobPrefix(job.prefix || '');
+    setJobModalError('');
+    setJobModalOpen(true);
+  };
+
+  const handleSaveJob = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!jobName.trim() || !jobTarget.trim() || !jobNodeId) {
+      setJobModalError('请完整填写任务名称、目标服务器与备份目标');
+      return;
+    }
+    if (!jobStorageId) {
+      setJobModalError('请先在上方添加一个对象存储桶，并在此处选择绑定');
+      return;
+    }
+    setJobSaving(true);
+    setJobModalError('');
+    try {
+      const payload = {
+        node_id: jobNodeId,
+        storage_id: jobStorageId,
+        name: jobName.trim(),
+        backup_type: jobType,
+        target: jobTarget.trim(),
+        cron_expr: jobCron.trim() || '0 3 * * *',
+        expected_by_hour: jobExpectedHour,
+        local_keep_days: jobLocalKeepDays,
+        size_drop_threshold: jobSizeDropPct,
+        prefix: jobPrefix.trim() || undefined,
+      };
+      if (editingJob) {
+        await updateBackupJob(editingJob.id, payload);
+      } else {
+        await createBackupJob(payload);
+      }
+      setJobModalOpen(false);
+      await onRefreshJobs?.();
+    } catch (err) {
+      setJobModalError(err instanceof Error ? err.message : '保存备份任务失败');
+    } finally {
+      setJobSaving(false);
+    }
+  };
+
+  const handleDeleteJob = async (job: BackupJob) => {
+    if (!window.confirm(`确定删除备份任务「${job.name}」吗？`)) return;
+    setBannerError('');
+    try {
+      await deleteBackupJob(job.id);
+      await onRefreshJobs?.();
+    } catch (err) {
+      setBannerError(err instanceof Error ? err.message : '删除备份任务失败');
+    }
+  };
 
   // Always sort anomaly/failed jobs to the top for immediate SRE attention
   const sortedJobs = useMemo(
@@ -36,6 +385,12 @@ export const BackupsPage: React.FC<BackupsPageProps> = ({ theme, jobs, onTrigger
     [jobs],
   );
 
+  const nodeNameById = useMemo(() => {
+    const m = new Map<number, string>();
+    for (const n of nodes) m.set(n.id, n.name);
+    return m;
+  }, [nodes]);
+
   const handleTrigger = (id: number) => {
     if (runningIds.includes(id)) return;
     setRunningIds((prev) => [...prev, id]);
@@ -45,7 +400,7 @@ export const BackupsPage: React.FC<BackupsPageProps> = ({ theme, jobs, onTrigger
     }, 900);
   };
 
-  const days = ['12-23', '12-24', '12-25', '12-26', '12-27', '12-28', '12-29'];
+  const days = ['Day-6', 'Day-5', 'Day-4', 'Day-3', 'Day-2', '昨日', '今日'];
   const trendOption: EChartsCoreOption = {
     backgroundColor: 'transparent',
     tooltip: {
@@ -79,9 +434,9 @@ export const BackupsPage: React.FC<BackupsPageProps> = ({ theme, jobs, onTrigger
       const color =
         job.lastStatus !== 'healthy'
           ? '#F43F5E'
-          : job.id === 1
+          : job.id % 3 === 1
             ? '#0EA5E9'
-            : job.id === 2
+            : job.id % 3 === 2
               ? '#6366F1'
               : '#10B981';
       return {
@@ -98,6 +453,9 @@ export const BackupsPage: React.FC<BackupsPageProps> = ({ theme, jobs, onTrigger
   const healthyCount = jobs.filter((j) => j.lastStatus === 'healthy').length;
   const anomalyCount = jobs.length - healthyCount;
   const totalSizeGB = (jobs.reduce((s, j) => s + j.lastSizeMB, 0) / 1024).toFixed(2);
+  const dangerousStorageCount = storages.filter((s) => s.last_test_status === 'ok_dangerous' || s.can_delete || s.can_overwrite).length;
+  const activeProviderMeta = STORAGE_PROVIDERS.find((p) => p.value === stProvider) || STORAGE_PROVIDERS[0];
+  const selectedJobStorage = storages.find((s) => s.id === jobStorageId);
 
   return (
     <div className="space-y-5">
@@ -110,7 +468,7 @@ export const BackupsPage: React.FC<BackupsPageProps> = ({ theme, jobs, onTrigger
               {healthyCount}/{jobs.length}
             </span>
             <span className={`text-xs font-medium ${anomalyCount > 0 ? 'text-rose-600 dark:text-rose-400' : 'text-emerald-600 dark:text-emerald-400'}`}>
-              {anomalyCount > 0 ? `${anomalyCount} 项异常需核查` : '全部通过校验'}
+              {jobs.length === 0 ? '尚未配置任务' : anomalyCount > 0 ? `${anomalyCount} 项异常需核查` : '全部通过校验'}
             </span>
           </div>
         </div>
@@ -124,167 +482,744 @@ export const BackupsPage: React.FC<BackupsPageProps> = ({ theme, jobs, onTrigger
           </div>
         </div>
         <div className="ops-card rounded-[10px] p-4 md:p-5">
-          <div className="text-xs font-medium text-slate-500 dark:text-slate-400">对象存储只写基线</div>
+          <div className="text-xs font-medium text-slate-500 dark:text-slate-400">对象存储防勒索基线</div>
           <div className="mt-2 flex items-center gap-2">
-            <span className="inline-flex items-center gap-1.5 rounded-full bg-emerald-500/15 px-2.5 py-1 text-xs font-semibold text-emerald-700 dark:text-emerald-300">
-              <ShieldCheck className="h-3.5 w-3.5" />
-              PutObject Only · 需云端开启版本控制/WORM
-            </span>
+            {dangerousStorageCount > 0 ? (
+              <span className="inline-flex items-center gap-1.5 rounded-full bg-rose-500/15 px-2.5 py-1 text-xs font-semibold text-rose-700 dark:text-rose-300">
+                <ShieldAlert className="h-3.5 w-3.5" />
+                {dangerousStorageCount} 个存储桶含删除/编辑高危权限
+              </span>
+            ) : (
+              <span className="inline-flex items-center gap-1.5 rounded-full bg-emerald-500/15 px-2.5 py-1 text-xs font-semibold text-emerald-700 dark:text-emerald-300">
+                <ShieldCheck className="h-3.5 w-3.5" />
+                已配 {storages.length} 个存储桶 · 建议仅授予读写并开启 WORM
+              </span>
+            )}
           </div>
         </div>
       </div>
 
-      {/* 1. Backup Job Cards (Anomalies pinned first!) */}
-      <div className="grid grid-cols-1 gap-4 lg:grid-cols-2">
-        {sortedJobs.map((job) => {
-          const isHealthy = job.lastStatus === 'healthy';
-          const isRunning = runningIds.includes(job.id);
-          return (
-            <div
-              key={job.id}
-              className={`ops-card min-w-0 rounded-[10px] p-4 md:p-5 ${
-                !isHealthy ? 'border-l-4 border-l-rose-500 ring-1 ring-rose-500/25' : ''
-              }`}
+      {bannerError && (
+        <div className="flex items-center justify-between rounded-lg border border-rose-500/40 bg-rose-500/10 px-4 py-2.5 text-xs text-rose-700 dark:text-rose-300">
+          <span>{bannerError}</span>
+          <button type="button" onClick={() => setBannerError('')} className="ml-2 opacity-70 hover:opacity-100">
+            <X className="h-3.5 w-3.5" />
+          </button>
+        </div>
+      )}
+
+      {/* 0. Object Storage Pool (Multi-Bucket + Anti-Ransomware Permission Audit) */}
+      <section className="ops-card rounded-[10px] p-4 md:p-5">
+        <div className="flex flex-wrap items-center justify-between gap-2 border-b border-slate-200 pb-3 dark:border-slate-800">
+          <div className="flex items-center gap-2">
+            <Cloud className="h-4 w-4 text-sky-600 dark:text-cyan-400" />
+            <div>
+              <h3 className="text-sm font-semibold text-slate-900 dark:text-white">
+                对象存储池（支持配置多个云厂商存储桶）
+              </h3>
+              <p className="text-[11px] text-slate-500 dark:text-slate-400">
+                支持腾讯云 COS、阿里云 OSS、华为云 OBS、七牛云、Cloudflare R2、AWS S3 与自建 MinIO；测试连通性时将自动审计是否误授予「删除/编辑」权限。
+              </p>
+            </div>
+          </div>
+          <div className="flex items-center gap-2">
+            <button
+              type="button"
+              disabled={loadingStorages || !isLiveMode}
+              onClick={() => void loadStorages()}
+              className="inline-flex items-center gap-1 rounded-lg border border-slate-300 px-2.5 py-1.5 text-xs text-slate-600 hover:bg-slate-100 disabled:opacity-50 dark:border-slate-700 dark:text-slate-300 dark:hover:bg-slate-800"
             >
-              {/* Header row with non-wrapping button */}
-              <div className="flex flex-wrap items-start justify-between gap-3">
-                <div className="min-w-0 flex-1">
-                  <div className="flex flex-wrap items-center gap-1.5">
-                    <h4 className="break-words text-sm font-semibold text-slate-900 dark:text-white">
-                      {job.name}
-                    </h4>
-                    <span className="shrink-0 rounded bg-slate-100 px-1.5 py-0.5 text-[11px] text-slate-600 dark:bg-slate-800 dark:text-slate-300">
-                      {job.backupType}
-                    </span>
-                    {isHealthy ? (
-                      <span className="inline-flex shrink-0 items-center gap-1 rounded-full bg-emerald-500/15 px-2 py-0.5 text-[11px] font-medium text-emerald-700 dark:text-emerald-300">
-                        <CheckCircle2 className="h-3 w-3" />
-                        健康
-                      </span>
-                    ) : (
-                      <span className="inline-flex shrink-0 items-center gap-1 rounded-full bg-rose-500/15 px-2 py-0.5 text-[11px] font-semibold text-rose-700 dark:text-rose-300">
-                        <AlertTriangle className="h-3 w-3" />
-                        体积骤降 {job.sizeDeltaPct}%
-                      </span>
-                    )}
-                  </div>
-                  <p className="mt-1 break-all font-mono text-xs text-slate-500 dark:text-slate-400">
-                    {job.nodeName} ({job.provider}) · {job.target}
-                  </p>
-                </div>
+              <RefreshCw className={`h-3.5 w-3.5 ${loadingStorages ? 'animate-spin' : ''}`} />
+              刷新
+            </button>
+            <button
+              type="button"
+              disabled={!isLiveMode}
+              onClick={openCreateStorageModal}
+              className="btn-primary inline-flex items-center gap-1.5 rounded-lg px-3 py-1.5 text-xs font-semibold disabled:opacity-50"
+            >
+              <Plus className="h-3.5 w-3.5" />
+              添加对象存储
+            </button>
+          </div>
+        </div>
 
-                <button
-                  onClick={() => handleTrigger(job.id)}
-                  disabled={isRunning}
-                  className="inline-flex shrink-0 items-center gap-1.5 whitespace-nowrap rounded-lg border border-sky-500/35 bg-sky-500/10 px-3 py-1.5 text-xs font-medium text-sky-700 transition hover:bg-sky-500/20 disabled:opacity-50 dark:text-cyan-300"
+        {storages.length === 0 ? (
+          <div className="mt-4 rounded-lg border border-dashed border-slate-300 py-6 text-center text-xs text-slate-500 dark:border-slate-700 dark:text-slate-400">
+            暂未配置对象存储桶。请先点击右上角「添加对象存储」，再创建备份任务并下拉绑定。
+          </div>
+        ) : (
+          <div className="mt-4 grid grid-cols-1 gap-3 lg:grid-cols-2">
+            {storages.map((st) => {
+              const liveTest = storageTestMap[st.id];
+              const isDangerous = liveTest
+                ? liveTest.status === 'ok_dangerous'
+                : st.last_test_status === 'ok_dangerous' || st.can_delete || st.can_overwrite;
+              const isSafe = liveTest
+                ? liveTest.status === 'ok_safe'
+                : st.last_test_status === 'ok_safe' && st.write_only_verified;
+              const isFailed = liveTest ? liveTest.status === 'failed' : st.last_test_status === 'failed';
+              return (
+                <div
+                  key={st.id}
+                  className={`rounded-lg border p-3.5 text-xs ${
+                    isDangerous
+                      ? 'border-rose-500/50 bg-rose-50/40 dark:border-rose-500/40 dark:bg-rose-950/20'
+                      : 'border-slate-200 bg-slate-50/70 dark:border-slate-800 dark:bg-slate-900/50'
+                  }`}
                 >
-                  <Play className="h-3.5 w-3.5" />
-                  {isRunning ? '执行中...' : '立即备份'}
-                </button>
-              </div>
+                  <div className="flex items-start justify-between gap-2">
+                    <div className="min-w-0">
+                      <div className="flex flex-wrap items-center gap-1.5">
+                        <span className="font-semibold text-slate-900 dark:text-white">{st.name}</span>
+                        <span className="rounded bg-sky-500/10 px-1.5 py-0.5 text-[10px] font-medium text-sky-700 dark:text-cyan-300">
+                          {providerLabel(st.provider)}
+                        </span>
+                        {isSafe && (
+                          <span className="inline-flex items-center gap-1 rounded-full bg-emerald-500/15 px-2 py-0.5 text-[10px] font-semibold text-emerald-700 dark:text-emerald-300">
+                            <ShieldCheck className="h-3 w-3" />
+                            防勒索校验通过
+                          </span>
+                        )}
+                        {isDangerous && (
+                          <span className="inline-flex items-center gap-1 rounded-full bg-rose-500/15 px-2 py-0.5 text-[10px] font-semibold text-rose-700 dark:text-rose-300">
+                            <ShieldAlert className="h-3 w-3" />
+                            高危：含删除/编辑权限
+                          </span>
+                        )}
+                        {isFailed && (
+                          <span className="inline-flex items-center gap-1 rounded-full bg-amber-500/15 px-2 py-0.5 text-[10px] font-semibold text-amber-700 dark:text-amber-300">
+                            <AlertTriangle className="h-3 w-3" />
+                            连通失败
+                          </span>
+                        )}
+                      </div>
+                      <div className="mt-1 truncate font-mono text-[11px] text-slate-500 dark:text-slate-400">
+                        Bucket: {st.bucket} · {st.endpoint}
+                      </div>
+                      <div className="mt-0.5 font-mono text-[10px] text-slate-400 dark:text-slate-500">
+                        Region: {st.region || '默认'} · 前缀: {st.prefix || 'aegisops-backups'} · AK: {st.access_key_masked || '已加密'}
+                      </div>
+                    </div>
+                    <div className="flex shrink-0 items-center gap-1.5">
+                      <button
+                        type="button"
+                        disabled={testingStorageId === st.id}
+                        onClick={() => void handleTestSavedStorage(st)}
+                        className="rounded-md border border-sky-500/40 bg-sky-500/10 px-2 py-1 text-[11px] font-semibold text-sky-700 hover:bg-sky-500/20 disabled:opacity-50 dark:text-cyan-300"
+                      >
+                        {testingStorageId === st.id ? '检测中...' : '测试连通'}
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => openEditStorageModal(st)}
+                        title="编辑对象存储"
+                        className="rounded-md border border-slate-300 p-1 text-slate-500 hover:bg-slate-100 dark:border-slate-700 dark:text-slate-400 dark:hover:bg-slate-800"
+                      >
+                        <Edit3 className="h-3.5 w-3.5" />
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => void handleDeleteStorage(st)}
+                        title="删除对象存储"
+                        className="rounded-md border border-rose-500/30 p-1 text-rose-500 hover:bg-rose-500/10"
+                      >
+                        <Trash2 className="h-3.5 w-3.5" />
+                      </button>
+                    </div>
+                  </div>
 
-              {/* Last valid recovery point highlight */}
+                  {isDangerous && (
+                    <div className="mt-2.5 flex items-start gap-2 rounded-lg border border-rose-500/50 bg-rose-500/15 px-3 py-2 text-[11px] leading-relaxed text-rose-700 dark:text-rose-200">
+                      <ShieldAlert className="mt-0.5 h-4 w-4 shrink-0 text-rose-600 dark:text-rose-400" />
+                      <div>
+                        <div className="font-semibold">
+                          高危安全警告：检测到当前密钥具备
+                          {st.can_delete || liveTest?.can_delete ? '「删除文件 (DeleteObject)」' : ''}
+                          {(st.can_delete || liveTest?.can_delete) && (st.can_overwrite || liveTest?.can_overwrite) ? '与' : ''}
+                          {st.can_overwrite || liveTest?.can_overwrite ? '「覆盖编辑同名文件」' : ''}
+                          权限！
+                        </div>
+                        <p className="mt-0.5 opacity-90">
+                          备份密钥仅需上传/读取权限，请在云厂商 RAM/CAM 中收回删除与覆盖权限，并直接在对象存储端设置生命周期自动清理与合规保留（WORM 锁定）规则。
+                        </p>
+                      </div>
+                    </div>
+                  )}
+
+                  {!isDangerous && (liveTest?.message || st.last_test_message) && (
+                    <div
+                      className={`mt-2 rounded-md px-2.5 py-1.5 text-[11px] ${
+                        isSafe
+                          ? 'bg-emerald-500/10 text-emerald-700 dark:text-emerald-300'
+                          : 'bg-amber-500/10 text-amber-700 dark:text-amber-300'
+                      }`}
+                    >
+                      {liveTest?.message || st.last_test_message}
+                    </div>
+                  )}
+                </div>
+              );
+            })}
+          </div>
+        )}
+      </section>
+
+      {/* 1. Backup Job Header + Cards (Anomalies pinned first!) */}
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        <div className="flex items-center gap-2">
+          <DatabaseBackup className="h-4 w-4 text-sky-600 dark:text-cyan-400" />
+          <h3 className="text-sm font-semibold text-slate-900 dark:text-white">
+            定时备份任务（{jobs.length} 个）
+          </h3>
+        </div>
+        <button
+          type="button"
+          disabled={!isLiveMode}
+          onClick={openCreateJobModal}
+          className="btn-primary inline-flex items-center gap-1.5 rounded-lg px-3.5 py-1.5 text-xs font-semibold disabled:opacity-50"
+        >
+          <Plus className="h-3.5 w-3.5" />
+          新建备份任务
+        </button>
+      </div>
+
+      {sortedJobs.length === 0 ? (
+        <div className="ops-card rounded-[10px] py-10 text-center text-xs text-slate-500 dark:text-slate-400">
+          暂无定时备份任务。配置好对象存储桶后，点击右上角「新建备份任务」即可自动定时备份 MySQL 或指定目录。
+        </div>
+      ) : (
+        <div className="grid grid-cols-1 gap-4 lg:grid-cols-2">
+          {sortedJobs.map((job) => {
+            const isHealthy = job.lastStatus === 'healthy';
+            const running = runningIds.includes(job.id);
+            const displayNodeName = (job.nodeId && nodeNameById.get(job.nodeId)) || job.nodeName;
+            return (
               <div
-                className={`mt-3 flex items-center gap-2 rounded-lg px-3 py-2 text-xs ${
-                  isHealthy
-                    ? 'bg-emerald-500/10 text-emerald-700 dark:text-emerald-300'
-                    : 'bg-rose-500/10 text-rose-700 dark:text-rose-300'
+                key={job.id}
+                className={`ops-card rounded-[10px] p-4 md:p-5 ${
+                  !isHealthy ? 'border-l-4 border-l-rose-500 ring-1 ring-rose-500/30' : ''
                 }`}
               >
-                <History className="h-3.5 w-3.5 shrink-0" />
-                <span className="break-words">
-                  最近有效恢复点：<strong className="font-mono">{job.lastValidPoint}</strong>
-                </span>
-              </div>
-
-              {/* Metrics Grid */}
-              <div className="mt-3 grid grid-cols-3 gap-2 rounded-lg bg-slate-100/80 p-3 text-xs dark:bg-slate-900/70">
-                <div className="min-w-0">
-                  <div className="text-[11px] text-slate-500">本次大小</div>
-                  <div className="mt-0.5 font-mono font-semibold text-slate-900 dark:text-white tabular-nums">
-                    {job.lastSizeMB.toFixed(1)} MB
+                <div className="flex items-start justify-between gap-3">
+                  <div className="min-w-0">
+                    <div className="flex flex-wrap items-center gap-2">
+                      <DatabaseBackup className={`h-4 w-4 shrink-0 ${isHealthy ? 'text-sky-500 dark:text-cyan-400' : 'text-rose-500'}`} />
+                      <h3 className="text-sm font-semibold text-slate-900 dark:text-white">{job.name}</h3>
+                      <span
+                        className={`inline-flex items-center gap-1 rounded-full px-2 py-0.5 text-[11px] font-medium ${
+                          isHealthy
+                            ? 'bg-emerald-500/15 text-emerald-700 dark:text-emerald-300'
+                            : 'bg-rose-500/15 text-rose-700 dark:text-rose-300'
+                        }`}
+                      >
+                        {isHealthy ? <CheckCircle2 className="h-3 w-3" /> : <AlertTriangle className="h-3 w-3" />}
+                        {isHealthy ? '健康' : job.lastStatus === 'size_anomaly' ? '体积异常下降' : '待执行 / 需核查'}
+                      </span>
+                    </div>
+                    <p className="mt-1 break-all text-xs text-slate-500 dark:text-slate-400">
+                      目标节点 <span className="font-mono text-slate-700 dark:text-slate-200">{displayNodeName}</span> · {job.backupType} ·{' '}
+                      <span className="font-mono">{job.target}</span>
+                    </p>
                   </div>
-                  <div
-                    className={`mt-0.5 font-mono text-[11px] ${
-                      job.sizeDeltaPct < -30 ? 'text-rose-600 dark:text-rose-400' : 'text-emerald-600 dark:text-emerald-400'
-                    }`}
-                  >
-                    {job.sizeDeltaPct >= 0 ? `+${job.sizeDeltaPct}%` : `${job.sizeDeltaPct}%`}
+
+                  <div className="flex shrink-0 items-center gap-1.5">
+                    <button
+                      onClick={() => handleTrigger(job.id)}
+                      disabled={running}
+                      className="inline-flex items-center gap-1 rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 text-xs font-medium text-slate-700 transition hover:bg-slate-100 disabled:opacity-50 dark:border-slate-700 dark:bg-slate-900 dark:text-slate-200 dark:hover:bg-slate-800"
+                    >
+                      <Play className="h-3 w-3 text-emerald-500" />
+                      {running ? '执行中...' : '立即备份'}
+                    </button>
+                    {isLiveMode && (
+                      <>
+                        <button
+                          type="button"
+                          onClick={() => openEditJobModal(job)}
+                          title="编辑备份任务"
+                          className="rounded-lg border border-slate-300 p-1.5 text-slate-500 hover:bg-slate-100 dark:border-slate-700 dark:text-slate-400 dark:hover:bg-slate-800"
+                        >
+                          <Edit3 className="h-3.5 w-3.5" />
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => void handleDeleteJob(job)}
+                          title="删除备份任务"
+                          className="rounded-lg border border-rose-500/30 p-1.5 text-rose-500 hover:bg-rose-500/10"
+                        >
+                          <Trash2 className="h-3.5 w-3.5" />
+                        </button>
+                      </>
+                    )}
                   </div>
                 </div>
-                <div className="min-w-0">
-                  <div className="text-[11px] text-slate-500">调度 / 截止</div>
-                  <div className="mt-0.5 truncate font-mono text-slate-800 dark:text-slate-200">{job.cronExpr}</div>
-                  <div className="mt-0.5 text-[11px] text-slate-500 dark:text-slate-400">{job.expectedBy} 前必达</div>
-                </div>
-                <div className="min-w-0">
-                  <div className="text-[11px] text-slate-500">最近完成</div>
-                  <div className="mt-0.5 font-mono text-slate-800 dark:text-slate-200 tabular-nums">
-                    {job.lastRunAt.split(' ')[1]}
+
+                {/* Essential Metrics Grid */}
+                <div className="mt-4 grid grid-cols-2 gap-2.5 text-xs sm:grid-cols-4">
+                  <div className="rounded-lg bg-slate-100/80 p-2.5 dark:bg-slate-900/70">
+                    <div className="text-[11px] text-slate-500">最近体积</div>
+                    <div className="mt-0.5 font-mono font-semibold text-slate-900 dark:text-white tabular-nums">
+                      {job.lastSizeMB} MB
+                    </div>
                   </div>
-                  <div className="mt-0.5 text-[11px] text-slate-500 dark:text-slate-400">耗时 {job.durationSec}s</div>
+                  <div className="rounded-lg bg-slate-100/80 p-2.5 dark:bg-slate-900/70">
+                    <div className="text-[11px] text-slate-500">较上次变化</div>
+                    <div
+                      className={`mt-0.5 font-mono font-semibold tabular-nums ${
+                        job.sizeDeltaPct < -20 ? 'text-rose-600 dark:text-rose-400' : 'text-emerald-600 dark:text-emerald-400'
+                      }`}
+                    >
+                      {job.sizeDeltaPct >= 0 ? `+${job.sizeDeltaPct}%` : `${job.sizeDeltaPct}%`}
+                    </div>
+                  </div>
+                  <div className="rounded-lg bg-slate-100/80 p-2.5 dark:bg-slate-900/70">
+                    <div className="text-[11px] text-slate-500">Cron 计划</div>
+                    <div className="mt-0.5 font-mono font-semibold text-slate-900 dark:text-white tabular-nums">
+                      {job.cronExpr}
+                    </div>
+                  </div>
+                  <div className="rounded-lg bg-slate-100/80 p-2.5 dark:bg-slate-900/70">
+                    <div className="text-[11px] text-slate-500">安全权限</div>
+                    <div
+                      className={`mt-0.5 font-semibold ${
+                        job.writeOnlyVerified ? 'text-emerald-600 dark:text-emerald-300' : 'text-rose-600 dark:text-rose-400'
+                      }`}
+                    >
+                      {job.writeOnlyVerified ? '防勒索已校验' : '待核查权限'}
+                    </div>
+                  </div>
+                </div>
+
+                {/* Last Valid Point + Storage Bucket */}
+                <div className="mt-3 flex flex-wrap items-center justify-between gap-2 border-t border-slate-200 pt-2.5 text-[11px] text-slate-500 dark:border-slate-800 dark:text-slate-400">
+                  <span className="inline-flex items-center gap-1">
+                    <History className="h-3.5 w-3.5 text-sky-500 dark:text-cyan-400" />
+                    最近有效点：<strong className="font-mono text-slate-700 dark:text-slate-200">{job.lastValidPoint}</strong>
+                  </span>
+                  <span className="font-mono">Bucket: {job.bucket || '未绑定'}</span>
                 </div>
               </div>
-
-              <div className="mt-2.5 flex flex-wrap items-center justify-between gap-2 text-[11px] text-slate-500">
-                <span className="break-all font-mono text-slate-600 dark:text-slate-300">{job.bucket}</span>
-                <span className="font-mono">SHA256: {job.sha256}</span>
-              </div>
-            </div>
-          );
-        })}
-      </div>
-
-      {/* 2. Size Trend Chart */}
-      <div className="ops-card min-w-0 rounded-[10px] p-4 md:p-5">
-        <div className="mb-3 flex items-center justify-between gap-2">
-          <div>
-            <h3 className="text-sm font-semibold text-slate-900 dark:text-white">近 7 日备份体积健康趋势</h3>
-            <p className="text-xs text-slate-500 dark:text-slate-400">红色高亮线为异常骤降任务，辅助识别空库或目录未挂载</p>
-          </div>
-          <DatabaseBackup className="h-4 w-4 shrink-0 text-indigo-500 dark:text-indigo-400" />
+            );
+          })}
         </div>
-        <EChartBox option={trendOption} height={240} />
-      </div>
+      )}
 
-      {/* 3. Collapsible Ransomware-Proof Policy Reference */}
-      <div className="ops-card rounded-[10px]">
-        <button
-          onClick={() => setShowPolicy((v) => !v)}
-          className="flex w-full items-center justify-between gap-2 px-4 py-3.5 text-left md:px-5"
-        >
-          <div className="flex items-center gap-2">
-            <Lock className="h-4 w-4 text-indigo-500 dark:text-indigo-400" />
-            <span className="text-xs font-semibold text-slate-800 dark:text-slate-200 md:text-sm">
-              只写密钥 (PutObject Only)、同名覆盖风险与 WORM / 恢复验证说明
+      {/* 2. Trend Chart */}
+      {sortedJobs.length > 0 && (
+        <div className="ops-card rounded-[10px] p-4 md:p-5">
+          <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
+            <div>
+              <h3 className="text-sm font-semibold text-slate-900 dark:text-white">近 7 天备份体积趋势（MB）</h3>
+              <p className="text-xs text-slate-500 dark:text-slate-400">
+                若单次归档体积较前日骤降超过设定阈值（默认 30%），将立即触发 P1 级「空包/截断异常」告警
+              </p>
+            </div>
+            <span className="inline-flex items-center gap-1 rounded-[10px] bg-slate-100 px-2.5 py-1 text-[11px] text-slate-600 dark:bg-slate-800 dark:text-slate-300">
+              <Lock className="h-3 w-3 text-emerald-500" />
+              Agent 本地不保存 DeleteObject 权限
             </span>
           </div>
-          {showPolicy ? <ChevronUp className="h-4 w-4 text-slate-400" /> : <ChevronDown className="h-4 w-4 text-slate-400" />}
-        </button>
+          <EChartBox option={trendOption} height={240} />
+        </div>
+      )}
 
+      {/* 3. Collapsible Compliance Policy Details */}
+      <div className="ops-card rounded-[10px] p-4">
+        <button
+          onClick={() => setShowPolicy((v) => !v)}
+          className="flex w-full items-center justify-between text-left text-xs font-semibold text-slate-700 dark:text-slate-200"
+        >
+          <span className="flex items-center gap-2">
+            <ShieldCheck className="h-4 w-4 text-emerald-500" />
+            防勒索备份安全基线与对象存储权限规范（点击展开）
+          </span>
+          {showPolicy ? <ChevronUp className="h-4 w-4" /> : <ChevronDown className="h-4 w-4" />}
+        </button>
         {showPolicy && (
-          <div className="border-t border-slate-200 p-4 text-xs leading-relaxed text-slate-600 dark:border-slate-800 dark:text-slate-300 md:p-5">
-            <p>
-              当前 Agent 本地执行 <code className="font-mono">mysqldump</code> / <code className="font-mono">tar -czf</code> 生成 <code className="font-mono">.tar.gz</code> 压缩包、计算本地 <code className="font-mono">SHA-256</code> 并通过 HTTPS（需配置 <code className="font-mono">https://</code> 端点）上传至对象存储；<strong>当前版本尚未实现备份文件客户端加密</strong>，如需静态加密请在云端存储桶开启服务端加密（SSE）或在上游扩展。
-            </p>
-            <p className="mt-2">
-              节点本地仅持有 <code className="font-mono">PutObject</code> 子账号密钥并显式拒绝 <code className="font-mono">DeleteObject</code>，但单独 <code className="font-mono">PutObject</code> 仍存在被控主机重写同名对象键（Key）的覆盖风险。生产防勒索必须同时在对象存储主账号控制台开启<strong>存储桶版本控制（Versioning）</strong>与<strong>合规保留策略（WORM / Object Lock）</strong>，并定期在隔离环境执行<strong>恢复演练验证</strong>。
-            </p>
-            <div className="mt-3 flex flex-wrap gap-2">
-              <span className="inline-flex items-center gap-1 rounded-[10px] border border-emerald-500/30 bg-emerald-500/10 px-2.5 py-1 text-emerald-700 dark:text-emerald-300">
-                <ShieldCheck className="h-3.5 w-3.5" />
-                SHA-256 完整性校验 + HTTPS 传输
-              </span>
-              <span className="inline-flex items-center gap-1 rounded-[10px] border border-amber-500/30 bg-amber-500/10 px-2.5 py-1 text-amber-700 dark:text-amber-300">
-                防同名覆盖前提：云端开启版本控制 + WORM
-              </span>
-              <span className="inline-flex items-center gap-1 rounded-[10px] border border-sky-500/30 bg-sky-500/10 px-2.5 py-1 text-sky-700 dark:text-cyan-300">
-                当前缺口：客户端文件加密 / 自动恢复演练
-              </span>
+          <div className="mt-3 grid grid-cols-1 gap-3 border-t border-slate-200 pt-3 text-xs text-slate-600 dark:border-slate-800 dark:text-slate-300 md:grid-cols-3">
+            <div className="rounded-lg bg-slate-100/70 p-3 dark:bg-slate-900/60">
+              <div className="font-semibold text-slate-900 dark:text-white">1. 最小读写原则（拒绝删除与覆盖）</div>
+              <p className="mt-1 leading-relaxed text-slate-500 dark:text-slate-400">
+                子账号密钥仅需授予上传（PutObject）与校验读取（GetObject）权限，严禁授予 DeleteObject / DeleteObjectVersion 权限，确保即使业务机沦陷也无法删除历史备份。
+              </p>
+            </div>
+            <div className="rounded-lg bg-slate-100/70 p-3 dark:bg-slate-900/60">
+              <div className="font-semibold text-slate-900 dark:text-white">2. 云端生命周期 + WORM 防篡改锁定</div>
+              <p className="mt-1 leading-relaxed text-slate-500 dark:text-slate-400">
+                所有自动清理与过期淘汰均在云厂商存储桶端通过「生命周期规则」与「版本控制 + 合规保留（WORM）」托管，Agent 端不持有任何删除能力。
+              </p>
+            </div>
+            <div className="rounded-lg bg-slate-100/70 p-3 dark:bg-slate-900/60">
+              <div className="font-semibold text-slate-900 dark:text-white">3. 体积波动与漏备双监控</div>
+              <p className="mt-1 leading-relaxed text-slate-500 dark:text-slate-400">
+                超过设定截止小时仍未收到成功回执，或归档体积较前一次骤降超过阈值，大盘自动标红并推送 P1 级告警。
+              </p>
             </div>
           </div>
         )}
       </div>
+
+      {/* Modal 1: Add / Edit Object Storage */}
+      {storageModalOpen && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/65 p-4 backdrop-blur-sm">
+          <div className="ops-card max-h-[92vh] w-full max-w-lg overflow-y-auto rounded-[10px] p-5 md:p-6">
+            <div className="flex items-center justify-between border-b border-slate-200 pb-3 dark:border-slate-800">
+              <div className="flex items-center gap-2">
+                <Cloud className="h-4 w-4 text-sky-500 dark:text-cyan-400" />
+                <h3 className="text-sm font-semibold text-slate-900 dark:text-white">
+                  {editingStorage ? '编辑对象存储桶' : '添加对象存储桶'}
+                </h3>
+              </div>
+              <button type="button" onClick={() => setStorageModalOpen(false)} className="text-slate-400 hover:text-slate-700 dark:hover:text-white">
+                <X className="h-4 w-4" />
+              </button>
+            </div>
+
+            <form onSubmit={handleSaveStorage} className="mt-4 space-y-3 text-xs">
+              <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+                <div>
+                  <label className="mb-1 block text-slate-500 dark:text-slate-400">存储别名 *</label>
+                  <input
+                    value={stName}
+                    onChange={(e) => setStName(e.target.value)}
+                    required
+                    placeholder="如：腾讯云北京归档桶"
+                    className="w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-slate-900 outline-none focus:border-sky-500 dark:border-slate-700 dark:bg-slate-900 dark:text-white"
+                  />
+                </div>
+                <div>
+                  <label className="mb-1 block text-slate-500 dark:text-slate-400">云厂商 / 协议</label>
+                  <select
+                    value={stProvider}
+                    onChange={(e) => {
+                      const v = e.target.value;
+                      setStProvider(v);
+                      const meta = STORAGE_PROVIDERS.find((p) => p.value === v);
+                      if (meta && !editingStorage) {
+                        setStRegion(meta.regionHint);
+                      }
+                    }}
+                    className="w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-slate-900 outline-none focus:border-sky-500 dark:border-slate-700 dark:bg-slate-900 dark:text-white"
+                  >
+                    {STORAGE_PROVIDERS.map((p) => (
+                      <option key={p.value} value={p.value}>
+                        {p.label}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+                <div>
+                  <label className="mb-1 block text-slate-500 dark:text-slate-400">Bucket 名称 *</label>
+                  <input
+                    value={stBucket}
+                    onChange={(e) => setStBucket(e.target.value)}
+                    required
+                    placeholder="如：ops-backup-1250000000"
+                    className="w-full rounded-lg border border-slate-300 bg-white px-3 py-2 font-mono text-slate-900 outline-none focus:border-sky-500 dark:border-slate-700 dark:bg-slate-900 dark:text-white"
+                  />
+                </div>
+                <div>
+                  <label className="mb-1 block text-slate-500 dark:text-slate-400">Region（地域标识）</label>
+                  <input
+                    value={stRegion}
+                    onChange={(e) => setStRegion(e.target.value)}
+                    placeholder={activeProviderMeta.regionHint}
+                    className="w-full rounded-lg border border-slate-300 bg-white px-3 py-2 font-mono text-slate-900 outline-none focus:border-sky-500 dark:border-slate-700 dark:bg-slate-900 dark:text-white"
+                  />
+                </div>
+              </div>
+
+              <div>
+                <label className="mb-1 block text-slate-500 dark:text-slate-400">访问域名 Endpoint *</label>
+                <input
+                  value={stEndpoint}
+                  onChange={(e) => setStEndpoint(e.target.value)}
+                  required
+                  placeholder={activeProviderMeta.endpointHint}
+                  className="w-full rounded-lg border border-slate-300 bg-white px-3 py-2 font-mono text-slate-900 outline-none focus:border-sky-500 dark:border-slate-700 dark:bg-slate-900 dark:text-white"
+                />
+              </div>
+
+              <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+                <div>
+                  <label className="mb-1 block text-slate-500 dark:text-slate-400">
+                    AccessKey (SecretId) {editingStorage ? '（留空则保持原值）' : '*'}
+                  </label>
+                  <input
+                    value={stAK}
+                    onChange={(e) => setStAK(e.target.value)}
+                    required={!editingStorage}
+                    placeholder={editingStorage ? editingStorage.access_key_masked || '保持不变' : '填写子账号 AK'}
+                    className="w-full rounded-lg border border-slate-300 bg-white px-3 py-2 font-mono text-slate-900 outline-none focus:border-sky-500 dark:border-slate-700 dark:bg-slate-900 dark:text-white"
+                  />
+                </div>
+                <div>
+                  <label className="mb-1 block text-slate-500 dark:text-slate-400">
+                    SecretKey {editingStorage ? '（留空则保持原值）' : '*'}
+                  </label>
+                  <input
+                    type="password"
+                    value={stSK}
+                    onChange={(e) => setStSK(e.target.value)}
+                    required={!editingStorage}
+                    placeholder={editingStorage ? '••••••••（留空不改）' : '填写子账号 SK'}
+                    className="w-full rounded-lg border border-slate-300 bg-white px-3 py-2 font-mono text-slate-900 outline-none focus:border-sky-500 dark:border-slate-700 dark:bg-slate-900 dark:text-white"
+                  />
+                </div>
+              </div>
+
+              <div>
+                <label className="mb-1 block text-slate-500 dark:text-slate-400">默认存储目录前缀</label>
+                <input
+                  value={stPrefix}
+                  onChange={(e) => setStPrefix(e.target.value)}
+                  placeholder="aegisops-backups"
+                  className="w-full rounded-lg border border-slate-300 bg-white px-3 py-2 font-mono text-slate-900 outline-none focus:border-sky-500 dark:border-slate-700 dark:bg-slate-900 dark:text-white"
+                />
+              </div>
+
+              {stModalError && (
+                <div className="rounded-lg bg-rose-500/10 p-2.5 text-rose-600 dark:text-rose-300">{stModalError}</div>
+              )}
+
+              {stModalTestResult && (
+                <div
+                  className={`rounded-lg border p-3 text-[11px] leading-relaxed ${
+                    stModalTestResult.status === 'ok_safe'
+                      ? 'border-emerald-500/40 bg-emerald-500/10 text-emerald-700 dark:text-emerald-300'
+                      : stModalTestResult.status === 'ok_dangerous'
+                        ? 'border-rose-500/60 bg-rose-500/15 text-rose-700 dark:text-rose-200'
+                        : 'border-amber-500/40 bg-amber-500/10 text-amber-700 dark:text-amber-300'
+                  }`}
+                >
+                  <div className="flex items-start gap-2">
+                    {stModalTestResult.status === 'ok_safe' ? (
+                      <ShieldCheck className="mt-0.5 h-4 w-4 shrink-0 text-emerald-500" />
+                    ) : stModalTestResult.status === 'ok_dangerous' ? (
+                      <ShieldAlert className="mt-0.5 h-4 w-4 shrink-0 text-rose-600 dark:text-rose-400" />
+                    ) : (
+                      <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0 text-amber-500" />
+                    )}
+                    <div className="space-y-1">
+                      <div className="font-semibold">
+                        {stModalTestResult.status === 'ok_safe'
+                          ? '连通性正常 · 防勒索权限审计通过'
+                          : stModalTestResult.status === 'ok_dangerous'
+                            ? '高危安全警告：检测到删除/编辑文件权限！'
+                            : '连通性测试失败'}
+                        {stModalTestResult.duration_ms > 0 ? ` (${stModalTestResult.duration_ms}ms)` : ''}
+                      </div>
+                      <p>{stModalTestResult.dangerous_warning || stModalTestResult.message}</p>
+                    </div>
+                  </div>
+                </div>
+              )}
+
+              <div className="flex flex-wrap items-center justify-between gap-2 pt-2">
+                <button
+                  type="button"
+                  disabled={stTesting}
+                  onClick={() => void handleTestDraftInModal()}
+                  className="inline-flex items-center gap-1.5 rounded-lg border border-sky-500/40 bg-sky-500/10 px-3 py-2 font-semibold text-sky-700 hover:bg-sky-500/20 disabled:opacity-50 dark:text-cyan-300"
+                >
+                  <ShieldCheck className="h-3.5 w-3.5" />
+                  {stTesting ? '测试与权限审计中...' : '测试连通与权限'}
+                </button>
+                <div className="flex items-center gap-2">
+                  <button
+                    type="button"
+                    onClick={() => setStorageModalOpen(false)}
+                    className="rounded-lg border border-slate-300 px-4 py-2 text-slate-700 hover:bg-slate-100 dark:border-slate-700 dark:text-slate-300 dark:hover:bg-slate-800"
+                  >
+                    取消
+                  </button>
+                  <button
+                    type="submit"
+                    disabled={stSaving}
+                    className="btn-primary rounded-lg px-4 py-2 font-semibold disabled:opacity-50"
+                  >
+                    {stSaving ? '保存中...' : '保存配置'}
+                  </button>
+                </div>
+              </div>
+            </form>
+          </div>
+        </div>
+      )}
+
+      {/* Modal 2: Create / Edit Backup Job */}
+      {jobModalOpen && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/65 p-4 backdrop-blur-sm">
+          <div className="ops-card max-h-[92vh] w-full max-w-lg overflow-y-auto rounded-[10px] p-5 md:p-6">
+            <div className="flex items-center justify-between border-b border-slate-200 pb-3 dark:border-slate-800">
+              <div className="flex items-center gap-2">
+                <DatabaseBackup className="h-4 w-4 text-sky-500 dark:text-cyan-400" />
+                <h3 className="text-sm font-semibold text-slate-900 dark:text-white">
+                  {editingJob ? '编辑定时备份任务' : '新建定时备份任务'}
+                </h3>
+              </div>
+              <button type="button" onClick={() => setJobModalOpen(false)} className="text-slate-400 hover:text-slate-700 dark:hover:text-white">
+                <X className="h-4 w-4" />
+              </button>
+            </div>
+
+            <form onSubmit={handleSaveJob} className="mt-4 space-y-3 text-xs">
+              <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+                <div>
+                  <label className="mb-1 block text-slate-500 dark:text-slate-400">任务名称 *</label>
+                  <input
+                    value={jobName}
+                    onChange={(e) => setJobName(e.target.value)}
+                    required
+                    placeholder="如：主库 MySQL 每日全量"
+                    className="w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-slate-900 outline-none focus:border-sky-500 dark:border-slate-700 dark:bg-slate-900 dark:text-white"
+                  />
+                </div>
+                <div>
+                  <label className="mb-1 block text-slate-500 dark:text-slate-400">执行节点 *</label>
+                  <select
+                    value={jobNodeId}
+                    onChange={(e) => setJobNodeId(Number(e.target.value))}
+                    required
+                    className="w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-slate-900 outline-none focus:border-sky-500 dark:border-slate-700 dark:bg-slate-900 dark:text-white"
+                  >
+                    <option value={0}>请选择服务器节点</option>
+                    {nodes.map((n) => (
+                      <option key={n.id} value={n.id}>
+                        {n.name} ({n.publicIp})
+                      </option>
+                    ))}
+                  </select>
+                </div>
+                <div>
+                  <label className="mb-1 block text-slate-500 dark:text-slate-400">备份类型</label>
+                  <select
+                    value={jobType}
+                    onChange={(e) => setJobType(e.target.value as 'mysql' | 'directory')}
+                    className="w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-slate-900 outline-none focus:border-sky-500 dark:border-slate-700 dark:bg-slate-900 dark:text-white"
+                  >
+                    <option value="mysql">MySQL 数据库 (mysqldump)</option>
+                    <option value="directory">目录 / 文件打包 (.tar.gz)</option>
+                  </select>
+                </div>
+                <div>
+                  <label className="mb-1 block text-slate-500 dark:text-slate-400">
+                    {jobType === 'mysql' ? '数据库名 *' : '目录绝对路径 *'}
+                  </label>
+                  <input
+                    value={jobTarget}
+                    onChange={(e) => setJobTarget(e.target.value)}
+                    required
+                    placeholder={jobType === 'mysql' ? '如：app_prod 或 --all-databases' : '如：/www/wwwroot/site'}
+                    className="w-full rounded-lg border border-slate-300 bg-white px-3 py-2 font-mono text-slate-900 outline-none focus:border-sky-500 dark:border-slate-700 dark:bg-slate-900 dark:text-white"
+                  />
+                </div>
+              </div>
+
+              <div>
+                <label className="mb-1 block text-slate-500 dark:text-slate-400">上传目标对象存储桶 *</label>
+                <select
+                  value={jobStorageId}
+                  onChange={(e) => setJobStorageId(Number(e.target.value))}
+                  required
+                  className="w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-slate-900 outline-none focus:border-sky-500 dark:border-slate-700 dark:bg-slate-900 dark:text-white"
+                >
+                  <option value={0}>请选择已配置的对象存储</option>
+                  {storages.map((s) => (
+                    <option key={s.id} value={s.id}>
+                      {s.name} ({providerLabel(s.provider)} · {s.bucket})
+                    </option>
+                  ))}
+                </select>
+                {selectedJobStorage && (selectedJobStorage.can_delete || selectedJobStorage.can_overwrite) && (
+                  <p className="mt-1 text-[11px] font-medium text-rose-600 dark:text-rose-400">
+                    注意：所选存储桶检测存在删除/覆盖权限，建议在云端收回删除权限并开启 WORM 锁定。
+                  </p>
+                )}
+              </div>
+
+              <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
+                <div>
+                  <label className="mb-1 block text-slate-500 dark:text-slate-400">Cron 定时计划</label>
+                  <input
+                    value={jobCron}
+                    onChange={(e) => setJobCron(e.target.value)}
+                    placeholder="0 3 * * *"
+                    className="w-full rounded-lg border border-slate-300 bg-white px-3 py-2 font-mono text-slate-900 outline-none focus:border-sky-500 dark:border-slate-700 dark:bg-slate-900 dark:text-white"
+                  />
+                </div>
+                <div>
+                  <label className="mb-1 block text-slate-500 dark:text-slate-400">本地保留天数</label>
+                  <input
+                    type="number"
+                    min={0}
+                    max={30}
+                    value={jobLocalKeepDays}
+                    onChange={(e) => setJobLocalKeepDays(Number(e.target.value) || 0)}
+                    className="w-full rounded-lg border border-slate-300 bg-white px-3 py-2 font-mono text-slate-900 outline-none focus:border-sky-500 dark:border-slate-700 dark:bg-slate-900 dark:text-white"
+                  />
+                </div>
+                <div>
+                  <label className="mb-1 block text-slate-500 dark:text-slate-400">体积骤降告警 (%)</label>
+                  <input
+                    type="number"
+                    min={5}
+                    max={95}
+                    value={jobSizeDropPct}
+                    onChange={(e) => setJobSizeDropPct(Number(e.target.value) || 30)}
+                    className="w-full rounded-lg border border-slate-300 bg-white px-3 py-2 font-mono text-slate-900 outline-none focus:border-sky-500 dark:border-slate-700 dark:bg-slate-900 dark:text-white"
+                  />
+                </div>
+              </div>
+
+              <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+                <div>
+                  <label className="mb-1 block text-slate-500 dark:text-slate-400">每日最晚完成时间（小时）</label>
+                  <input
+                    type="number"
+                    min={0}
+                    max={23}
+                    value={jobExpectedHour}
+                    onChange={(e) => setJobExpectedHour(Number(e.target.value) || 5)}
+                    className="w-full rounded-lg border border-slate-300 bg-white px-3 py-2 font-mono text-slate-900 outline-none focus:border-sky-500 dark:border-slate-700 dark:bg-slate-900 dark:text-white"
+                  />
+                </div>
+                <div>
+                  <label className="mb-1 block text-slate-500 dark:text-slate-400">自定义存储子目录（可选）</label>
+                  <input
+                    value={jobPrefix}
+                    onChange={(e) => setJobPrefix(e.target.value)}
+                    placeholder="留空则使用存储桶默认前缀"
+                    className="w-full rounded-lg border border-slate-300 bg-white px-3 py-2 font-mono text-slate-900 outline-none focus:border-sky-500 dark:border-slate-700 dark:bg-slate-900 dark:text-white"
+                  />
+                </div>
+              </div>
+
+              {jobModalError && (
+                <div className="rounded-lg bg-rose-500/10 p-2.5 text-rose-600 dark:text-rose-300">{jobModalError}</div>
+              )}
+
+              <div className="flex justify-end gap-2 pt-2">
+                <button
+                  type="button"
+                  onClick={() => setJobModalOpen(false)}
+                  className="rounded-lg border border-slate-300 px-4 py-2 text-slate-700 hover:bg-slate-100 dark:border-slate-700 dark:text-slate-300 dark:hover:bg-slate-800"
+                >
+                  取消
+                </button>
+                <button
+                  type="submit"
+                  disabled={jobSaving}
+                  className="btn-primary rounded-lg px-4 py-2 font-semibold disabled:opacity-50"
+                >
+                  {jobSaving ? '保存中...' : '保存任务'}
+                </button>
+              </div>
+            </form>
+          </div>
+        </div>
+      )}
     </div>
   );
 };

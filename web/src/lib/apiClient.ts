@@ -749,6 +749,8 @@ export function mapBackupJob(raw: Record<string, unknown>): BackupJob {
   const sizeMB = Number(raw.last_size_bytes ?? 0) / (1024 * 1024);
   return {
     id: Number(raw.id),
+    nodeId: Number(raw.node_id ?? 0) || undefined,
+    storageId: raw.storage_id != null ? Number(raw.storage_id) : null,
     nodeName: `节点 #${raw.node_id}`,
     provider: '腾讯云',
     name: String(raw.name ?? ''),
@@ -757,6 +759,9 @@ export function mapBackupJob(raw: Record<string, unknown>): BackupJob {
     target: String(raw.target ?? ''),
     cronExpr: String(raw.cron_expr ?? '0 3 * * *'),
     expectedBy: `${String(raw.expected_by_hour ?? 5).padStart(2, '0')}:00`,
+    localKeepDays: Number(raw.local_keep_days ?? 2),
+    prefix: String(raw.prefix ?? ''),
+    sizeDropThreshold: Number(raw.size_drop_threshold ?? 30),
     bucket: String(raw.bucket ?? ''),
     writeOnlyVerified: Boolean(raw.write_only_verified),
     wormEnabled: true,
@@ -769,6 +774,111 @@ export function mapBackupJob(raw: Record<string, unknown>): BackupJob {
     durationSec: 0,
     sizeTrendMB: Array(7).fill(Number(sizeMB.toFixed(1))),
   };
+}
+
+export async function fetchBackupStorages(): Promise<import('../types').BackupStorageItem[]> {
+  return apiFetch<import('../types').BackupStorageItem[]>('/api/backups/storages');
+}
+
+export async function createBackupStorage(payload: {
+  name: string;
+  provider: string;
+  bucket: string;
+  endpoint: string;
+  region: string;
+  prefix: string;
+  access_key: string;
+  secret_key: string;
+}): Promise<import('../types').BackupStorageItem> {
+  return apiFetch<import('../types').BackupStorageItem>('/api/backups/storages', {
+    method: 'POST',
+    body: JSON.stringify(payload),
+  });
+}
+
+export async function updateBackupStorage(
+  id: number,
+  payload: {
+    name: string;
+    provider: string;
+    bucket: string;
+    endpoint: string;
+    region: string;
+    prefix: string;
+    access_key?: string;
+    secret_key?: string;
+  },
+): Promise<import('../types').BackupStorageItem> {
+  return apiFetch<import('../types').BackupStorageItem>(`/api/backups/storages/${id}`, {
+    method: 'PUT',
+    body: JSON.stringify(payload),
+  });
+}
+
+export async function deleteBackupStorage(id: number): Promise<{ deleted: boolean }> {
+  return apiFetch<{ deleted: boolean }>(`/api/backups/storages/${id}`, { method: 'DELETE' });
+}
+
+export async function testBackupStorage(id: number): Promise<import('../types').StorageTestResult> {
+  return apiFetch<import('../types').StorageTestResult>(`/api/backups/storages/${id}/test`, { method: 'POST' });
+}
+
+export async function testBackupStorageDraft(payload: {
+  id?: number;
+  bucket: string;
+  endpoint: string;
+  region: string;
+  prefix: string;
+  access_key?: string;
+  secret_key?: string;
+}): Promise<import('../types').StorageTestResult> {
+  return apiFetch<import('../types').StorageTestResult>('/api/backups/storages/test', {
+    method: 'POST',
+    body: JSON.stringify(payload),
+  });
+}
+
+export async function createBackupJob(payload: {
+  node_id: number;
+  storage_id: number;
+  name: string;
+  backup_type: 'mysql' | 'directory';
+  target: string;
+  cron_expr: string;
+  expected_by_hour: number;
+  local_keep_days: number;
+  size_drop_threshold: number;
+  prefix?: string;
+}): Promise<Record<string, unknown>> {
+  return apiFetch<Record<string, unknown>>('/api/backups/jobs', {
+    method: 'POST',
+    body: JSON.stringify(payload),
+  });
+}
+
+export async function updateBackupJob(
+  id: number,
+  payload: {
+    node_id: number;
+    storage_id?: number;
+    name: string;
+    backup_type: 'mysql' | 'directory';
+    target: string;
+    cron_expr: string;
+    expected_by_hour: number;
+    local_keep_days: number;
+    size_drop_threshold: number;
+    prefix?: string;
+  },
+): Promise<Record<string, unknown>> {
+  return apiFetch<Record<string, unknown>>(`/api/backups/jobs/${id}`, {
+    method: 'PUT',
+    body: JSON.stringify(payload),
+  });
+}
+
+export async function deleteBackupJob(id: number): Promise<{ deleted: boolean }> {
+  return apiFetch<{ deleted: boolean }>(`/api/backups/jobs/${id}`, { method: 'DELETE' });
 }
 
 export function mapAlertEvent(raw: Record<string, unknown>): AlertEvent {

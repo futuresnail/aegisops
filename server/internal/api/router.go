@@ -163,8 +163,16 @@ func (s *Server) Router() *gin.Engine {
 		authGroup.POST("/access/fixed", s.requireAdmin(), s.handleCreateFixedGrant)
 		authGroup.POST("/access/grants/:id/revoke", s.requireWriteRole(), s.handleRevokeGrant)
 
+		authGroup.GET("/backups/storages", s.handleListBackupStorages)
+		authGroup.POST("/backups/storages", s.requireAdmin(), s.handleCreateBackupStorage)
+		authGroup.POST("/backups/storages/test", s.requireAdmin(), s.handleTestBackupStorageDraft)
+		authGroup.PUT("/backups/storages/:id", s.requireAdmin(), s.handleUpdateBackupStorage)
+		authGroup.DELETE("/backups/storages/:id", s.requireAdmin(), s.handleDeleteBackupStorage)
+		authGroup.POST("/backups/storages/:id/test", s.requireAdmin(), s.handleTestBackupStorage)
 		authGroup.GET("/backups/jobs", s.handleListBackupJobs)
 		authGroup.POST("/backups/jobs", s.requireAdmin(), s.handleCreateBackupJob)
+		authGroup.PUT("/backups/jobs/:id", s.requireAdmin(), s.handleUpdateBackupJob)
+		authGroup.DELETE("/backups/jobs/:id", s.requireAdmin(), s.handleDeleteBackupJob)
 		authGroup.POST("/backups/jobs/:id/trigger", s.requireAdmin(), s.handleTriggerBackup)
 		authGroup.GET("/backups/runs", s.handleListBackupRuns)
 
@@ -2086,6 +2094,7 @@ func (s *Server) handleListBackupJobs(c *gin.Context) {
 func (s *Server) handleCreateBackupJob(c *gin.Context) {
 	var req struct {
 		NodeID            uint    `json:"node_id" binding:"required"`
+		StorageID         *uint   `json:"storage_id"`
 		Name              string  `json:"name" binding:"required"`
 		BackupType        string  `json:"backup_type" binding:"required"`
 		Target            string  `json:"target" binding:"required"`
@@ -2094,8 +2103,8 @@ func (s *Server) handleCreateBackupJob(c *gin.Context) {
 		LocalKeepDays     int     `json:"local_keep_days"`
 		SizeDropThreshold float64 `json:"size_drop_threshold"`
 		StorageProvider   string  `json:"storage_provider"`
-		Bucket            string  `json:"bucket" binding:"required"`
-		Endpoint          string  `json:"endpoint" binding:"required"`
+		Bucket            string  `json:"bucket"`
+		Endpoint          string  `json:"endpoint"`
 		Region            string  `json:"region"`
 		Prefix            string  `json:"prefix"`
 		AccessKey         string  `json:"access_key"`
@@ -2105,33 +2114,67 @@ func (s *Server) handleCreateBackupJob(c *gin.Context) {
 		c.JSON(http.StatusBadRequest, gin.H{"error": err.Error()})
 		return
 	}
-	akEnc, err := crypto.EncryptAESGCM(s.cfg.EncryptKey, req.AccessKey)
-	if err != nil {
-		c.JSON(http.StatusInternalServerError, gin.H{"error": "密钥加密失败"})
-		return
-	}
-	skEnc, err := crypto.EncryptAESGCM(s.cfg.EncryptKey, req.SecretKey)
-	if err != nil {
-		c.JSON(http.StatusInternalServerError, gin.H{"error": "密钥加密失败"})
-		return
+	var (
+		storageProvider   = defaultStr(req.StorageProvider, "tencent_cos")
+		bucket            = strings.TrimSpace(req.Bucket)
+		endpoint          = strings.TrimSpace(req.Endpoint)
+		region            = strings.TrimSpace(req.Region)
+		prefix            = strings.Trim(strings.TrimSpace(req.Prefix), "/")
+		akEnc             string
+		skEnc             string
+		writeOnlyVerified bool
+	)
+	if req.StorageID != nil && *req.StorageID > 0 {
+		var st model.BackupStorage
+		if err := s.db.First(&st, *req.StorageID).Error; err != nil {
+			c.JSON(http.StatusBadRequest, gin.H{"error": "所选对象存储不存在"})
+			return
+		}
+		storageProvider = st.Provider
+		bucket = st.Bucket
+		endpoint = st.Endpoint
+		region = st.Region
+		if prefix == "" {
+			prefix = st.Prefix
+		}
+		akEnc = st.AccessKeyEnc
+		skEnc = st.SecretKeyEnc
+		writeOnlyVerified = st.WriteOnlyVerified
+	} else {
+		if bucket == "" || endpoint == "" {
+			c.JSON(http.StatusBadRequest, gin.H{"error": "请选择已配置的对象存储，或手动填写 Bucket 与 Endpoint"})
+			return
+		}
+		var err error
+		akEnc, err = crypto.EncryptAESGCM(s.cfg.EncryptKey, req.AccessKey)
+		if err != nil {
+			c.JSON(http.StatusInternalServerError, gin.H{"error": "密钥加密失败"})
+			return
+		}
+		skEnc, err = crypto.EncryptAESGCM(s.cfg.EncryptKey, req.SecretKey)
+		if err != nil {
+			c.JSON(http.StatusInternalServerError, gin.H{"error": "密钥加密失败"})
+			return
+		}
 	}
 	job := model.BackupJob{
 		NodeID:            req.NodeID,
-		Name:              req.Name,
-		BackupType:        req.BackupType,
-		Target:            req.Target,
+		StorageID:         req.StorageID,
+		Name:              strings.TrimSpace(req.Name),
+		BackupType:        strings.TrimSpace(req.BackupType),
+		Target:            strings.TrimSpace(req.Target),
 		CronExpr:          defaultStr(req.CronExpr, "0 3 * * *"),
 		ExpectedByHour:    defaultInt(req.ExpectedByHour, 5),
 		LocalKeepDays:     defaultInt(req.LocalKeepDays, 2),
 		SizeDropThreshold: req.SizeDropThreshold,
-		StorageProvider:   defaultStr(req.StorageProvider, "tencent_cos"),
-		Bucket:            req.Bucket,
-		Endpoint:          req.Endpoint,
-		Region:            strings.TrimSpace(req.Region),
-		Prefix:            req.Prefix,
+		StorageProvider:   storageProvider,
+		Bucket:            bucket,
+		Endpoint:          endpoint,
+		Region:            region,
+		Prefix:            prefix,
 		AccessKeyEnc:      akEnc,
 		SecretKeyEnc:      skEnc,
-		WriteOnlyVerified: false, // Verified only after remote test/audit
+		WriteOnlyVerified: writeOnlyVerified,
 		Enabled:           true,
 	}
 	if job.SizeDropThreshold <= 0 {
@@ -2142,8 +2185,27 @@ func (s *Server) handleCreateBackupJob(c *gin.Context) {
 }
 
 func (s *Server) dispatchBackupJob(job *model.BackupJob) (bool, string, string, error) {
-	ak, _ := crypto.DecryptAESGCM(s.cfg.EncryptKey, job.AccessKeyEnc)
-	sk, _ := crypto.DecryptAESGCM(s.cfg.EncryptKey, job.SecretKeyEnc)
+	bucket := job.Bucket
+	endpoint := job.Endpoint
+	region := job.Region
+	prefix := job.Prefix
+	akEnc := job.AccessKeyEnc
+	skEnc := job.SecretKeyEnc
+	if job.StorageID != nil && *job.StorageID > 0 {
+		var st model.BackupStorage
+		if err := s.db.First(&st, *job.StorageID).Error; err == nil {
+			bucket = st.Bucket
+			endpoint = st.Endpoint
+			region = st.Region
+			if strings.TrimSpace(prefix) == "" {
+				prefix = st.Prefix
+			}
+			akEnc = st.AccessKeyEnc
+			skEnc = st.SecretKeyEnc
+		}
+	}
+	ak, _ := crypto.DecryptAESGCM(s.cfg.EncryptKey, akEnc)
+	sk, _ := crypto.DecryptAESGCM(s.cfg.EncryptKey, skEnc)
 	cmdID := fmt.Sprintf("bk-%d-%s", job.ID, crypto.GenerateRandomToken(6))
 
 	var node model.Node
@@ -2171,10 +2233,10 @@ func (s *Server) dispatchBackupJob(job *model.BackupJob) (bool, string, string, 
 		BackupType:    job.BackupType,
 		Target:        job.Target,
 		LocalKeepDays: job.LocalKeepDays,
-		Bucket:        job.Bucket,
-		Endpoint:      job.Endpoint,
-		Region:        job.Region,
-		Prefix:        job.Prefix,
+		Bucket:        bucket,
+		Endpoint:      endpoint,
+		Region:        region,
+		Prefix:        prefix,
 		AccessKey:     ak,
 		SecretKey:     sk,
 	})

@@ -1906,7 +1906,14 @@ export default function App() {
               />
             )}
             {activeTab === 'backups' && (
-              <BackupsPage theme={theme} jobs={backups} onTriggerBackup={handleTriggerBackup} />
+              <BackupsPage
+                theme={theme}
+                jobs={backups}
+                nodes={nodes}
+                isLiveMode={isLiveMode}
+                onTriggerBackup={handleTriggerBackup}
+                onRefreshJobs={refreshLiveClusterData}
+              />
             )}
             {activeTab === 'alerts' && (
               <AlertsPage

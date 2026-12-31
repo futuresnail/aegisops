@@ -191,9 +191,31 @@ type NodeCommandDelivery struct {
 	UpdatedAt     time.Time  `json:"updated_at"`
 }
 
+type BackupStorage struct {
+	ID                uint       `gorm:"primaryKey" json:"id"`
+	Name              string     `gorm:"size:100;not null" json:"name"`
+	Provider          string     `gorm:"size:32;default:tencent_cos" json:"provider"` // tencent_cos, aliyun_oss, huawei_obs, qiniu_kodo, cloudflare_r2, aws_s3, minio, custom_s3
+	Bucket            string     `gorm:"size:128;not null" json:"bucket"`
+	Endpoint          string     `gorm:"size:255;not null" json:"endpoint"`
+	Region            string     `gorm:"size:64" json:"region"`
+	Prefix            string     `gorm:"size:128;default:aegisops-backups" json:"prefix"`
+	AccessKeyEnc      string     `gorm:"type:text" json:"-"`
+	SecretKeyEnc      string     `gorm:"type:text" json:"-"`
+	AccessKeyMasked   string     `gorm:"-" json:"access_key_masked"`
+	LastTestStatus    string     `gorm:"size:24;default:untested" json:"last_test_status"` // untested, ok_safe, ok_dangerous, failed
+	LastTestMessage   string     `gorm:"type:text" json:"last_test_message"`
+	WriteOnlyVerified bool       `gorm:"default:false" json:"write_only_verified"`
+	CanDelete         bool       `gorm:"default:false" json:"can_delete"`
+	CanOverwrite      bool       `gorm:"default:false" json:"can_overwrite"`
+	LastTestedAt      *time.Time `json:"last_tested_at"`
+	CreatedAt         time.Time  `json:"created_at"`
+	UpdatedAt         time.Time  `json:"updated_at"`
+}
+
 type BackupJob struct {
 	ID                uint       `gorm:"primaryKey" json:"id"`
 	NodeID            uint       `gorm:"index;not null" json:"node_id"`
+	StorageID         *uint      `gorm:"index" json:"storage_id"`
 	Name              string     `gorm:"size:100;not null" json:"name"`
 	BackupType        string     `gorm:"size:32;not null" json:"backup_type"` // mysql, directory, custom
 	Target            string     `gorm:"size:255;not null" json:"target"`     // db name or directory path
@@ -492,6 +514,7 @@ func InitDB(driver, dsn, adminUser, adminPass, adminPhone, adminEmail string) (*
 		&ACLPolicyState{},
 		&NodeCommandDelivery{},
 		&AccessInvite{},
+		&BackupStorage{},
 		&BackupJob{},
 		&BackupRun{},
 		&AlertChannel{},
