@@ -590,7 +590,7 @@ func (s *Server) handleManualTestBackupStorage(c *gin.Context) {
 			out.Message = fmt.Sprintf("编辑测试请求失败：%v", reqErr)
 		} else if st >= 200 && st < 300 {
 			out.OK = true
-			out.Message = fmt.Sprintf("已写入覆盖 (HTTP %d)：S3 协议中上传与同名覆盖共用 PutObject（正常现象，正式备份文件名含时间戳不会互相覆盖）；如需保留历史版本可在存储桶开启「版本控制 / WORM 锁定」。", st)
+			out.Message = fmt.Sprintf("提示 (HTTP %d)：当前允许覆盖编辑同名文件，请确认已在对象存储桶开启「文件版本控制」，这样即使文件被编辑覆盖，在一定周期内仍可找回历史版本。", st)
 		} else if st == 403 || st == 405 || st == 412 {
 			out.OK = true
 			out.SafeBlocked = true

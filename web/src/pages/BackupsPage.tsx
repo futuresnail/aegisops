@@ -722,6 +722,15 @@ export const BackupsPage: React.FC<BackupsPageProps> = ({
                       {liveTest?.message || st.last_test_message}
                     </div>
                   )}
+
+                  {!isDangerous && isSafe && (st.can_overwrite || liveTest?.can_overwrite) && (
+                    <div className="mt-2 flex items-start gap-2 rounded-lg border border-amber-500/45 bg-amber-500/10 px-3 py-2 text-[11px] leading-relaxed text-amber-800 dark:text-amber-200">
+                      <AlertTriangle className="mt-0.5 h-3.5 w-3.5 shrink-0 text-amber-600 dark:text-amber-400" />
+                      <span>
+                        <strong>版本控制提醒：</strong>当前允许覆盖编辑同名文件，请确认已在对象存储桶开启<strong>「文件版本控制」</strong>，这样即使文件被覆盖编辑，在一定周期内仍可找回历史版本。
+                      </span>
+                    </div>
+                  )}
                 </div>
               );
             })}
@@ -1373,12 +1382,15 @@ const ManualProbePanel: React.FC<{
         {MANUAL_ACTIONS.map((item) => {
           const r = results[item.key];
           const busy = busyKey === `${scopeKey}:${item.key}`;
+          const isEditWarn = item.key === 'edit' && r?.ok && !r?.safe_blocked;
           const btnStyle = r
             ? r.dangerous
               ? 'border-rose-500/60 bg-rose-500/15 text-rose-700 dark:text-rose-200'
-              : r.ok
-                ? 'border-emerald-500/50 bg-emerald-500/15 text-emerald-700 dark:text-emerald-300'
-                : 'border-amber-500/50 bg-amber-500/10 text-amber-700 dark:text-amber-300'
+              : isEditWarn
+                ? 'border-amber-500/60 bg-amber-500/15 text-amber-800 dark:text-amber-200'
+                : r.ok
+                  ? 'border-emerald-500/50 bg-emerald-500/15 text-emerald-700 dark:text-emerald-300'
+                  : 'border-amber-500/50 bg-amber-500/10 text-amber-700 dark:text-amber-300'
             : 'border-slate-300 bg-white text-slate-700 hover:border-violet-400 hover:text-violet-700 dark:border-slate-700 dark:bg-slate-900 dark:text-slate-200 dark:hover:border-violet-500';
           return (
             <button
@@ -1412,9 +1424,11 @@ const ManualProbePanel: React.FC<{
           className={`mt-2 rounded-md border px-2.5 py-2 leading-relaxed ${
             latest.dangerous
               ? 'border-rose-500/50 bg-rose-500/15 text-rose-700 dark:text-rose-200'
-              : latest.ok
-                ? 'border-emerald-500/35 bg-emerald-500/10 text-emerald-700 dark:text-emerald-300'
-                : 'border-amber-500/35 bg-amber-500/10 text-amber-700 dark:text-amber-300'
+              : latest.action === 'edit' && latest.ok && !latest.safe_blocked
+                ? 'border-amber-500/50 bg-amber-500/12 text-amber-800 dark:text-amber-200'
+                : latest.ok
+                  ? 'border-emerald-500/35 bg-emerald-500/10 text-emerald-700 dark:text-emerald-300'
+                  : 'border-amber-500/35 bg-amber-500/10 text-amber-700 dark:text-amber-300'
           }`}
         >
           <div>
