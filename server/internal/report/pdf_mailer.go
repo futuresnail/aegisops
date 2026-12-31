@@ -4,13 +4,18 @@ import (
 	"bytes"
 	"crypto/tls"
 	"encoding/base64"
+	"encoding/binary"
 	"fmt"
 	"html"
 	"mime"
 	"net"
 	"net/smtp"
+	"os"
+	"path/filepath"
 	"strings"
 	"time"
+
+	"github.com/signintech/gopdf"
 )
 
 type DailyNodeRow struct {
@@ -282,181 +287,351 @@ func metricHexColor(v float64) string {
 	return "#0284c7"
 }
 
-// GenerateDailyPDF produces a professionally styled, self-contained PDF 1.4 executive report
-// using pure Go stdlib (with vector header banner, KPI cards, node table, and clean typography).
-func GenerateDailyPDF(data DailySummaryData) []byte {
-	var stream bytes.Buffer
-
-	// 1. Deep Navy Header Banner (0, 742, 595, 100)
-	stream.WriteString("0.05 0.11 0.22 rg\n0 742 595 100 re f\n")
-	// Cyan Accent Strip at bottom of header
-	stream.WriteString("0.01 0.52 0.78 rg\n0 739 595 3 re f\n")
-
-	// Header Text
-	stream.WriteString("BT\n")
-	stream.WriteString("0.22 0.74 0.97 rg\n/F2 10 Tf\n42 814 Td\n(AEGISOPS  |  ZERO-TRUST INFRASTRUCTURE & SECURITY CENTER) Tj\n")
-	stream.WriteString("1 1 1 rg\n/F2 18 Tf\n0 -26 Td\n(Daily Operations & Security Audit Report) Tj\n")
-	stream.WriteString("0.78 0.84 0.91 rg\n/F1 9.5 Tf\n0 -20 Td\n")
-	stream.WriteString(fmt.Sprintf("(Report Date: %s    |    Generated: %s) Tj\n",
-		escapePDFString(sanitizePDFText(data.ReportDate)),
-		escapePDFString(sanitizePDFText(data.GeneratedAt))))
-	stream.WriteString("ET\n")
-
-	// Health Pill on Top-Right
-	pillR, pillG, pillB := 0.02, 0.59, 0.41
-	pillText := "STATUS: HEALTHY"
-	if data.FiringAlerts > 0 {
-		pillR, pillG, pillB = 0.88, 0.11, 0.28
-		pillText = fmt.Sprintf("ALERTS: %d FIRING", data.FiringAlerts)
-	} else if data.ExpiringTLS > 0 || (data.TotalNodes > 0 && data.OnlineNodes < data.TotalNodes) {
-		pillR, pillG, pillB = 0.85, 0.47, 0.02
-		pillText = "STATUS: ATTENTION"
+func chineseFontCandidates() []string {
+	candidates := []string{
+		strings.TrimSpace(os.Getenv("OPS_PDF_FONT_PATH")),
+		"/usr/share/fonts/wenquanyi/wqy-zenhei.ttc",
+		"/usr/share/fonts/wqy-zenhei/wqy-zenhei.ttc",
+		"/usr/share/fonts/truetype/wqy/wqy-zenhei.ttc",
+		"/usr/share/fonts/noto/NotoSansCJK-Regular.ttc",
+		"/System/Library/Fonts/Supplemental/Songti.ttc",
+		"/Library/Fonts/Arial Unicode.ttf",
+		"/System/Library/Fonts/STHeiti Medium.ttc",
 	}
-	stream.WriteString(fmt.Sprintf("%.2f %.2f %.2f rg\n442 794 114 22 re f\n", pillR, pillG, pillB))
-	stream.WriteString("BT\n1 1 1 rg\n/F2 9 Tf\n454 802 Td\n")
-	stream.WriteString(fmt.Sprintf("(%s) Tj\nET\n", escapePDFString(pillText)))
+	var out []string
+	seen := make(map[string]bool)
+	for _, p := range candidates {
+		if p == "" || seen[p] {
+			continue
+		}
+		if st, err := os.Stat(p); err == nil && !st.IsDir() {
+			seen[p] = true
+			out = append(out, p)
+		}
+	}
+	_ = filepath.Walk("/usr/share/fonts", func(path string, info os.FileInfo, err error) error {
+		if err != nil || info == nil || info.IsDir() || seen[path] {
+			return nil
+		}
+		low := strings.ToLower(info.Name())
+		if (strings.HasSuffix(low, ".ttc") || strings.HasSuffix(low, ".ttf")) &&
+			(strings.Contains(low, "wqy") || strings.Contains(low, "cjk") || strings.Contains(low, "noto") || strings.Contains(low, "hei") || strings.Contains(low, "song")) {
+			seen[path] = true
+			out = append(out, path)
+		}
+		return nil
+	})
+	return out
+}
 
-	// 2. Executive KPI Cards (4 boxes across y=652..718)
+func findChineseFontPath() string {
+	list := chineseFontCandidates()
+	if len(list) == 0 {
+		return ""
+	}
+	return list[0]
+}
+
+// GenerateDailyPDF produces a professionally styled, 100% Chinese PDF 1.4 executive report
+// with embedded subsetted TrueType CJK font (renders crisply in Chrome, Safari, Preview, Windows, Aliyun/QQ Mail).
+func GenerateDailyPDF(data DailySummaryData) []byte {
+	for _, fontPath := range chineseFontCandidates() {
+		if b, err := generateChineseGoPDF(data, fontPath); err == nil && len(b) > 0 {
+			return b
+		}
+	}
+	return generateFallbackASCIIPDF(data)
+}
+
+// extractTTFBytes reads a .ttf file directly or unpacks font #0 from a TrueType Collection (.ttc)
+// into a standalone in-memory .ttf buffer so gopdf can subset & embed Chinese glyphs cleanly.
+func extractTTFBytes(path string) ([]byte, error) {
+	raw, err := os.ReadFile(path)
+	if err != nil {
+		return nil, err
+	}
+	if len(raw) < 16 || string(raw[:4]) != "ttcf" {
+		return raw, nil
+	}
+	numFonts := binary.BigEndian.Uint32(raw[8:12])
+	if numFonts == 0 || len(raw) < 16 {
+		return nil, fmt.Errorf("empty ttc font collection")
+	}
+	fontOff := int(binary.BigEndian.Uint32(raw[12:16]))
+	if fontOff < 0 || fontOff+12 > len(raw) {
+		return nil, fmt.Errorf("invalid ttc font offset")
+	}
+	numTables := int(binary.BigEndian.Uint16(raw[fontOff+4 : fontOff+6]))
+	dirEnd := fontOff + 12 + numTables*16
+	if numTables <= 0 || dirEnd > len(raw) {
+		return nil, fmt.Errorf("invalid ttc table directory")
+	}
+
+	headerSize := 12 + numTables*16
+	var out bytes.Buffer
+	out.Write(raw[fontOff : fontOff+12])
+
+	type tbl struct {
+		rec    []byte
+		srcOff int
+		length int
+	}
+	tables := make([]tbl, 0, numTables)
+	nextOff := headerSize
+	for i := 0; i < numTables; i++ {
+		recPos := fontOff + 12 + i*16
+		srcOff := int(binary.BigEndian.Uint32(raw[recPos+8 : recPos+12]))
+		length := int(binary.BigEndian.Uint32(raw[recPos+12 : recPos+16]))
+		if srcOff < 0 || length < 0 || srcOff+length > len(raw) {
+			return nil, fmt.Errorf("invalid ttc table bounds")
+		}
+		recCopy := make([]byte, 16)
+		copy(recCopy, raw[recPos:recPos+16])
+		binary.BigEndian.PutUint32(recCopy[8:12], uint32(nextOff))
+		out.Write(recCopy)
+		tables = append(tables, tbl{rec: recCopy, srcOff: srcOff, length: length})
+		padded := (length + 3) &^ 3
+		nextOff += padded
+	}
+	for _, t := range tables {
+		out.Write(raw[t.srcOff : t.srcOff+t.length])
+		if pad := (4 - (t.length % 4)) % 4; pad > 0 {
+			out.Write(make([]byte, pad))
+		}
+	}
+	return out.Bytes(), nil
+}
+
+func generateChineseGoPDF(data DailySummaryData, fontPath string) ([]byte, error) {
+	siteName := strings.TrimSpace(data.SiteName)
+	if siteName == "" {
+		siteName = "海滩云卫 AegisOps"
+	}
+
+	ttfBytes, err := extractTTFBytes(fontPath)
+	if err != nil {
+		return nil, err
+	}
+
+	pdf := gopdf.GoPdf{}
+	pdf.Start(gopdf.Config{PageSize: *gopdf.PageSizeA4}) // 595.28 x 841.89 pt
+	pdf.AddPage()
+
+	if err := pdf.AddTTFFontData("zh", ttfBytes); err != nil {
+		return nil, err
+	}
+
+	drawText := func(x, y, size float64, r, g, b uint8, text string) {
+		_ = pdf.SetFont("zh", "", size)
+		pdf.SetTextColor(r, g, b)
+		pdf.SetXY(x, y)
+		_ = pdf.Text(text)
+	}
+
+	// 1. Deep Navy Header Banner (0, 0, 595.28, 102)
+	pdf.SetFillColor(12, 27, 56)
+	pdf.RectFromUpperLeftWithStyle(0, 0, 595.28, 102, "F")
+	// Cyan Accent Bar
+	pdf.SetFillColor(2, 132, 199)
+	pdf.RectFromUpperLeftWithStyle(0, 102, 595.28, 3, "F")
+
+	drawText(40, 28, 10, 56, 189, 248, siteName+"  |  多云零信任运维与安全监控中心")
+	drawText(40, 56, 18, 255, 255, 255, "每日服务器运维与安全巡检日报")
+	drawText(40, 80, 9.5, 203, 213, 225, fmt.Sprintf("巡检日期：%s    |    生成时间：%s", data.ReportDate, data.GeneratedAt))
+
+	// Status Pill on Top-Right
+	pillR, pillG, pillB := uint8(5), uint8(150), uint8(105)
+	pillText := "状态：全集群健康"
+	if data.FiringAlerts > 0 {
+		pillR, pillG, pillB = 225, 29, 72
+		pillText = fmt.Sprintf("待处理告警：%d 条", data.FiringAlerts)
+	} else if data.ExpiringTLS > 0 || (data.TotalNodes > 0 && data.OnlineNodes < data.TotalNodes) {
+		pillR, pillG, pillB = 217, 119, 6
+		pillText = "状态：部分需关注"
+	}
+	pdf.SetFillColor(pillR, pillG, pillB)
+	pdf.RectFromUpperLeftWithStyle(440, 32, 116, 24, "F")
+	drawText(452, 47, 9.5, 255, 255, 255, pillText)
+
+	// 2. Executive KPI Cards (4 boxes at y=126..194)
 	type kpiBox struct {
 		label string
 		value string
 		sub   string
+		vr    uint8
+		vg    uint8
+		vb    uint8
+	}
+	alertR, alertG, alertB := uint8(5), uint8(150), uint8(105)
+	if data.FiringAlerts > 0 {
+		alertR, alertG, alertB = 225, 29, 72
 	}
 	kpis := []kpiBox{
-		{"ONLINE NODES", fmt.Sprintf("%d / %d", data.OnlineNodes, data.TotalNodes), fmt.Sprintf("CPU %.1f%%  MEM %.1f%%", data.AvgCPU, data.AvgMem)},
-		{"FIRING ALERTS", fmt.Sprintf("%d", data.FiringAlerts), "Real-time Security"},
-		{"ACTIVE ALLOWLIST", fmt.Sprintf("%d IPs", data.ActiveGrants), "Zero-Trust Gate"},
-		{"BACKUPS / DOMAINS", fmt.Sprintf("%d / %d", data.HealthyBackups, data.TotalBackups), fmt.Sprintf("%d Domains (%d Exp)", data.TotalDomains, data.ExpiringTLS)},
+		{"在线主机", fmt.Sprintf("%d / %d", data.OnlineNodes, data.TotalNodes), fmt.Sprintf("CPU %.1f%% · 内存 %.1f%%", data.AvgCPU, data.AvgMem), 15, 23, 42},
+		{"待处理告警", fmt.Sprintf("%d 条", data.FiringAlerts), "实时安全与资源巡检", alertR, alertG, alertB},
+		{"有效放行 IP", fmt.Sprintf("%d 条", data.ActiveGrants), "零信任动态门禁生效", 2, 132, 199},
+		{"备份 / 域名证书", fmt.Sprintf("%d / %d", data.HealthyBackups, data.TotalBackups), fmt.Sprintf("%d 域名 · %d 证书预警", data.TotalDomains, data.ExpiringTLS), 15, 23, 42},
 	}
 	for i, k := range kpis {
-		x := 42 + i*130
-		stream.WriteString("0.97 0.98 0.99 rg\n0.85 0.89 0.93 RG\n0.8 w\n")
-		stream.WriteString(fmt.Sprintf("%d 652 122 66 re B\n", x))
-		stream.WriteString("BT\n")
-		stream.WriteString("0.40 0.46 0.55 rg\n/F2 7.5 Tf\n")
-		stream.WriteString(fmt.Sprintf("%d 702 Td (%s) Tj\n", x+10, escapePDFString(k.label)))
-		stream.WriteString("0.06 0.09 0.16 rg\n/F2 15 Tf\n")
-		stream.WriteString(fmt.Sprintf("0 -22 Td (%s) Tj\n", escapePDFString(k.value)))
-		stream.WriteString("0.40 0.46 0.55 rg\n/F1 7.5 Tf\n")
-		stream.WriteString(fmt.Sprintf("0 -16 Td (%s) Tj\n", escapePDFString(k.sub)))
-		stream.WriteString("ET\n")
+		x := 40.0 + float64(i)*131.0
+		pdf.SetFillColor(248, 250, 252)
+		pdf.SetStrokeColor(220, 228, 238)
+		pdf.SetLineWidth(0.7)
+		pdf.RectFromUpperLeftWithStyle(x, 126, 123, 68, "FD")
+		drawText(x+10, 143, 8.5, 100, 116, 139, k.label)
+		drawText(x+10, 168, 15, k.vr, k.vg, k.vb, k.value)
+		drawText(x+10, 185, 7.8, 100, 116, 139, k.sub)
 	}
 
-	// 3. Node Inventory Table
-	y := 622
-	stream.WriteString("0.01 0.52 0.78 rg\n42 620 3 13 re f\n")
-	stream.WriteString("BT\n0.06 0.09 0.16 rg\n/F2 11 Tf\n52 622 Td\n(Managed Server Nodes Summary) Tj\nET\n")
+	// 3. Managed Server Nodes Table
+	y := 222.0
+	pdf.SetFillColor(2, 132, 199)
+	pdf.RectFromUpperLeftWithStyle(40, y-11, 3, 13, "F")
+	drawText(50, y, 11.5, 15, 23, 42, "服务器节点健康明细")
 
-	// Table Header Bar
-	y -= 24
-	stream.WriteString(fmt.Sprintf("0.94 0.96 0.98 rg\n42 %d 512 20 re f\n", y))
-	stream.WriteString("BT\n0.28 0.34 0.42 rg\n/F2 8.5 Tf\n")
-	stream.WriteString(fmt.Sprintf("50 %d Td (Public IP) Tj\n", y+7))
-	stream.WriteString("115 0 Td (Status) Tj\n")
-	stream.WriteString("70 0 Td (CPU) Tj\n")
-	stream.WriteString("65 0 Td (Memory) Tj\n")
-	stream.WriteString("70 0 Td (Disk) Tj\n")
-	stream.WriteString("70 0 Td (Agent Version) Tj\nET\n")
+	y += 14
+	pdf.SetFillColor(241, 245, 249)
+	pdf.RectFromUpperLeftWithStyle(40, y, 516, 22, "F")
+	drawText(48, y+14, 8.5, 71, 85, 105, "节点别名")
+	drawText(158, y+14, 8.5, 71, 85, 105, "公网 IP")
+	drawText(262, y+14, 8.5, 71, 85, 105, "状态")
+	drawText(318, y+14, 8.5, 71, 85, 105, "CPU")
+	drawText(374, y+14, 8.5, 71, 85, 105, "内存")
+	drawText(430, y+14, 8.5, 71, 85, 105, "磁盘")
+	drawText(486, y+14, 8.5, 71, 85, 105, "组件版本")
+	y += 22
 
 	if len(data.Nodes) == 0 {
-		y -= 22
-		stream.WriteString(fmt.Sprintf("BT\n0.45 0.50 0.58 rg\n/F1 9 Tf\n50 %d Td (No server nodes enrolled yet.) Tj\nET\n", y+7))
+		drawText(48, y+16, 9, 100, 116, 139, "暂未纳管服务器节点。")
+		y += 26
 	} else {
 		maxRows := len(data.Nodes)
-		if maxRows > 10 {
-			maxRows = 10
+		if maxRows > 12 {
+			maxRows = 12
 		}
 		for i := 0; i < maxRows; i++ {
 			n := data.Nodes[i]
-			y -= 20
 			if i%2 == 1 {
-				stream.WriteString(fmt.Sprintf("0.98 0.99 1.00 rg\n42 %d 512 20 re f\n", y))
+				pdf.SetFillColor(248, 250, 252)
+				pdf.RectFromUpperLeftWithStyle(40, y, 516, 22, "F")
 			}
-			stream.WriteString(fmt.Sprintf("0.88 0.91 0.94 RG\n0.5 w\n42 %d m 554 %d l S\n", y, y))
-			st := strings.ToUpper(sanitizePDFText(n.Status))
-			if st == "" {
-				st = "OFFLINE"
+			pdf.SetStrokeColor(226, 232, 240)
+			pdf.SetLineWidth(0.5)
+			pdf.Line(40, y+22, 556, y+22)
+
+			stLabel := "离线"
+			stR, stG, stB := uint8(100), uint8(116), uint8(139)
+			if n.Status == "online" {
+				stLabel = "在线"
+				stR, stG, stB = 21, 128, 61
+			} else if n.Status == "warning" {
+				stLabel = "预警"
+				stR, stG, stB = 180, 83, 9
 			}
-			ver := sanitizePDFText(n.AgentVersion)
+			ver := strings.TrimSpace(n.AgentVersion)
 			if ver == "" {
 				ver = "-"
 			}
-			stream.WriteString("BT\n0.12 0.16 0.24 rg\n/F1 8.5 Tf\n")
-			stream.WriteString(fmt.Sprintf("50 %d Td (%s) Tj\n", y+6, escapePDFString(sanitizePDFText(n.PublicIP))))
-			stream.WriteString(fmt.Sprintf("115 0 Td (%s) Tj\n", escapePDFString(st)))
-			stream.WriteString(fmt.Sprintf("70 0 Td (%.1f%%) Tj\n", n.CPUUsage))
-			stream.WriteString(fmt.Sprintf("65 0 Td (%.1f%%) Tj\n", n.MemUsage))
-			stream.WriteString(fmt.Sprintf("70 0 Td (%.1f%%) Tj\n", n.DiskUsage))
-			stream.WriteString(fmt.Sprintf("70 0 Td (%s) Tj\nET\n", escapePDFString(ver)))
+			nameTrunc := n.Name
+			if runes := []rune(nameTrunc); len(runes) > 10 {
+				nameTrunc = string(runes[:10]) + ".."
+			}
+			drawText(48, y+14, 8.8, 15, 23, 42, nameTrunc)
+			drawText(158, y+14, 8.5, 51, 65, 85, n.PublicIP)
+			drawText(262, y+14, 8.5, stR, stG, stB, stLabel)
+			drawText(318, y+14, 8.5, 2, 132, 199, fmt.Sprintf("%.1f%%", n.CPUUsage))
+			drawText(374, y+14, 8.5, 79, 70, 229, fmt.Sprintf("%.1f%%", n.MemUsage))
+			drawText(430, y+14, 8.5, 51, 65, 85, fmt.Sprintf("%.1f%%", n.DiskUsage))
+			drawText(486, y+14, 8.5, 71, 85, 105, ver)
+			y += 22
 		}
 	}
 
 	// 4. Key Findings Section
-	y -= 34
-	if y < 130 {
-		y = 130
+	y += 28
+	if y > 720 {
+		y = 720
 	}
-	stream.WriteString(fmt.Sprintf("0.31 0.27 0.90 rg\n42 %d 3 13 re f\n", y-2))
-	stream.WriteString(fmt.Sprintf("BT\n0.06 0.09 0.16 rg\n/F2 11 Tf\n52 %d Td\n(Key Findings & Action Items) Tj\nET\n", y))
+	pdf.SetFillColor(79, 70, 229)
+	pdf.RectFromUpperLeftWithStyle(40, y-11, 3, 13, "F")
+	drawText(50, y, 11.5, 15, 23, 42, "巡检结论与处置建议")
+	y += 18
 
-	findings := make([]string, 0, 5)
+	findings := make([]string, 0, 6)
 	for _, h := range data.Highlights {
-		if clean := sanitizePDFText(h); clean != "" {
+		if clean := strings.TrimSpace(h); clean != "" {
 			findings = append(findings, clean)
 		}
 	}
 	if len(findings) == 0 {
-		if data.FiringAlerts == 0 && data.ExpiringTLS == 0 && (data.TotalBackups == 0 || data.HealthyBackups == data.TotalBackups) {
-			findings = append(findings, "All monitored servers, zero-trust allowlists, backups, and TLS certificates are healthy.")
+		if data.FiringAlerts == 0 && data.ExpiringTLS == 0 && (data.TotalBackups == 0 || data.HealthyBackups == data.TotalBackups) && data.OnlineNodes == data.TotalNodes {
+			findings = append(findings, "今日全集群节点、零信任放行规则、对象存储只写备份与域名 SSL 证书均运行平稳，无需人工介入。")
 		} else {
 			if data.FiringAlerts > 0 {
-				findings = append(findings, fmt.Sprintf("%d firing alerts require operator review in the AegisOps dashboard.", data.FiringAlerts))
+				findings = append(findings, fmt.Sprintf("当前有 %d 条待处理安全或资源告警，请登录控制台及时核查。", data.FiringAlerts))
 			}
 			if data.ExpiringTLS > 0 {
-				findings = append(findings, fmt.Sprintf("%d managed domains have expiring or expired SSL/TLS certificates.", data.ExpiringTLS))
+				findings = append(findings, fmt.Sprintf("有 %d 个托管域名 SSL 证书即将到期或已过期，请尽快续签。", data.ExpiringTLS))
 			}
 			if data.TotalNodes > data.OnlineNodes {
-				findings = append(findings, fmt.Sprintf("%d enrolled nodes are currently offline.", data.TotalNodes-data.OnlineNodes))
+				findings = append(findings, fmt.Sprintf("有 %d 台已登记服务器节点当前处于离线状态，请检查网络或监控组件状态。", data.TotalNodes-data.OnlineNodes))
 			}
 		}
 	}
-	y -= 20
 	for _, f := range findings {
-		if y < 70 {
+		if y > 775 {
 			break
 		}
-		stream.WriteString(fmt.Sprintf("BT\n0.20 0.25 0.33 rg\n/F1 9.5 Tf\n52 %d Td (- %s) Tj\nET\n", y, escapePDFString(f)))
-		y -= 16
+		drawText(50, y, 9.5, 51, 65, 85, "•  "+f)
+		y += 18
 	}
 
 	// 5. Footer
-	stream.WriteString("0.85 0.89 0.93 RG\n0.6 w\n42 52 m 554 52 l S\n")
-	stream.WriteString("BT\n0.48 0.54 0.62 rg\n/F1 8 Tf\n42 36 Td\n(Generated automatically by AegisOps Center  |  Read-Only Daily Operations & Security Audit Archive) Tj\nET\n")
+	pdf.SetStrokeColor(220, 228, 238)
+	pdf.SetLineWidth(0.6)
+	pdf.Line(40, 795, 556, 795)
+	drawText(40, 812, 8.2, 120, 134, 152, fmt.Sprintf("本报告由 %s 自动生成  |  每日只读运维与安全巡检归档", siteName))
 
+	var out bytes.Buffer
+	if err := pdf.Write(&out); err != nil {
+		return nil, err
+	}
+	return out.Bytes(), nil
+}
+
+func generateFallbackASCIIPDF(data DailySummaryData) []byte {
+	var stream bytes.Buffer
+	stream.WriteString("BT\n/F1 12 Tf\n42 780 Td\n18 TL\n")
+	lines := []string{
+		"AegisOps Daily Operations & Security Report",
+		fmt.Sprintf("Date: %s | Generated: %s", data.ReportDate, data.GeneratedAt),
+		fmt.Sprintf("Online Nodes: %d/%d | Avg CPU: %.1f%% | Avg Mem: %.1f%%", data.OnlineNodes, data.TotalNodes, data.AvgCPU, data.AvgMem),
+		fmt.Sprintf("Active Grants: %d | Backups: %d/%d | Domains: %d | Alerts: %d", data.ActiveGrants, data.HealthyBackups, data.TotalBackups, data.TotalDomains, data.FiringAlerts),
+	}
+	for _, l := range lines {
+		stream.WriteString(fmt.Sprintf("(%s) Tj T*\n", escapePDFString(sanitizePDFText(l))))
+	}
+	stream.WriteString("ET\n")
 	streamBytes := stream.Bytes()
 
 	var pdf bytes.Buffer
 	pdf.WriteString("%PDF-1.4\n")
-	offsets := make([]int, 7)
-
+	offsets := make([]int, 6)
 	writeObj := func(id int, body string) {
 		offsets[id] = pdf.Len()
 		pdf.WriteString(fmt.Sprintf("%d 0 obj\n%s\nendobj\n", id, body))
 	}
-
 	writeObj(1, "<< /Type /Catalog /Pages 2 0 R >>")
 	writeObj(2, "<< /Type /Pages /Kids [3 0 R] /Count 1 >>")
-	writeObj(3, "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 595 842] /Resources << /Font << /F1 4 0 R /F2 5 0 R >> >> /Contents 6 0 R >>")
+	writeObj(3, "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 595 842] /Resources << /Font << /F1 4 0 R >> >> /Contents 5 0 R >>")
 	writeObj(4, "<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>")
-	writeObj(5, "<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica-Bold >>")
-	writeObj(6, fmt.Sprintf("<< /Length %d >>\nstream\n%s\nendstream", len(streamBytes), string(streamBytes)))
-
+	writeObj(5, fmt.Sprintf("<< /Length %d >>\nstream\n%s\nendstream", len(streamBytes), string(streamBytes)))
 	xrefPos := pdf.Len()
-	pdf.WriteString("xref\n0 7\n0000000000 65535 f \n")
-	for i := 1; i <= 6; i++ {
+	pdf.WriteString("xref\n0 6\n0000000000 65535 f \n")
+	for i := 1; i <= 5; i++ {
 		pdf.WriteString(fmt.Sprintf("%010d 00000 n \n", offsets[i]))
 	}
-	pdf.WriteString(fmt.Sprintf("trailer\n<< /Size 7 /Root 1 0 R >>\nstartxref\n%d\n%%%%EOF\n", xrefPos))
+	pdf.WriteString(fmt.Sprintf("trailer\n<< /Size 6 /Root 1 0 R >>\nstartxref\n%d\n%%%%EOF\n", xrefPos))
 	return pdf.Bytes()
 }
 
