@@ -358,12 +358,31 @@ export const SystemUpgradePanel: React.FC<SystemUpgradePanelProps> = ({ isLiveMo
           <ShieldCheck className="h-4 w-4 text-emerald-600 dark:text-emerald-400" />
           <div>
             <h3 className="text-sm font-semibold text-slate-900 dark:text-white">
-              中心端安全升级面板（SHA-256 校验 + 自动备份 + 失败自动回滚）
+              中心端安全升级面板（强烈推荐零编译预构建镜像 · 自动备份与回滚）
             </h3>
             <p className="text-[11px] text-slate-500 dark:text-slate-400">
-              为防止容器逃逸，中心端不挂载 docker.sock；此处上传或登记校验通过的 `.tar.gz` 升级包后，在宿主机执行受限脚本完成备份、切换与健康核验。
+              为防止容器逃逸，中心端不挂载 docker.sock；生产环境强烈推荐使用下方「零编译预构建镜像」在宿主机 5 秒平滑升级（不消耗 Go/Vite 编译内存，2G 小内存服务器零风险）。
             </p>
           </div>
+        </div>
+
+        {/* Strongly Recommended: Zero-Compile Prebuilt Image Upgrade */}
+        <div className="mt-4 rounded-lg border border-emerald-500/35 bg-emerald-500/10 p-3.5 text-xs">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <div className="flex items-center gap-1.5 font-semibold text-emerald-800 dark:text-emerald-200">
+              <ShieldCheck className="h-4 w-4 text-emerald-600 dark:text-emerald-400" />
+              官方强烈推荐：零编译预构建镜像升级（5 秒完成 · 绝不卡死小内存机器）
+            </div>
+            <span className="rounded-full bg-emerald-500/20 px-2 py-0.5 font-mono text-[10px] font-semibold text-emerald-700 dark:text-emerald-300">
+              ghcr.io/futuresnail/aegisops-*
+            </span>
+          </div>
+          <p className="mt-1 text-[11px] text-emerald-700/90 dark:text-emerald-300/85">
+            直接拉取 GitHub Actions 构建好的多架构（amd64 / arm64）官方镜像，自动备份数据库、健康核验失败自动回滚，全程零本机编译：
+          </p>
+          <pre className="mt-2 overflow-x-auto rounded-md bg-slate-950/90 px-3 py-2 font-mono text-[11px] text-emerald-300">
+{`cd /opt/aegisops && sudo bash deploy/upgrade-center.sh --image-tag ${overview?.center_version || 'latest'}`}
+          </pre>
         </div>
 
         <form onSubmit={(e) => void handleStageCenter(e)} className="mt-4 grid grid-cols-1 gap-3 md:grid-cols-2">

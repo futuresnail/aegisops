@@ -667,11 +667,29 @@ EOF
     nohup "${WORK_DIR}/bin/run-center.sh" > "${WORK_DIR}/data/center.log" 2>&1 &
   fi
 else
-  info "正在构建并启动 AegisOps 中心端容器（HTTP=${HTTP_PORT:-80}, HTTPS=${HTTPS_PORT:-443}）..."
+  info "正在启动 AegisOps 中心端容器（HTTP=${HTTP_PORT:-80}, HTTPS=${HTTPS_PORT:-443}）..."
+  COMPOSE_BASE=(docker compose --env-file "$ENV_FILE" -f deploy/docker-compose.yml)
   if [[ -n "$EFFECTIVE_COMPOSE_PROFILE" ]]; then
-    docker compose --env-file "$ENV_FILE" -f deploy/docker-compose.yml --profile "$EFFECTIVE_COMPOSE_PROFILE" up -d --build
+    COMPOSE_BASE+=(--profile "$EFFECTIVE_COMPOSE_PROFILE")
+  fi
+
+  # 强烈推荐零编译模式：优先直接拉取官方预构建多架构镜像（5秒完成、不占编译内存，2G 小内存机器绝不卡死）
+  if [[ "${AEGISOPS_BUILD_FROM_SOURCE:-0}" != "1" ]]; then
+    info "优先采用「零编译预构建镜像」模式拉取镜像（如需源码编译可设置 AEGISOPS_BUILD_FROM_SOURCE=1）..."
+    if "${COMPOSE_BASE[@]}" pull server web; then
+      ok "预构建镜像拉取成功（零编译模式）"
+      "${COMPOSE_BASE[@]}" up -d --no-build
+    else
+      warn "预构建镜像拉取失败，将自动降级为「低内存串行源码构建」（先 server 后 web，避免并发 OOM）..."
+      "${COMPOSE_BASE[@]}" build server
+      "${COMPOSE_BASE[@]}" build web
+      "${COMPOSE_BASE[@]}" up -d --no-build
+    fi
   else
-    docker compose --env-file "$ENV_FILE" -f deploy/docker-compose.yml up -d --build
+    info "已开启源码构建模式：采用低内存串行构建（先 server 后 web）..."
+    "${COMPOSE_BASE[@]}" build server
+    "${COMPOSE_BASE[@]}" build web
+    "${COMPOSE_BASE[@]}" up -d --no-build
   fi
 fi
 

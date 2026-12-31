@@ -129,6 +129,20 @@ curl -fsSL https://ops.yourdomain.com/deploy/install-agent.sh | sudo bash -s -- 
 - 安装脚本（[deploy/scripts/install-agent.sh](./deploy/scripts/install-agent.sh)）**默认强制校验** Linux ELF 魔数与 `.sha256` 摘要，缺失或不匹配均拒绝安装；随后原子核销一次性注册凭据，将长期节点凭据写入 `0600` 的 `/etc/ops-monitor/node.cred`（绝不写入 `systemd` 单元正文或进程参数）。
 - **防锁死默认策略**：Agent 首次接入默认以**仅监控模式（`--firewall=false`）**启动，不会修改宿主机 `iptables`。确认心跳、WSS 断线重连正常并确认云厂商 VNC 救援控制台可用后，再显式添加 `--enable-firewall --emergency-ips <固定应急IP>` 启用防火墙门禁。
 
+### 5. 中心端升级（强烈推荐零编译预构建镜像）
+
+> **生产升级建议**：2核 2G / 4G 等中小规格云服务器请**优先使用零编译预构建镜像升级**（5 秒完成、几乎不占内存），避免在宿主机本地并发编译 Go + Vite 导致内存吃满卡死。
+
+```bash
+# 方式 1（强烈推荐）：零编译拉取官方多架构预构建镜像（自动备份 DB + 失败自动回滚）
+cd /opt/aegisops
+sudo bash deploy/upgrade-center.sh                # 升级至最新 latest 镜像
+# 或指定版本：sudo bash deploy/upgrade-center.sh --image-tag v0.1.5
+
+# 方式 2（离线/私有修改）：离线源码包升级（强制 SHA-256 校验 + 低内存串行构建）
+sudo bash deploy/upgrade-center.sh --bundle /tmp/aegisops-src.tar.gz --sha256 <64位SHA256>
+```
+
 ## 目录结构
 
 ```text

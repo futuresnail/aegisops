@@ -1,5 +1,7 @@
 FROM golang:1.22-alpine AS builder
 ENV GOPROXY=https://goproxy.cn,direct
+ENV GOMAXPROCS=1
+ENV GOGC=50
 WORKDIR /src/server
 COPY server/go.mod ./
 RUN go mod download
