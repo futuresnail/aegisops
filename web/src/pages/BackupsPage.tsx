@@ -117,7 +117,7 @@ export const BackupsPage: React.FC<BackupsPageProps> = ({
   const [stBucket, setStBucket] = useState('');
   const [stEndpoint, setStEndpoint] = useState('');
   const [stRegion, setStRegion] = useState('ap-beijing');
-  const [stPrefix, setStPrefix] = useState('aegisops-backups');
+  const [stPrefix, setStPrefix] = useState('');
   const [stAK, setStAK] = useState('');
   const [stSK, setStSK] = useState('');
   const [stSaving, setStSaving] = useState(false);
@@ -165,7 +165,7 @@ export const BackupsPage: React.FC<BackupsPageProps> = ({
     setStBucket('');
     setStEndpoint('');
     setStRegion('ap-beijing');
-    setStPrefix('aegisops-backups');
+    setStPrefix('');
     setStAK('');
     setStSK('');
     setStModalTestResult(null);
@@ -180,7 +180,7 @@ export const BackupsPage: React.FC<BackupsPageProps> = ({
     setStBucket(st.bucket);
     setStEndpoint(st.endpoint);
     setStRegion(st.region || '');
-    setStPrefix(st.prefix || 'aegisops-backups');
+    setStPrefix(st.prefix || '');
     setStAK('');
     setStSK('');
     setStModalTestResult(null);
@@ -598,7 +598,7 @@ export const BackupsPage: React.FC<BackupsPageProps> = ({
                         Bucket: {st.bucket} · {st.endpoint}
                       </div>
                       <div className="mt-0.5 font-mono text-[10px] text-slate-400 dark:text-slate-500">
-                        Region: {st.region || '默认'} · 前缀: {st.prefix || 'aegisops-backups'} · AK: {st.access_key_masked || '已加密'}
+                        Region: {st.region || '默认'} · 目录规则: {'<服务器IP>'}{st.prefix ? `/${st.prefix}` : ''} · AK: {st.access_key_masked || '已加密'}
                       </div>
                     </div>
                     <div className="flex shrink-0 items-center gap-1.5">
@@ -976,13 +976,18 @@ export const BackupsPage: React.FC<BackupsPageProps> = ({
               </div>
 
               <div>
-                <label className="mb-1 block text-slate-500 dark:text-slate-400">默认存储目录前缀</label>
+                <label className="mb-1 block text-slate-500 dark:text-slate-400">
+                  默认存储目录前缀（自动拼接为 <span className="font-mono text-sky-600 dark:text-cyan-400">备份服务器IP/自定义前缀</span>）
+                </label>
                 <input
                   value={stPrefix}
                   onChange={(e) => setStPrefix(e.target.value)}
-                  placeholder="aegisops-backups"
+                  placeholder="可选，如 backups 或 prod（留空则直接存放在 <服务器IP>/ 下）"
                   className="w-full rounded-lg border border-slate-300 bg-white px-3 py-2 font-mono text-slate-900 outline-none focus:border-sky-500 dark:border-slate-700 dark:bg-slate-900 dark:text-white"
                 />
+                <p className="mt-1 font-mono text-[10.5px] text-slate-400 dark:text-slate-500">
+                  上传路径示例：{'<备份服务器IP>'}{stPrefix.trim() ? `/${stPrefix.trim().replace(/^\/+|\/+$/g, '')}` : ''}/archive.tar.gz
+                </p>
               </div>
 
               {stModalError && (
@@ -1196,9 +1201,19 @@ export const BackupsPage: React.FC<BackupsPageProps> = ({
                   <input
                     value={jobPrefix}
                     onChange={(e) => setJobPrefix(e.target.value)}
-                    placeholder="留空则使用存储桶默认前缀"
+                    placeholder="留空则使用 <服务器IP>/存储默认前缀"
                     className="w-full rounded-lg border border-slate-300 bg-white px-3 py-2 font-mono text-slate-900 outline-none focus:border-sky-500 dark:border-slate-700 dark:bg-slate-900 dark:text-white"
                   />
+                  {(() => {
+                    const targetNode = nodes.find((n) => n.id === jobNodeId);
+                    const ip = targetNode?.publicIp || '<服务器IP>';
+                    const sub = (jobPrefix.trim() || selectedJobStorage?.prefix || '').replace(/^\/+|\/+$/g, '');
+                    return (
+                      <p className="mt-1 font-mono text-[10.5px] text-slate-400 dark:text-slate-500">
+                        实际路径：{ip}{sub ? `/${sub}` : ''}/...
+                      </p>
+                    );
+                  })()}
                 </div>
               </div>
 

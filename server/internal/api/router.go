@@ -2209,7 +2209,19 @@ func (s *Server) dispatchBackupJob(job *model.BackupJob) (bool, string, string, 
 	cmdID := fmt.Sprintf("bk-%d-%s", job.ID, crypto.GenerateRandomToken(6))
 
 	var node model.Node
-	_ = s.db.Select("name").First(&node, job.NodeID).Error
+	_ = s.db.Select("name, public_ip").First(&node, job.NodeID).Error
+
+	// Default storage directory prefix: <backup_server_ip>/<custom_prefix>
+	cleanPrefix := strings.Trim(strings.TrimSpace(prefix), "/")
+	nodeIP := strings.TrimSpace(node.PublicIP)
+	if nodeIP != "" && cleanPrefix != nodeIP && !strings.HasPrefix(cleanPrefix, nodeIP+"/") {
+		if cleanPrefix != "" {
+			cleanPrefix = nodeIP + "/" + cleanPrefix
+		} else {
+			cleanPrefix = nodeIP
+		}
+	}
+	prefix = cleanPrefix
 
 	// P0-4: Insert DB delivery BEFORE sending to hub; if DB write fails, ABORT and NEVER send!
 	delivery := model.NodeCommandDelivery{

@@ -292,7 +292,7 @@ func (s *Server) handleCreateBackupStorage(c *gin.Context) {
 		Bucket:         strings.TrimSpace(req.Bucket),
 		Endpoint:       strings.TrimRight(strings.TrimSpace(req.Endpoint), "/"),
 		Region:         strings.TrimSpace(req.Region),
-		Prefix:         defaultStr(strings.Trim(strings.TrimSpace(req.Prefix), "/"), "aegisops-backups"),
+		Prefix:         strings.Trim(strings.TrimSpace(req.Prefix), "/"),
 		AccessKeyEnc:   akEnc,
 		SecretKeyEnc:   skEnc,
 		LastTestStatus: "untested",
@@ -340,7 +340,7 @@ func (s *Server) handleUpdateBackupStorage(c *gin.Context) {
 		"bucket":   strings.TrimSpace(req.Bucket),
 		"endpoint": strings.TrimRight(strings.TrimSpace(req.Endpoint), "/"),
 		"region":   strings.TrimSpace(req.Region),
-		"prefix":   defaultStr(strings.Trim(strings.TrimSpace(req.Prefix), "/"), "aegisops-backups"),
+		"prefix":   strings.Trim(strings.TrimSpace(req.Prefix), "/"),
 	}
 	if ak := strings.TrimSpace(req.AccessKey); ak != "" {
 		enc, err := crypto.EncryptAESGCM(s.cfg.EncryptKey, ak)
