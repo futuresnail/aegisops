@@ -1527,18 +1527,20 @@ export default function App() {
                 }}
                 onRotateNodeToken={handleRotateNodeToken}
                 onRevokeNodeToken={handleRevokeNodeToken}
-                onUpdateFirewallMode={async (nodeId, mode) => {
+                onUpdateFirewallMode={async (nodeId, mode, openPorts) => {
                   if (isLiveMode) {
                     try {
                       await apiFetch(`/api/nodes/${nodeId}/firewall-mode`, {
                         method: 'PUT',
-                        body: JSON.stringify({ firewall_mode: mode }),
+                        body: JSON.stringify({ firewall_mode: mode, firewall_open_ports: openPorts }),
                       });
                       await refreshLiveClusterData();
                       showToast(
                         mode === 'full'
-                          ? '已切换为「全部接管控制」并实时下发宿主机防火墙策略（除 80/443 外其余非放行端口默认拦截）'
-                          : '已切换回「只读监控模式」，宿主机 iptables 策略已解除接管',
+                          ? '已切换为「全部接管」（含 80/443 在内的全部端口默认拦截，接管前已自动备份原防火墙）'
+                          : mode === 'partial'
+                            ? `已切换为「部分接管」（对外放行端口: ${openPorts || '80,443'}，其余端口默认拦截，接管前已自动备份原防火墙）`
+                            : '已切换回「只读监控」，并自动还原接管前备份的宿主机原始防火墙状态与规则',
                       );
                       return { ok: true };
                     } catch (err) {
@@ -1547,8 +1549,12 @@ export default function App() {
                       return { ok: false, error: msg };
                     }
                   }
-                  setNodes((prev) => prev.map((n) => (n.id === nodeId ? { ...n, firewallMode: mode } : n)));
-                  showToast(`演示模式：已切换为 ${mode === 'full' ? '全部接管' : '只读监控'}`);
+                  setNodes((prev) =>
+                    prev.map((n) =>
+                      n.id === nodeId ? { ...n, firewallMode: mode, firewallOpenPorts: openPorts ?? n.firewallOpenPorts } : n,
+                    ),
+                  );
+                  showToast(`演示模式：已切换为 ${mode === 'full' ? '全部接管' : mode === 'partial' ? '部分接管' : '只读监控'}`);
                   return { ok: true };
                 }}
                 onUpdateProtectedPorts={async (nodeId, rules) => {

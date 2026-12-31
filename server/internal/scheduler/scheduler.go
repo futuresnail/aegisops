@@ -489,15 +489,20 @@ func pushACLToNode(db *gorm.DB, hub *ws.Hub, node *model.Node, grants []model.Ac
 	if fwMode == "" {
 		fwMode = "monitor"
 	}
+	openPorts := strings.TrimSpace(node.FirewallOpenPorts)
+	if openPorts == "" {
+		openPorts = "80,443"
+	}
 	payload := ws.ACLSyncPayload{
-		CommandID:      cmdID,
-		Version:        version,
-		SSHPort:        node.SSHPort,
-		GitSSHPort:     node.GitSSHPort,
-		FirewallMode:   fwMode,
-		ProtectedPorts: protectedPorts,
-		Rules:          rules,
-		UpdatedAt:      now.Unix(),
+		CommandID:         cmdID,
+		Version:           version,
+		SSHPort:           node.SSHPort,
+		GitSSHPort:        node.GitSSHPort,
+		FirewallMode:      fwMode,
+		FirewallOpenPorts: openPorts,
+		ProtectedPorts:    protectedPorts,
+		Rules:             rules,
+		UpdatedAt:         now.Unix(),
 	}
 
 	// Persist delivery BEFORE sending over WSS to eliminate fast-ACK race conditions!

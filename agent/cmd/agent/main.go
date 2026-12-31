@@ -45,7 +45,8 @@ type ACLSyncPayload struct {
 	Version        int64           `json:"version"`
 	SSHPort        int             `json:"ssh_port"`
 	GitSSHPort     int             `json:"git_ssh_port"`
-	FirewallMode   string          `json:"firewall_mode,omitempty"`
+	FirewallMode      string          `json:"firewall_mode,omitempty"`
+	FirewallOpenPorts string          `json:"firewall_open_ports,omitempty"`
 	ProtectedPorts []gate.PortRule `json:"protected_ports,omitempty"`
 	Rules          []gate.Rule     `json:"rules"`
 }
@@ -504,7 +505,7 @@ func exchangeRegisterToken(cfg *config.Config, tlsCfg *tls.Config, regToken stri
 	payload, _ := json.Marshal(map[string]string{
 		"register_token": regToken,
 		"os_info":        fmt.Sprintf("%s/%s", runtime.GOOS, runtime.GOARCH),
-		"agent_version":  "v0.1.3",
+		"agent_version":  "v0.1.4",
 	})
 	req, err := http.NewRequest(http.MethodPost, cfg.ServerURL+"/api/agent/register", bytes.NewReader(payload))
 	if err != nil {
@@ -693,12 +694,13 @@ func main() {
 
 			// Apply firewall BEFORE updating local gate so gate never opens ahead of failed firewall rules
 			res := fw.ApplySnapshot(firewall.ACLSnapshot{
-				Version:        payload.Version,
-				SSHPort:        payload.SSHPort,
-				GitSSHPort:     payload.GitSSHPort,
-				FirewallMode:   payload.FirewallMode,
-				ProtectedPorts: payload.ProtectedPorts,
-				Rules:          payload.Rules,
+				Version:           payload.Version,
+				SSHPort:           payload.SSHPort,
+				GitSSHPort:        payload.GitSSHPort,
+				FirewallMode:      payload.FirewallMode,
+				FirewallOpenPorts: payload.FirewallOpenPorts,
+				ProtectedPorts:    payload.ProtectedPorts,
+				Rules:             payload.Rules,
 			})
 			if res.Status == "applied" || res.Status == "monitor_only" {
 				transport.SetLastACLVersion(payload.Version)

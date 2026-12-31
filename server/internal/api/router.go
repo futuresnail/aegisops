@@ -1626,33 +1626,67 @@ func (s *Server) handleUpdateNodeFirewallMode(c *gin.Context) {
 		return
 	}
 	var req struct {
-		FirewallMode string `json:"firewall_mode" binding:"required"`
+		FirewallMode      string `json:"firewall_mode" binding:"required"`
+		FirewallOpenPorts string `json:"firewall_open_ports"`
 	}
 	if err := c.ShouldBindJSON(&req); err != nil {
-		c.JSON(http.StatusBadRequest, gin.H{"error": "请指定防火墙模式（monitor 或 full）"})
+		c.JSON(http.StatusBadRequest, gin.H{"error": "请指定防火墙模式（monitor、partial 或 full）"})
 		return
 	}
 	mode := strings.TrimSpace(req.FirewallMode)
-	if mode != "monitor" && mode != "full" {
-		c.JSON(http.StatusBadRequest, gin.H{"error": "仅支持切换「只读监控 (monitor)」或「全部接管 (full)」模式"})
+	if mode != "monitor" && mode != "partial" && mode != "full" {
+		c.JSON(http.StatusBadRequest, gin.H{"error": "仅支持「只读监控 (monitor)」、「部分接管 (partial)」或「全部接管 (full)」模式"})
 		return
 	}
-	if mode == "full" {
+	if mode == "partial" || mode == "full" {
 		var activeCount int64
 		s.db.Model(&model.AccessGrant{}).Where("status = ?", "active").Count(&activeCount)
 		if activeCount == 0 {
-			c.JSON(http.StatusBadRequest, gin.H{"error": "请先在「访问授权中心」放行您当前的公网 IP，再切换至「全部接管」模式，以防锁死 SSH 和宝塔面板"})
+			c.JSON(http.StatusBadRequest, gin.H{"error": "请先在「访问授权中心」放行您当前的公网 IP，再开启防火墙接管模式，以防锁死 SSH 和宝塔面板"})
 			return
 		}
 	}
+
+	// Sanitize public open ports CSV for partial mode
+	openPorts := strings.TrimSpace(req.FirewallOpenPorts)
+	if openPorts == "" {
+		openPorts = strings.TrimSpace(node.FirewallOpenPorts)
+	}
+	if openPorts == "" {
+		openPorts = "80,443"
+	}
+	var cleaned []string
+	seen := map[int]bool{}
+	for _, part := range strings.Split(openPorts, ",") {
+		part = strings.TrimSpace(part)
+		if part == "" {
+			continue
+		}
+		p, err := strconv.Atoi(part)
+		if err != nil || p < 1 || p > 65535 {
+			c.JSON(http.StatusBadRequest, gin.H{"error": fmt.Sprintf("无效的公网开放端口号: %s（范围 1-65535）", part)})
+			return
+		}
+		if !seen[p] {
+			seen[p] = true
+			cleaned = append(cleaned, strconv.Itoa(p))
+		}
+	}
+	cleanOpenPorts := strings.Join(cleaned, ",")
+
 	user := c.MustGet("user").(*model.User)
-	if err := s.db.Model(&node).Update("firewall_mode", mode).Error; err != nil {
+	if err := s.db.Model(&node).Updates(map[string]any{
+		"firewall_mode":       mode,
+		"firewall_open_ports": cleanOpenPorts,
+	}).Error; err != nil {
 		c.JSON(http.StatusInternalServerError, gin.H{"error": "保存节点防火墙模式失败"})
 		return
 	}
-	modeLabel := "只读监控"
-	if mode == "full" {
-		modeLabel = "全部接管控制（除 80/443 站点门禁外其余端口默认封禁）"
+	modeLabel := "只读监控（已恢复原宿主机防火墙备份）"
+	if mode == "partial" {
+		modeLabel = fmt.Sprintf("部分接管（对外开放端口: %s，其余端口默认拦截）", defaultStr(cleanOpenPorts, "无"))
+	} else if mode == "full" {
+		modeLabel = "全部接管（含 80/443 在内的全部 1-65535 端口默认拦截，仅白名单 IP 可访问）"
 	}
 	s.db.Create(&model.AuditLog{
 		Actor:    user.Username,
@@ -1663,10 +1697,11 @@ func (s *Server) handleUpdateNodeFirewallMode(c *gin.Context) {
 	})
 	ver, queued, _ := scheduler.SyncTargetNodesACL(s.db, s.hub, 0, fmt.Sprintf("%d", node.ID))
 	c.JSON(http.StatusOK, gin.H{
-		"node_id":        node.ID,
-		"firewall_mode":  mode,
-		"policy_version": ver,
-		"queued":         queued > 0,
+		"node_id":             node.ID,
+		"firewall_mode":       mode,
+		"firewall_open_ports": cleanOpenPorts,
+		"policy_version":      ver,
+		"queued":              queued > 0,
 	})
 }
 

@@ -114,7 +114,11 @@ interface NodesPageProps {
   ) => Promise<{ ok: boolean; output: string; cwd: string; exit_code: number; channel?: string; error?: string }>;
   onRotateNodeToken?: (nodeId: number) => Promise<NodeActionResult>;
   onRevokeNodeToken?: (nodeId: number) => Promise<{ ok: boolean; error?: string }>;
-  onUpdateFirewallMode?: (nodeId: number, mode: 'monitor' | 'full') => Promise<{ ok: boolean; error?: string }>;
+  onUpdateFirewallMode?: (
+    nodeId: number,
+    mode: 'monitor' | 'partial' | 'full',
+    openPorts?: string,
+  ) => Promise<{ ok: boolean; error?: string }>;
   onUpdateProtectedPorts?: (nodeId: number, rules: ProtectedPortRule[]) => Promise<{ ok: boolean; error?: string }>;
   onRefreshNodes?: () => Promise<void> | void;
 }
@@ -122,7 +126,7 @@ interface NodesPageProps {
 export const NodesPage: React.FC<NodesPageProps> = ({
   theme,
   isLiveMode = false,
-  centerVersion = 'v0.1.3',
+  centerVersion = 'v0.1.4',
   nodes,
   initialSelectedId,
   onAddNode,
@@ -139,6 +143,7 @@ export const NodesPage: React.FC<NodesPageProps> = ({
   onRefreshNodes,
 }) => {
   const [fwModeBusy, setFwModeBusy] = useState(false);
+  const [fwOpenPortsDraft, setFwOpenPortsDraft] = useState('80,443');
   const [providerFilter, setProviderFilter] = useState<'全部' | CloudProvider>('全部');
   const [selectedId, setSelectedId] = useState<number>(initialSelectedId ?? nodes[0]?.id ?? 0);
 
@@ -949,47 +954,70 @@ export const NodesPage: React.FC<NodesPageProps> = ({
                 </div>
               )}
 
-              {/* Host Firewall Takeover Mode: Read-Only Monitor vs Full Control */}
+              {/* Host Firewall Takeover Mode: Read-Only Monitor / Partial Takeover / Full Takeover */}
               {onUpdateFirewallMode && (() => {
-                const curMode: 'monitor' | 'full' = selectedNode.firewallMode === 'full' ? 'full' : 'monitor';
+                const curMode: 'monitor' | 'partial' | 'full' =
+                  selectedNode.firewallMode === 'full'
+                    ? 'full'
+                    : selectedNode.firewallMode === 'partial'
+                      ? 'partial'
+                      : 'monitor';
+                const savedOpenPorts = selectedNode.firewallOpenPorts || '80,443';
                 const isOldAgent = Boolean(
                   selectedNode.controlChannel === 'ws' && centerVersion && selectedNode.agentVersion && selectedNode.agentVersion !== centerVersion,
                 );
+                const applyMode = async (nextMode: 'monitor' | 'partial' | 'full', portsVal?: string) => {
+                  setFwModeBusy(true);
+                  try {
+                    await onUpdateFirewallMode(selectedNode.id, nextMode, portsVal ?? savedOpenPorts);
+                  } finally {
+                    setFwModeBusy(false);
+                  }
+                };
                 return (
                   <div className="mt-4 rounded-lg border border-slate-200 bg-slate-50/80 p-3 dark:border-slate-800 dark:bg-slate-950/60">
                     <div className="flex flex-wrap items-center justify-between gap-2">
                       <div className="min-w-0">
                         <div className="flex items-center gap-1.5 text-xs font-semibold text-slate-800 dark:text-slate-100">
-                          <Shield className={`h-3.5 w-3.5 shrink-0 ${curMode === 'full' ? 'text-emerald-500' : 'text-slate-400'}`} />
+                          <Shield
+                            className={`h-3.5 w-3.5 shrink-0 ${
+                              curMode === 'full'
+                                ? 'text-rose-500'
+                                : curMode === 'partial'
+                                  ? 'text-sky-500'
+                                  : 'text-slate-400'
+                            }`}
+                          />
                           <span>宿主机防火墙接管模式</span>
                           <span
                             className={`rounded px-1.5 py-0.5 text-[10px] font-semibold ${
                               curMode === 'full'
-                                ? 'bg-emerald-500/15 text-emerald-700 dark:text-emerald-300'
-                                : 'bg-slate-500/15 text-slate-600 dark:text-slate-300'
+                                ? 'bg-rose-500/15 text-rose-700 dark:text-rose-300'
+                                : curMode === 'partial'
+                                  ? 'bg-sky-500/15 text-sky-700 dark:text-cyan-300'
+                                  : 'bg-slate-500/15 text-slate-600 dark:text-slate-300'
                             }`}
                           >
-                            {curMode === 'full' ? '全部接管生效中' : '只读监控'}
+                            {curMode === 'full'
+                              ? '全部接管（含 80/443）'
+                              : curMode === 'partial'
+                                ? `部分接管（公开 ${savedOpenPorts}）`
+                                : '只读监控'}
                           </span>
                         </div>
                         <p className="mt-1 text-[11px] leading-relaxed text-slate-500 dark:text-slate-400">
                           {curMode === 'full'
-                            ? '已由海滩云卫全面接管宿主机防火墙：除 80/443 交由下方 Nginx 444 站点门禁外，8888 宝塔 / 22 SSH / 3306 / 全部非白名单端口一律默认拦截。'
-                            : '当前仅采集监控与 Nginx 站点门禁，不接管宿主机 iptables；切换为「全部接管」后，所有非 80/443 端口（如 8888 宝塔、SSH、MySQL）均统一由白名单控制。'}
+                            ? '已全面接管宿主机防火墙：包括 80/443、8888 宝塔、22 SSH、3306 在内的全部 1-65535 端口默认拦截，仅白名单 IP 可访问（接管前已自动备份原防火墙，切回只读时自动还原）。'
+                            : curMode === 'partial'
+                              ? `已部分接管宿主机防火墙：仅对外公开 ${savedOpenPorts}（供公开官网或下方 Nginx 444 站点门禁使用），其余所有端口（8888 宝塔 / 22 SSH / 3306 等）一律拦截，仅放行白名单 IP。`
+                              : '当前为只读监控模式，不修改宿主机防火墙；开启接管前将自动备份宿主机原始防火墙配置与开关状态，切回只读时自动恢复原状。'}
                         </p>
                       </div>
                       <div className="inline-flex shrink-0 rounded-lg border border-slate-200 bg-white p-0.5 text-[11px] font-semibold dark:border-slate-700 dark:bg-slate-900">
                         <button
                           type="button"
                           disabled={fwModeBusy || curMode === 'monitor'}
-                          onClick={async () => {
-                            setFwModeBusy(true);
-                            try {
-                              await onUpdateFirewallMode(selectedNode.id, 'monitor');
-                            } finally {
-                              setFwModeBusy(false);
-                            }
-                          }}
+                          onClick={() => void applyMode('monitor')}
                           className={`rounded-md px-2.5 py-1 transition ${
                             curMode === 'monitor'
                               ? 'bg-slate-800 text-white shadow-xs dark:bg-slate-700'
@@ -1000,28 +1028,57 @@ export const NodesPage: React.FC<NodesPageProps> = ({
                         </button>
                         <button
                           type="button"
-                          disabled={fwModeBusy || curMode === 'full'}
-                          onClick={async () => {
-                            setFwModeBusy(true);
-                            try {
-                              await onUpdateFirewallMode(selectedNode.id, 'full');
-                            } finally {
-                              setFwModeBusy(false);
-                            }
+                          disabled={fwModeBusy || curMode === 'partial'}
+                          onClick={() => {
+                            setFwOpenPortsDraft(savedOpenPorts);
+                            void applyMode('partial', savedOpenPorts);
                           }}
                           className={`rounded-md px-2.5 py-1 transition ${
+                            curMode === 'partial'
+                              ? 'bg-sky-600 text-white shadow-xs'
+                              : 'text-slate-500 hover:text-sky-700 dark:text-slate-400 dark:hover:text-cyan-300'
+                          }`}
+                        >
+                          部分接管
+                        </button>
+                        <button
+                          type="button"
+                          disabled={fwModeBusy || curMode === 'full'}
+                          onClick={() => void applyMode('full')}
+                          className={`rounded-md px-2.5 py-1 transition ${
                             curMode === 'full'
-                              ? 'bg-emerald-600 text-white shadow-xs'
-                              : 'text-slate-500 hover:text-emerald-700 dark:text-slate-400 dark:hover:text-emerald-300'
+                              ? 'bg-rose-600 text-white shadow-xs'
+                              : 'text-slate-500 hover:text-rose-700 dark:text-slate-400 dark:hover:text-rose-300'
                           }`}
                         >
                           全部接管
                         </button>
                       </div>
                     </div>
-                    {isOldAgent && curMode === 'full' && (
+
+                    {curMode === 'partial' && (
+                      <div className="mt-2.5 flex flex-wrap items-center gap-2 border-t border-slate-200/80 pt-2.5 text-[11px] dark:border-slate-800">
+                        <span className="font-medium text-slate-600 dark:text-slate-300">对外放行端口（逗号分隔）：</span>
+                        <input
+                          value={fwOpenPortsDraft}
+                          onChange={(e) => setFwOpenPortsDraft(e.target.value)}
+                          placeholder="例如：80,443"
+                          className="w-40 rounded-md border border-slate-300 bg-white px-2.5 py-1 font-mono text-[11px] text-slate-900 outline-none focus:border-sky-500 dark:border-slate-700 dark:bg-slate-900 dark:text-white"
+                        />
+                        <button
+                          type="button"
+                          disabled={fwModeBusy}
+                          onClick={() => void applyMode('partial', fwOpenPortsDraft)}
+                          className="rounded-md border border-sky-500/40 bg-sky-500/10 px-2.5 py-1 font-semibold text-sky-700 hover:bg-sky-500/20 disabled:opacity-50 dark:text-cyan-300"
+                        >
+                          保存并下发
+                        </button>
+                      </div>
+                    )}
+
+                    {isOldAgent && curMode !== 'monitor' && (
                       <div className="mt-2 rounded-md border border-amber-500/30 bg-amber-500/10 px-2.5 py-1.5 text-[11px] text-amber-700 dark:text-amber-300">
-                        提示：该节点 Agent 当前为 {selectedNode.agentVersion}，请先点击下方「WSS 升级 Agent」升级至 {centerVersion} 以启用全部接管内核策略。
+                        提示：该节点 Agent 当前为 {selectedNode.agentVersion}，请先点击「WSS 升级 Agent」升级至 {centerVersion} 以启用三模式接管与原始防火墙自动备份还原。
                       </div>
                     )}
                   </div>

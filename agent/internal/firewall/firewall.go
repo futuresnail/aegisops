@@ -44,13 +44,25 @@ func (realExecutor) Run(args ...string) error {
 
 // ACLSnapshot is persisted locally (0600) so restarts and offline periods still enforce expiry.
 type ACLSnapshot struct {
-	Version        int64           `json:"version"`
-	SSHPort        int             `json:"ssh_port"`
-	GitSSHPort     int             `json:"git_ssh_port"`
-	FirewallMode   string          `json:"firewall_mode,omitempty"` // "" (legacy flag), "monitor", "full"
-	ProtectedPorts []gate.PortRule `json:"protected_ports,omitempty"`
-	Rules          []gate.Rule     `json:"rules"`
-	SavedAt        int64           `json:"saved_at"`
+	Version           int64           `json:"version"`
+	SSHPort           int             `json:"ssh_port"`
+	GitSSHPort        int             `json:"git_ssh_port"`
+	FirewallMode      string          `json:"firewall_mode,omitempty"`       // "" (legacy), "monitor", "partial", "full"
+	FirewallOpenPorts string          `json:"firewall_open_ports,omitempty"` // CSV TCP ports kept public in partial mode
+	ProtectedPorts    []gate.PortRule `json:"protected_ports,omitempty"`
+	Rules             []gate.Rule     `json:"rules"`
+	SavedAt           int64           `json:"saved_at"`
+}
+
+// HostFirewallBackup snapshots the host's original firewall configuration & daemon states
+// BEFORE our first takeover, so switching back to "monitor" restores everything cleanly.
+type HostFirewallBackup struct {
+	SavedAt         int64  `json:"saved_at"`
+	IPTablesRules   string `json:"iptables_rules"`
+	FirewalldExists bool   `json:"firewalld_exists"`
+	FirewalldActive bool   `json:"firewalld_active"`
+	UFWExists       bool   `json:"ufw_exists"`
+	UFWActive       bool   `json:"ufw_active"`
 }
 
 type ApplyResult struct {
@@ -219,14 +231,15 @@ func (m *Manager) ApplySnapshot(snap ACLSnapshot) ApplyResult {
 	}
 
 	effectiveEnabled := m.enabled
-	if snap.FirewallMode == "full" {
+	if snap.FirewallMode == "full" || snap.FirewallMode == "partial" {
 		effectiveEnabled = true
 	} else if snap.FirewallMode == "monitor" {
 		effectiveEnabled = false
 	}
 
 	if !effectiveEnabled {
-		// If explicitly switched back to monitor mode on Linux, cleanly detach OPS_GUARD from INPUT
+		restoredNote := ""
+		// If explicitly switched back to monitor mode on Linux, cleanly detach OPS_GUARD & restore original host firewall backup
 		if snap.FirewallMode == "monitor" {
 			targetOS := runtime.GOOS
 			if m.osOverride != "" {
@@ -241,6 +254,11 @@ func (m *Manager) ApplySnapshot(snap ACLSnapshot) ApplyResult {
 					}
 					_ = m.exec.Run("-F", chainName)
 					_ = m.exec.Run("-X", chainName)
+				}
+				if m.osOverride == "" {
+					if note, restored := m.restoreHostFirewallBackup(); restored {
+						restoredNote = "；" + note
+					}
 				}
 			}
 		}
@@ -259,9 +277,14 @@ func (m *Manager) ApplySnapshot(snap ACLSnapshot) ApplyResult {
 		m.appliedDigest = curDigest
 		return ApplyResult{
 			Status:     "monitor_only",
-			Message:    "节点当前处于只读监控模式，规则已缓存至本地门禁，宿主机 iptables 未接管",
+			Message:    "节点当前处于只读监控模式，规则已缓存至本地门禁" + restoredNote,
 			DurationMs: time.Since(start).Milliseconds(),
 		}
+	}
+
+	// Before first takeover on a real Linux host, snapshot the pristine host firewall config & daemon state
+	if (snap.FirewallMode == "full" || snap.FirewallMode == "partial") && m.osOverride == "" && runtime.GOOS == "linux" {
+		m.ensureHostFirewallBackup()
 	}
 
 	targetOS := runtime.GOOS
@@ -297,7 +320,9 @@ func (m *Manager) ApplySnapshot(snap ACLSnapshot) ApplyResult {
 		err              error
 	)
 	if snap.FirewallMode == "full" {
-		cmds, appliedSummary = m.buildFullTakeoverCommands(activeRules)
+		cmds, appliedSummary = m.buildTakeoverCommands(activeRules, nil)
+	} else if snap.FirewallMode == "partial" {
+		cmds, appliedSummary = m.buildTakeoverCommands(activeRules, parseOpenPortsCSV(snap.FirewallOpenPorts))
 	} else {
 		cmds, appliedSummary, uncoveredSummary, err = m.buildStagingCommands(sshPort, snap.GitSSHPort, snap.ProtectedPorts, activeRules)
 	}
@@ -637,11 +662,125 @@ func (m *Manager) buildStagingCommands(sshPort, gitSSHPort int, protectedPorts [
 	return cmds, strings.Join(appliedParts, ", "), strings.Join(uncovered, ", "), nil
 }
 
-// buildFullTakeoverCommands builds strict full-takeover iptables rules for OPS_GUARD:
-// - Allows loopback, ESTABLISHED/RELATED, emergency IPs, and all authorized allowlist IPs (per their port rules or full access).
-// - Keeps TCP 80/443 returning to Nginx so Nginx 444 site gate handles web domains and reports block logs.
-// - Drops ALL other inbound TCP & UDP ports (e.g. 8888 Baota, 22 SSH, 3306 MySQL, 3000 Gitea, 6379 Redis) by default.
-func (m *Manager) buildFullTakeoverCommands(rules []gate.Rule) ([][]string, string) {
+func (m *Manager) backupFilePath() string {
+	if m.snapshotPath != "" {
+		return filepath.Join(filepath.Dir(m.snapshotPath), "firewall_backup.json")
+	}
+	return "/var/lib/ops-agent/firewall_backup.json"
+}
+
+// ensureHostFirewallBackup captures the host's pristine iptables rules and firewalld/ufw states
+// once before our first takeover (never overwrites an existing backup).
+func (m *Manager) ensureHostFirewallBackup() {
+	bp := m.backupFilePath()
+	if _, err := os.Stat(bp); err == nil {
+		return
+	}
+	var bak HostFirewallBackup
+	bak.SavedAt = time.Now().Unix()
+
+	if _, err := exec.LookPath("iptables-save"); err == nil {
+		if out, err := exec.Command("iptables-save").Output(); err == nil {
+			bak.IPTablesRules = string(out)
+		}
+	}
+	if _, err := exec.LookPath("systemctl"); err == nil {
+		if out, err := exec.Command("systemctl", "list-unit-files", "firewalld.service").Output(); err == nil && strings.Contains(string(out), "firewalld.service") {
+			bak.FirewalldExists = true
+			if stOut, stErr := exec.Command("systemctl", "is-active", "firewalld").Output(); stErr == nil && strings.TrimSpace(string(stOut)) == "active" {
+				bak.FirewalldActive = true
+			}
+		}
+	}
+	if _, err := exec.LookPath("ufw"); err == nil {
+		bak.UFWExists = true
+		if out, err := exec.Command("ufw", "status").Output(); err == nil && strings.Contains(strings.ToLower(string(out)), "status: active") {
+			bak.UFWActive = true
+		}
+	}
+	if err := os.MkdirAll(filepath.Dir(bp), 0o700); err != nil {
+		return
+	}
+	if b, err := json.MarshalIndent(bak, "", "  "); err == nil {
+		_ = os.WriteFile(bp, b, 0o600)
+		log.Printf("[Firewall] backed up original host firewall state to %s (firewalld=%v, ufw=%v)", bp, bak.FirewalldActive, bak.UFWActive)
+	}
+}
+
+// restoreHostFirewallBackup restores the original iptables rules and firewalld/ufw states
+// captured prior to takeover, then removes the backup file.
+func (m *Manager) restoreHostFirewallBackup() (string, bool) {
+	bp := m.backupFilePath()
+	raw, err := os.ReadFile(bp)
+	if err != nil {
+		return "", false
+	}
+	var bak HostFirewallBackup
+	if err := json.Unmarshal(raw, &bak); err != nil {
+		return "", false
+	}
+
+	var restoredParts []string
+	if strings.TrimSpace(bak.IPTablesRules) != "" {
+		if _, err := exec.LookPath("iptables-restore"); err == nil {
+			cmd := exec.Command("iptables-restore")
+			cmd.Stdin = strings.NewReader(bak.IPTablesRules)
+			if err := cmd.Run(); err == nil {
+				restoredParts = append(restoredParts, "已还原原始 iptables 规则")
+			} else {
+				log.Printf("[Firewall] iptables-restore warning: %v", err)
+			}
+		}
+	}
+	if bak.FirewalldExists {
+		if bak.FirewalldActive {
+			_ = exec.Command("systemctl", "start", "firewalld").Run()
+			restoredParts = append(restoredParts, "firewalld=已恢复开启")
+		} else {
+			_ = exec.Command("systemctl", "stop", "firewalld").Run()
+			restoredParts = append(restoredParts, "firewalld=已恢复关闭")
+		}
+	}
+	if bak.UFWExists {
+		if bak.UFWActive {
+			_ = exec.Command("ufw", "--force", "enable").Run()
+			restoredParts = append(restoredParts, "ufw=已恢复开启")
+		} else {
+			_ = exec.Command("ufw", "--force", "disable").Run()
+			restoredParts = append(restoredParts, "ufw=已恢复关闭")
+		}
+	}
+
+	_ = os.Remove(bp)
+	if len(restoredParts) == 0 {
+		return "已卸载 OPS_GUARD 接管链并清理备份", true
+	}
+	return "已恢复接管前原始防火墙配置（" + strings.Join(restoredParts, "，") + "）", true
+}
+
+func parseOpenPortsCSV(raw string) []int {
+	seen := map[int]bool{}
+	var out []int
+	for _, part := range strings.Split(raw, ",") {
+		part = strings.TrimSpace(part)
+		if part == "" {
+			continue
+		}
+		var p int
+		if _, err := fmt.Sscanf(part, "%d", &p); err == nil && p >= 1 && p <= 65535 && !seen[p] {
+			seen[p] = true
+			out = append(out, p)
+		}
+	}
+	sort.Ints(out)
+	return out
+}
+
+// buildTakeoverCommands builds iptables rules for OPS_GUARD in "full" or "partial" mode:
+// - Allows loopback, ESTABLISHED/RELATED, emergency IPs, and all authorized allowlist IPs.
+// - In "partial" mode, keeps explicitly listed publicOpenPorts (e.g. 80, 443) returning so public web / Nginx 444 gate works.
+// - In "full" mode (publicOpenPorts empty), DROPs ALL inbound TCP & UDP ports including 80/443 for non-whitelisted IPs!
+func (m *Manager) buildTakeoverCommands(rules []gate.Rule, publicOpenPorts []int) ([][]string, string) {
 	cmds := [][]string{
 		{"-A", stagingChain, "-i", "lo", "-j", "RETURN"},
 		{"-A", stagingChain, "-m", "conntrack", "--ctstate", "ESTABLISHED,RELATED", "-j", "RETURN"},
@@ -692,11 +831,12 @@ func (m *Manager) buildFullTakeoverCommands(rules []gate.Rule) ([][]string, stri
 		appliedParts = append(appliedParts, fmt.Sprintf("%s all", ip))
 	}
 
-	// Keep 80/443 returning to Nginx so Nginx 444 site stealth gate handles web domains & reports blocked IPs
-	cmds = append(cmds, []string{"-A", stagingChain, "-p", "tcp", "--dport", "80", "-j", "RETURN"})
-	cmds = append(cmds, []string{"-A", stagingChain, "-p", "tcp", "--dport", "443", "-j", "RETURN"})
+	// Only in "partial" mode: keep explicitly chosen public TCP ports returning (e.g. 80, 443)
+	for _, port := range publicOpenPorts {
+		cmds = append(cmds, []string{"-A", stagingChain, "-p", "tcp", "--dport", fmt.Sprintf("%d", port), "-j", "RETURN"})
+	}
 
-	// Default DROP all other inbound TCP and UDP traffic (blocks 8888, 22, 3306, 3000, 6379, etc.)
+	// Default DROP all other inbound TCP & UDP traffic (in full mode, this blocks 80/443 too!)
 	cmds = append(cmds, []string{"-A", stagingChain, "-p", "tcp", "-j", "DROP"})
 	cmds = append(cmds, []string{"-A", stagingChain, "-p", "udp", "-j", "DROP"})
 	cmds = append(cmds, []string{"-A", stagingChain, "-j", "RETURN"})
@@ -705,19 +845,21 @@ func (m *Manager) buildFullTakeoverCommands(rules []gate.Rule) ([][]string, stri
 
 func fullSnapshotDigest(snap ACLSnapshot, activeRules []gate.Rule) string {
 	payload := struct {
-		Version        int64           `json:"version"`
-		SSHPort        int             `json:"ssh_port"`
-		GitSSHPort     int             `json:"git_ssh_port"`
-		FirewallMode   string          `json:"firewall_mode,omitempty"`
-		ProtectedPorts []gate.PortRule `json:"protected_ports,omitempty"`
-		Rules          []gate.Rule     `json:"rules"`
+		Version           int64           `json:"version"`
+		SSHPort           int             `json:"ssh_port"`
+		GitSSHPort        int             `json:"git_ssh_port"`
+		FirewallMode      string          `json:"firewall_mode,omitempty"`
+		FirewallOpenPorts string          `json:"firewall_open_ports,omitempty"`
+		ProtectedPorts    []gate.PortRule `json:"protected_ports,omitempty"`
+		Rules             []gate.Rule     `json:"rules"`
 	}{
-		Version:        snap.Version,
-		SSHPort:        snap.SSHPort,
-		GitSSHPort:     snap.GitSSHPort,
-		FirewallMode:   snap.FirewallMode,
-		ProtectedPorts: snap.ProtectedPorts,
-		Rules:          activeRules,
+		Version:           snap.Version,
+		SSHPort:           snap.SSHPort,
+		GitSSHPort:        snap.GitSSHPort,
+		FirewallMode:      snap.FirewallMode,
+		FirewallOpenPorts: snap.FirewallOpenPorts,
+		ProtectedPorts:    snap.ProtectedPorts,
+		Rules:             activeRules,
 	}
 	b, _ := json.Marshal(payload)
 	return string(b)
