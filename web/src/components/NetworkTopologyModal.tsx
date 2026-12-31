@@ -368,7 +368,15 @@ export const NetworkTopologyModal: React.FC<NetworkTopologyModalProps> = ({
     <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/75 p-3 backdrop-blur-sm md:p-5">
       <div className="ops-card flex max-h-[92vh] w-full max-w-[1220px] flex-col overflow-hidden rounded-2xl border border-slate-200 shadow-2xl dark:border-slate-800">
         {/* Top Toolbar */}
-        <div className="flex flex-wrap items-center justify-between gap-3 border-b border-slate-200 bg-white/95 px-5 py-3.5 dark:border-slate-800 dark:bg-slate-950/95">
+        <div className="relative flex flex-wrap items-center justify-between gap-3 border-b border-slate-200 bg-white/95 py-3.5 pl-5 pr-12 dark:border-slate-800 dark:bg-slate-950/95">
+          <button
+            type="button"
+            onClick={onClose}
+            className="absolute right-3.5 top-3.5 rounded-lg p-1.5 text-slate-400 transition hover:bg-slate-100 hover:text-slate-700 dark:hover:bg-slate-800 dark:hover:text-white"
+            title="关闭"
+          >
+            <X className="h-4 w-4" />
+          </button>
           <div className="flex items-center gap-2.5">
             <span className="flex h-8 w-8 items-center justify-center rounded-lg bg-sky-500/15 text-sky-600 dark:text-cyan-400">
               <Network className="h-4 w-4" />
@@ -461,14 +469,6 @@ export const NetworkTopologyModal: React.FC<NetworkTopologyModalProps> = ({
             >
               <FileJson className="h-3.5 w-3.5" />
               下载 XMind JSON
-            </button>
-            <button
-              type="button"
-              onClick={onClose}
-              className="rounded-lg p-1.5 text-slate-400 hover:bg-slate-100 hover:text-slate-700 dark:hover:bg-slate-800 dark:hover:text-white"
-              title="关闭"
-            >
-              <X className="h-4 w-4" />
             </button>
           </div>
         </div>
