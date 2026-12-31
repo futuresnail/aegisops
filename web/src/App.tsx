@@ -1366,6 +1366,7 @@ export default function App() {
                 clientIp={clientIp}
                 nodes={nodes}
                 grants={grants}
+                backups={backups}
                 onRefreshNodes={refreshLiveClusterData}
                 initialSelectedId={selectedNodeId}
                 onAddNode={handleAddNode}

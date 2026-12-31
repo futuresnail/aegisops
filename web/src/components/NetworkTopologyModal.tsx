@@ -1,4 +1,4 @@
-import React, { useMemo, useRef, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
   Download,
   FileCode2,
@@ -9,15 +9,18 @@ import {
   ZoomIn,
   ZoomOut,
 } from 'lucide-react';
-import { AccessGrant, ServerNode, ThemeMode } from '../types';
+import { fetchBackupStorages } from '../lib/apiClient';
+import { AccessGrant, BackupJob, BackupStorageItem, ServerNode, ThemeMode } from '../types';
 
 interface NetworkTopologyModalProps {
   open: boolean;
   theme: ThemeMode;
+  isLiveMode?: boolean;
   siteName?: string;
   clientIp?: string;
   nodes: ServerNode[];
   grants: AccessGrant[];
+  backups?: BackupJob[];
   onClose: () => void;
 }
 
@@ -33,10 +36,12 @@ interface PersonNodeItem {
 export const NetworkTopologyModal: React.FC<NetworkTopologyModalProps> = ({
   open,
   theme,
+  isLiveMode = false,
   siteName = 'AegisOps 海滩云卫',
   clientIp = '',
   nodes,
   grants,
+  backups = [],
   onClose,
 }) => {
   const isDark = theme === 'dark';
@@ -44,8 +49,54 @@ export const NetworkTopologyModal: React.FC<NetworkTopologyModalProps> = ({
   const [zoom, setZoom] = useState(1);
   const [showUserLinks, setShowUserLinks] = useState(true);
   const [showNodeLinks, setShowNodeLinks] = useState(true);
+  const [showBackupLinks, setShowBackupLinks] = useState(true);
   const [hoveredNodeKey, setHoveredNodeKey] = useState<string | null>(null);
   const [exporting, setExporting] = useState(false);
+  const [storages, setStorages] = useState<BackupStorageItem[]>([]);
+
+  useEffect(() => {
+    if (!open || !isLiveMode) return;
+    fetchBackupStorages()
+      .then((list) => setStorages(list))
+      .catch(() => {});
+  }, [open, isLiveMode]);
+
+  const effectiveStorages = useMemo(() => {
+    const items: Array<{
+      key: string;
+      id?: number;
+      name: string;
+      provider: string;
+      bucket: string;
+      safe: boolean;
+      dangerous: boolean;
+      tested: boolean;
+    }> = storages.map((s) => ({
+      key: `storage_${s.id}`,
+      id: s.id,
+      name: s.name,
+      provider: s.provider,
+      bucket: s.bucket,
+      safe: !s.can_delete && (s.write_only_verified || s.last_test_status === 'ok_safe'),
+      dangerous: Boolean(s.can_delete),
+      tested: s.last_test_status !== 'untested',
+    }));
+    for (const j of backups) {
+      if (!j.bucket) continue;
+      if (j.storageId && items.some((x) => x.id === j.storageId)) continue;
+      if (items.some((x) => x.bucket === j.bucket)) continue;
+      items.push({
+        key: `bucket_${j.bucket}`,
+        name: j.bucket,
+        provider: 's3',
+        bucket: j.bucket,
+        safe: j.writeOnlyVerified,
+        dangerous: false,
+        tested: j.writeOnlyVerified,
+      });
+    }
+    return items;
+  }, [storages, backups]);
 
   const activeGrants = useMemo(
     () => grants.filter((g) => g.status === 'active'),
@@ -110,27 +161,28 @@ export const NetworkTopologyModal: React.FC<NetworkTopologyModalProps> = ({
     return list;
   }, [activeGrants, nodes, clientIp]);
 
-  // Compute dynamic canvas height based on node counts
-  const rowCount = Math.max(people.length, nodes.length, 3);
-  const svgW = 1140;
+  // Compute dynamic canvas size based on node & storage counts (generous right margin so nothing clips!)
+  const hasStorages = effectiveStorages.length > 0;
+  const rowCount = Math.max(people.length, nodes.length, effectiveStorages.length, 3);
+  const svgW = hasStorages ? 1480 : 1240;
   const svgH = Math.max(540, 140 + rowCount * 116);
 
   const personPos = useMemo(() => {
     const startY = (svgH - people.length * 102) / 2 + 12;
     return people.map((p, idx) => ({
       ...p,
-      x: 36,
+      x: 32,
       y: Math.max(76, startY + idx * 106),
-      w: 248,
+      w: 240,
       h: 78,
     }));
   }, [people, svgH]);
 
   const centerBox = useMemo(
     () => ({
-      x: 422,
+      x: 392,
       y: Math.round(svgH / 2 - 66),
-      w: 236,
+      w: 230,
       h: 132,
     }),
     [svgH],
@@ -140,12 +192,58 @@ export const NetworkTopologyModal: React.FC<NetworkTopologyModalProps> = ({
     const startY = (svgH - nodes.length * 108) / 2 + 12;
     return nodes.map((n, idx) => ({
       node: n,
-      x: 790,
+      x: 742,
       y: Math.max(76, startY + idx * 112),
-      w: 274,
+      w: 268,
       h: 86,
     }));
   }, [nodes, svgH]);
+
+  const storagePos = useMemo(() => {
+    const startY = (svgH - effectiveStorages.length * 108) / 2 + 12;
+    return effectiveStorages.map((st, idx) => ({
+      storage: st,
+      x: 1170,
+      y: Math.max(76, startY + idx * 112),
+      w: 268,
+      h: 86,
+    }));
+  }, [effectiveStorages, svgH]);
+
+  const backupLinks = useMemo(() => {
+    const links: Array<{ serverIdx: number; storageIdx: number; label: string; healthy: boolean }> = [];
+    const seen = new Map<string, { serverIdx: number; storageIdx: number; count: number; healthy: boolean; comp: string }>();
+    for (const j of backups) {
+      const sIdx = serverPos.findIndex((s) => (j.nodeId ? s.node.id === j.nodeId : s.node.name === j.nodeName));
+      const stIdx = storagePos.findIndex(
+        (st) => (j.storageId && st.storage.id === j.storageId) || (j.bucket && st.storage.bucket === j.bucket),
+      );
+      if (sIdx < 0 || stIdx < 0) continue;
+      const k = `${sIdx}_${stIdx}`;
+      const existing = seen.get(k);
+      if (existing) {
+        existing.count += 1;
+        existing.healthy = existing.healthy && j.lastStatus === 'healthy';
+      } else {
+        seen.set(k, {
+          serverIdx: sIdx,
+          storageIdx: stIdx,
+          count: 1,
+          healthy: j.lastStatus === 'healthy',
+          comp: j.compression || 'tar.gz',
+        });
+      }
+    }
+    for (const v of seen.values()) {
+      links.push({
+        serverIdx: v.serverIdx,
+        storageIdx: v.storageIdx,
+        label: v.count > 1 ? `${v.count} 项备份` : `备份·${v.comp}`,
+        healthy: v.healthy,
+      });
+    }
+    return links;
+  }, [backups, serverPos, storagePos]);
 
   // Inter-node links: strictly reflect REAL per-node interNodeMesh firewall configuration!
   const interNodeLinks = useMemo(() => {
@@ -432,6 +530,17 @@ export const NetworkTopologyModal: React.FC<NetworkTopologyModalProps> = ({
               />
               节点控制与互联
             </label>
+            {hasStorages && (
+              <label className="inline-flex cursor-pointer items-center gap-1.5 rounded-lg border border-slate-200 bg-slate-50 px-2.5 py-1.5 text-[11px] font-medium text-slate-700 dark:border-slate-700 dark:bg-slate-900 dark:text-slate-300">
+                <input
+                  type="checkbox"
+                  checked={showBackupLinks}
+                  onChange={(e) => setShowBackupLinks(e.target.checked)}
+                  className="h-3 w-3 accent-amber-500"
+                />
+                对象存储备份池
+              </label>
+            )}
 
             {/* Zoom */}
             <div className="inline-flex items-center rounded-lg border border-slate-200 bg-slate-50 p-0.5 dark:border-slate-700 dark:bg-slate-900">
@@ -494,20 +603,28 @@ export const NetworkTopologyModal: React.FC<NetworkTopologyModalProps> = ({
           </div>
         </div>
 
-        {/* Interactive Scrollable SVG Canvas */}
+        {/* Interactive Scrollable SVG Canvas (auto-fits width at 100% zoom so right side is never clipped!) */}
         <div className="flex-1 overflow-auto bg-slate-50 p-4 dark:bg-[#070D19]">
           <div
-            style={{
-              width: `${svgW * zoom}px`,
-              height: `${svgH * zoom}px`,
-              margin: '0 auto',
-            }}
+            style={
+              zoom <= 1
+                ? {
+                    width: `${Math.round(zoom * 100)}%`,
+                    maxWidth: `${svgW}px`,
+                    margin: '0 auto',
+                  }
+                : {
+                    width: `${svgW * zoom}px`,
+                    height: `${svgH * zoom}px`,
+                    margin: '0 auto',
+                  }
+            }
           >
             <svg
               ref={svgRef}
               viewBox={`0 0 ${svgW} ${svgH}`}
-              width={svgW * zoom}
-              height={svgH * zoom}
+              width={zoom <= 1 ? '100%' : svgW * zoom}
+              height={zoom <= 1 ? undefined : svgH * zoom}
               style={{ display: 'block', borderRadius: 12, background: bgFill }}
             >
               <defs>
@@ -527,6 +644,9 @@ export const NetworkTopologyModal: React.FC<NetworkTopologyModalProps> = ({
                 <marker id="arrowIndigo" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
                   <path d="M 0 1.5 L 8.5 5 L 0 8.5 z" fill="#818cf8" />
                 </marker>
+                <marker id="arrowAmber" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
+                  <path d="M 0 1.5 L 8.5 5 L 0 8.5 z" fill="#f59e0b" />
+                </marker>
               </defs>
 
               {/* Background & Subtle Grid */}
@@ -534,24 +654,35 @@ export const NetworkTopologyModal: React.FC<NetworkTopologyModalProps> = ({
               <rect x="0" y="0" width={svgW} height={svgH} fill="url(#topoGrid)" />
 
               {/* Column Headers */}
-              <text x="36" y="38" fill={textMuted} fontSize="12" fontWeight="700" fontFamily="system-ui, -apple-system, sans-serif">
+              <text x="32" y="38" fill={textMuted} fontSize="12" fontWeight="700" fontFamily="system-ui, -apple-system, sans-serif">
                 01 · 个人与授权访问端 ({people.length})
               </text>
-              <text x="422" y="38" fill={textMuted} fontSize="12" fontWeight="700" fontFamily="system-ui, -apple-system, sans-serif">
+              <text x="392" y="38" fill={textMuted} fontSize="12" fontWeight="700" fontFamily="system-ui, -apple-system, sans-serif">
                 02 · 零信任控制中心
               </text>
-              <text x="790" y="38" fill={textMuted} fontSize="12" fontWeight="700" fontFamily="system-ui, -apple-system, sans-serif">
+              <text x="742" y="38" fill={textMuted} fontSize="12" fontWeight="700" fontFamily="system-ui, -apple-system, sans-serif">
                 03 · 受管服务器节点群 ({nodes.length})
               </text>
+              {hasStorages && showBackupLinks && (
+                <text x="1170" y="38" fill={textMuted} fontSize="12" fontWeight="700" fontFamily="system-ui, -apple-system, sans-serif">
+                  04 · 对象存储备份池 ({effectiveStorages.length})
+                </text>
+              )}
 
-              {/* Legend at Top Right */}
-              <g transform="translate(790, 50)">
+              {/* Legend */}
+              <g transform="translate(742, 50)">
                 <line x1="0" y1="6" x2="18" y2="6" stroke="#10b981" strokeWidth="2" />
                 <text x="23" y="10" fill={textMuted} fontSize="10.5" fontFamily="system-ui, sans-serif">个人放行直连</text>
                 <line x1="100" y1="6" x2="118" y2="6" stroke="#0ea5e9" strokeWidth="2" />
                 <text x="123" y="10" fill={textMuted} fontSize="10.5" fontFamily="system-ui, sans-serif">WSS 控制隧道</text>
                 <line x1="205" y1="6" x2="223" y2="6" stroke="#a855f7" strokeWidth="1.8" strokeDasharray="4 3" />
                 <text x="228" y="10" fill={textMuted} fontSize="10.5" fontFamily="system-ui, sans-serif">节点间互联</text>
+                {hasStorages && showBackupLinks && (
+                  <>
+                    <line x1="300" y1="6" x2="318" y2="6" stroke="#f59e0b" strokeWidth="2" />
+                    <text x="323" y="10" fill={textMuted} fontSize="10.5" fontFamily="system-ui, sans-serif">异地备份上传</text>
+                  </>
+                )}
               </g>
 
               {/* Connection Layer 1: Person -> Center (HTTPS / 2FA Auth) */}
@@ -832,8 +963,124 @@ export const NetworkTopologyModal: React.FC<NetworkTopologyModalProps> = ({
                 );
               })}
 
+              {/* Connection Layer 5: Server Nodes -> Object Storage Backup Pool */}
+              {hasStorages &&
+                showBackupLinks &&
+                backupLinks.map((lnk, idx) => {
+                  const s = serverPos[lnk.serverIdx];
+                  const st = storagePos[lnk.storageIdx];
+                  const x1 = s.x + s.w;
+                  const y1 = s.y + s.h / 2;
+                  const x2 = st.x;
+                  const y2 = st.y + st.h / 2;
+                  const cx1 = x1 + 65;
+                  const cx2 = x2 - 65;
+                  const dimmed =
+                    hoveredNodeKey && hoveredNodeKey !== `node_${s.node.id}` && hoveredNodeKey !== st.storage.key;
+                  return (
+                    <g key={`s2b_${idx}`} opacity={dimmed ? 0.15 : 0.88}>
+                      <path
+                        d={`M ${x1} ${y1} C ${cx1} ${y1}, ${cx2} ${y2}, ${x2} ${y2}`}
+                        fill="none"
+                        stroke="#f59e0b"
+                        strokeWidth="1.9"
+                        markerEnd="url(#arrowAmber)"
+                      />
+                      <text
+                        x={(x1 + x2) / 2}
+                        y={(y1 + y2) / 2 - 6}
+                        textAnchor="middle"
+                        fill="#f59e0b"
+                        fontSize="9.5"
+                        fontWeight="600"
+                        fontFamily="system-ui, sans-serif"
+                      >
+                        {lnk.label}
+                      </text>
+                    </g>
+                  );
+                })}
+
+              {/* 4th Column Cards: Object Storage Backup Pool */}
+              {hasStorages &&
+                showBackupLinks &&
+                storagePos.map((item) => {
+                  const st = item.storage;
+                  const isHover = hoveredNodeKey === st.key;
+                  const badgeColor = st.dangerous ? '#f43f5e' : st.safe ? '#10b981' : '#f59e0b';
+                  const badgeText = st.dangerous ? '含删除权限' : st.safe ? '防勒索通过' : '待测试';
+                  return (
+                    <g
+                      key={st.key}
+                      onMouseEnter={() => setHoveredNodeKey(st.key)}
+                      onMouseLeave={() => setHoveredNodeKey(null)}
+                      style={{ cursor: 'pointer' }}
+                    >
+                      <rect
+                        x={item.x}
+                        y={item.y}
+                        width={item.w}
+                        height={item.h}
+                        rx="12"
+                        fill={cardBg}
+                        stroke={isHover ? '#f59e0b' : st.dangerous ? '#f43f5e' : cardStroke}
+                        strokeWidth={isHover ? '2' : '1.2'}
+                      />
+                      <rect x={item.x} y={item.y + 12} width="4" height={item.h - 24} rx="2" fill="#f59e0b" />
+                      <text
+                        x={item.x + 16}
+                        y={item.y + 26}
+                        fill={textPrimary}
+                        fontSize="12.5"
+                        fontWeight="700"
+                        fontFamily="system-ui, sans-serif"
+                      >
+                        {st.name.length > 12 ? st.name.slice(0, 12) + '…' : st.name}
+                      </text>
+                      <rect
+                        x={item.x + item.w - 72}
+                        y={item.y + 12}
+                        width="60"
+                        height="18"
+                        rx="9"
+                        fill={badgeColor}
+                        opacity="0.16"
+                      />
+                      <text
+                        x={item.x + item.w - 42}
+                        y={item.y + 24}
+                        textAnchor="middle"
+                        fill={badgeColor}
+                        fontSize="9.5"
+                        fontWeight="700"
+                        fontFamily="system-ui, sans-serif"
+                      >
+                        {badgeText}
+                      </text>
+                      <text
+                        x={item.x + 16}
+                        y={item.y + 49}
+                        fill="#f59e0b"
+                        fontSize="10.5"
+                        fontFamily="Menlo, Consolas, monospace"
+                      >
+                        {st.bucket.length > 26 ? st.bucket.slice(0, 26) + '…' : st.bucket}
+                      </text>
+                      <text
+                        x={item.x + 16}
+                        y={item.y + 69}
+                        fill={textMuted}
+                        fontSize="10"
+                        fontFamily="system-ui, sans-serif"
+                      >
+                        对象存储备份池 · {st.provider.toUpperCase()}
+                      </text>
+                    </g>
+                  );
+                })}
+
               {/* Footer Watermark */}
-              <text x="36" y={svgH - 18} fill={textMuted} fontSize="10" fontFamily="system-ui, sans-serif">
+              <text x="32" y={svgH - 18} fill={textMuted} fontSize="10" fontFamily="system-ui, sans-serif">
                 {siteName} · 零信任网络通讯拓扑快照 · 导出日期 {dateTag}
               </text>
             </svg>

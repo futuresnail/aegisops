@@ -91,6 +91,7 @@ interface NodesPageProps {
   clientIp?: string;
   nodes: ServerNode[];
   grants?: AccessGrant[];
+  backups?: import('../types').BackupJob[];
   initialSelectedId?: number;
   onAddNode: (node: ServerNode) => Promise<NodeActionResult> | NodeActionResult | void;
   onUpdateNode?: (
@@ -141,6 +142,7 @@ export const NodesPage: React.FC<NodesPageProps> = ({
   clientIp = '',
   nodes,
   grants = [],
+  backups = [],
   initialSelectedId,
   onAddNode,
   onUpdateNode,
@@ -2431,10 +2433,12 @@ export const NodesPage: React.FC<NodesPageProps> = ({
       <NetworkTopologyModal
         open={showTopology}
         theme={theme}
+        isLiveMode={isLiveMode}
         siteName={siteName}
         clientIp={clientIp}
         nodes={nodes}
         grants={grants}
+        backups={backups}
         onClose={() => setShowTopology(false)}
       />
     </div>
