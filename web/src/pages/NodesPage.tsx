@@ -567,24 +567,39 @@ export const NodesPage: React.FC<NodesPageProps> = ({
                   <MetricBar icon={<HardDrive className="h-3 w-3" />} label="磁盘" value={node.diskUsage} />
                 </div>
 
-                {/* Services */}
-                {node.services.length > 0 && (
+                {/* Services (only actual listening ports reported by Agent) */}
+                {node.services.filter((s) => s.status === 'up').length > 0 && (
                   <div className="mt-3 flex flex-wrap gap-1.5">
-                    {node.services.map((svc, idx) => (
-                      <span
-                        key={idx}
-                        className={`inline-flex items-center gap-1 rounded-[10px] border px-2 py-0.5 text-[11px] ${
-                          svc.exposure === 'public'
-                            ? 'border-emerald-500/30 bg-emerald-500/10 text-emerald-700 dark:text-emerald-300'
-                            : svc.exposure === 'restricted'
-                              ? 'border-sky-500/30 bg-sky-500/10 text-sky-700 dark:text-cyan-300'
-                              : 'border-slate-200 bg-slate-100 text-slate-600 dark:border-slate-700 dark:bg-slate-800/70 dark:text-slate-300'
-                        }`}
-                      >
-                        <span className="h-1.5 w-1.5 rounded-full bg-emerald-500" />
-                        {svc.name}:{svc.port}
+                    {node.services
+                      .filter((s) => s.status === 'up')
+                      .slice(0, 10)
+                      .map((svc, idx) => (
+                        <span
+                          key={`${svc.port}-${idx}`}
+                          title={
+                            svc.exposure === 'public'
+                              ? '公网监听端口'
+                              : svc.exposure === 'restricted'
+                                ? '非回环监听端口（受控面）'
+                                : '本机回环监听端口 (127.0.0.1)'
+                          }
+                          className={`inline-flex items-center gap-1 rounded-[10px] border px-2 py-0.5 text-[11px] ${
+                            svc.exposure === 'public'
+                              ? 'border-emerald-500/30 bg-emerald-500/10 text-emerald-700 dark:text-emerald-300'
+                              : svc.exposure === 'restricted'
+                                ? 'border-sky-500/30 bg-sky-500/10 text-sky-700 dark:text-cyan-300'
+                                : 'border-slate-200 bg-slate-100 text-slate-600 dark:border-slate-700 dark:bg-slate-800/70 dark:text-slate-300'
+                          }`}
+                        >
+                          <span className="h-1.5 w-1.5 rounded-full bg-emerald-500" />
+                          {svc.name}:{svc.port}
+                        </span>
+                      ))}
+                    {node.services.filter((s) => s.status === 'up').length > 10 && (
+                      <span className="inline-flex items-center rounded-[10px] border border-slate-200 bg-slate-50 px-2 py-0.5 text-[11px] text-slate-500 dark:border-slate-700 dark:bg-slate-900 dark:text-slate-400">
+                        +{node.services.filter((s) => s.status === 'up').length - 10} 端口
                       </span>
-                    ))}
+                    )}
                   </div>
                 )}
 

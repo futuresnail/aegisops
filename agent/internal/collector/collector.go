@@ -7,15 +7,17 @@ import (
 	"os"
 	"os/exec"
 	"runtime"
+	"sort"
 	"strconv"
 	"strings"
 	"time"
 )
 
 type ServiceStatus struct {
-	Name   string `json:"name"`
-	Port   int    `json:"port"`
-	Status string `json:"status"` // up, down
+	Name     string `json:"name"`
+	Port     int    `json:"port"`
+	Status   string `json:"status"`             // up, down
+	Exposure string `json:"exposure,omitempty"` // public, restricted, internal
 }
 
 type MetricsPayload struct {
@@ -94,6 +96,12 @@ func (c *Collector) Collect() MetricsPayload {
 }
 
 func probeCommonServices() []ServiceStatus {
+	if runtime.GOOS == "linux" {
+		if discovered := discoverListeningTCP(); len(discovered) > 0 {
+			return discovered
+		}
+	}
+	// Fallback for non-Linux or restricted environments: only return ports that are ACTUALLY listening.
 	targets := []struct {
 		name string
 		port int
@@ -102,20 +110,150 @@ func probeCommonServices() []ServiceStatus {
 		{"Nginx HTTPS", 443},
 		{"SSH", 22},
 		{"MySQL", 3306},
-		{"Git", 3000},
-		{"Jenkins", 8080},
+		{"PostgreSQL", 5432},
+		{"Redis", 6379},
 	}
 	var res []ServiceStatus
 	for _, t := range targets {
-		conn, err := net.DialTimeout("tcp", "127.0.0.1:"+strconv.Itoa(t.port), 300*time.Millisecond)
-		st := "down"
+		conn, err := net.DialTimeout("tcp", "127.0.0.1:"+strconv.Itoa(t.port), 250*time.Millisecond)
 		if err == nil {
-			st = "up"
 			_ = conn.Close()
+			exp := "internal"
+			if t.port == 80 || t.port == 443 {
+				exp = "public"
+			} else if t.port == 22 {
+				exp = "restricted"
+			}
+			res = append(res, ServiceStatus{Name: t.name, Port: t.port, Status: "up", Exposure: exp})
 		}
-		res = append(res, ServiceStatus{Name: t.name, Port: t.port, Status: st})
 	}
 	return res
+}
+
+func discoverListeningTCP() []ServiceStatus {
+	out, err := exec.Command("ss", "-tlnpH").Output()
+	if err != nil {
+		out, err = exec.Command("ss", "-tlnH").Output()
+		if err != nil {
+			return nil
+		}
+	}
+
+	type entry struct {
+		name     string
+		exposure string
+	}
+	byPort := make(map[int]entry)
+
+	sc := bufio.NewScanner(strings.NewReader(string(out)))
+	for sc.Scan() {
+		line := strings.TrimSpace(sc.Text())
+		if line == "" {
+			continue
+		}
+		fields := strings.Fields(line)
+		if len(fields) < 4 {
+			continue
+		}
+		localAddr := fields[3]
+		idx := strings.LastIndex(localAddr, ":")
+		if idx < 0 {
+			continue
+		}
+		port, err := strconv.Atoi(localAddr[idx+1:])
+		if err != nil || port <= 0 || port > 65535 {
+			continue
+		}
+		hostPart := strings.Trim(localAddr[:idx], "[]")
+		isLoopback := hostPart == "127.0.0.1" || hostPart == "::1" || strings.HasPrefix(hostPart, "127.")
+
+		procName := ""
+		if idxUsers := strings.Index(line, `users:(("`); idxUsers >= 0 {
+			rest := line[idxUsers+len(`users:(("`):]
+			if end := strings.Index(rest, `"`); end > 0 {
+				procName = rest[:end]
+			}
+		}
+
+		label := friendlyServiceName(procName, port)
+		exposure := "internal"
+		if !isLoopback {
+			if port == 80 || port == 443 {
+				exposure = "public"
+			} else {
+				exposure = "restricted"
+			}
+		}
+
+		prev, exists := byPort[port]
+		if !exists || (prev.exposure == "internal" && exposure != "internal") || (prev.name == "TCP" && label != "TCP") {
+			byPort[port] = entry{name: label, exposure: exposure}
+		}
+	}
+
+	if len(byPort) == 0 {
+		return nil
+	}
+	ports := make([]int, 0, len(byPort))
+	for p := range byPort {
+		ports = append(ports, p)
+	}
+	sort.Ints(ports)
+	if len(ports) > 20 {
+		ports = ports[:20]
+	}
+
+	res := make([]ServiceStatus, 0, len(ports))
+	for _, p := range ports {
+		e := byPort[p]
+		res = append(res, ServiceStatus{
+			Name:     e.name,
+			Port:     p,
+			Status:   "up",
+			Exposure: e.exposure,
+		})
+	}
+	return res
+}
+
+func friendlyServiceName(proc string, port int) string {
+	p := strings.ToLower(strings.TrimSpace(proc))
+	switch {
+	case p == "nginx" && port == 80:
+		return "Nginx HTTP"
+	case p == "nginx" && port == 443:
+		return "Nginx HTTPS"
+	case p == "nginx":
+		return "Nginx"
+	case p == "sshd":
+		return "SSH"
+	case p == "mysqld" || p == "mariadbd":
+		return "MySQL"
+	case p == "postgres":
+		return "PostgreSQL"
+	case p == "redis-server":
+		return "Redis"
+	case p == "docker-proxy":
+		return "Docker"
+	case p != "":
+		return proc
+	}
+	switch port {
+	case 22:
+		return "SSH"
+	case 80:
+		return "HTTP"
+	case 443:
+		return "HTTPS"
+	case 3306:
+		return "MySQL"
+	case 5432:
+		return "PostgreSQL"
+	case 6379:
+		return "Redis"
+	default:
+		return "TCP"
+	}
 }
 
 func readProcStat() (idle, total uint64) {

@@ -520,11 +520,22 @@ export function mapNode(raw: Record<string, unknown>): ServerNode {
   let services: ServiceProbe[] = [];
   if (typeof raw.services_json === 'string' && raw.services_json) {
     try {
-      const parsed = JSON.parse(raw.services_json) as { name: string; port: number; status: 'up' | 'down' }[];
-      services = parsed.map((s) => ({
-        ...s,
-        exposure: s.port === 80 || s.port === 443 ? 'public' : s.port === 22 ? 'restricted' : 'internal',
-      }));
+      const parsed = JSON.parse(raw.services_json) as {
+        name: string;
+        port: number;
+        status: 'up' | 'down';
+        exposure?: 'public' | 'restricted' | 'internal';
+      }[];
+      services = parsed
+        .filter((s) => s.status === 'up')
+        .map((s) => ({
+          name: s.name,
+          port: s.port,
+          status: s.status,
+          exposure:
+            s.exposure ||
+            (s.port === 80 || s.port === 443 ? 'public' : s.port === 22 ? 'restricted' : 'internal'),
+        }));
     } catch {
       services = [];
     }
