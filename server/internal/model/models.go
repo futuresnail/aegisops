@@ -306,13 +306,15 @@ type AlertEvent struct {
 }
 
 type AuditLog struct {
-	ID         uint      `gorm:"primaryKey" json:"id"`
-	Actor      string    `gorm:"size:64;index" json:"actor"`
-	Action     string    `gorm:"size:64;index" json:"action"` // login, grant_ip, revoke_ip, ssh_login, file_tamper, backup_trigger
-	Target     string    `gorm:"size:128" json:"target"`
-	ClientIP   string    `gorm:"size:64" json:"client_ip"`
-	Detail     string    `gorm:"type:text" json:"detail"`
-	CreatedAt  time.Time `gorm:"index" json:"created_at"`
+	ID           uint      `gorm:"primaryKey" json:"id"`
+	Actor        string    `gorm:"size:64;index" json:"actor"`
+	Action       string    `gorm:"size:64;index" json:"action"` // login, grant_ip, revoke_ip, ssh_login, file_tamper, backup_trigger
+	Target       string    `gorm:"size:128" json:"target"`
+	ClientIP     string    `gorm:"size:64" json:"client_ip"`
+	Detail       string    `gorm:"type:text" json:"detail"`
+	AccessMethod string    `gorm:"size:96" json:"access_method,omitempty"`
+	RouteChainGz string    `gorm:"type:text" json:"-"` // Base64(Gzip(AccessRouteChain JSON))
+	CreatedAt    time.Time `gorm:"index" json:"created_at"`
 }
 
 // AccessLogArchive indexes daily gzip-compressed IP access history archives (<dataDir>/access-archives/YYYY-MM-DD.jsonl.gz).

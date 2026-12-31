@@ -32,13 +32,15 @@ var AccessLogActions = []string{
 
 // ArchivedRecord is the compact JSONL schema stored inside each daily .jsonl.gz archive file.
 type ArchivedRecord struct {
-	ID        uint   `json:"id"`
-	Actor     string `json:"actor"`
-	Action    string `json:"action"`
-	Target    string `json:"target"`
-	ClientIP  string `json:"client_ip"`
-	Detail    string `json:"detail"`
-	CreatedAt string `json:"created_at"` // RFC3339
+	ID           uint   `json:"id"`
+	Actor        string `json:"actor"`
+	Action       string `json:"action"`
+	Target       string `json:"target"`
+	ClientIP     string `json:"client_ip"`
+	Detail       string `json:"detail"`
+	AccessMethod string `json:"access_method,omitempty"`
+	RouteChainGz string `json:"route_chain_gz,omitempty"`
+	CreatedAt    string `json:"created_at"` // RFC3339
 }
 
 type CompressResult struct {
@@ -109,13 +111,15 @@ func CompressBefore(db *gorm.DB, archiveDir string, cutoff time.Time) (*Compress
 		for _, r := range dayRows {
 			idsToDelete = append(idsToDelete, r.ID)
 			mergedMap[r.ID] = ArchivedRecord{
-				ID:        r.ID,
-				Actor:     r.Actor,
-				Action:    r.Action,
-				Target:    r.Target,
-				ClientIP:  r.ClientIP,
-				Detail:    r.Detail,
-				CreatedAt: r.CreatedAt.Format(time.RFC3339),
+				ID:           r.ID,
+				Actor:        r.Actor,
+				Action:       r.Action,
+				Target:       r.Target,
+				ClientIP:     r.ClientIP,
+				Detail:       r.Detail,
+				AccessMethod: r.AccessMethod,
+				RouteChainGz: r.RouteChainGz,
+				CreatedAt:    r.CreatedAt.Format(time.RFC3339),
 			}
 		}
 

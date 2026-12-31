@@ -15,6 +15,7 @@ import (
 	"sync"
 	"time"
 
+	"ops-monitor/server/internal/accessarchive"
 	"ops-monitor/server/internal/acl"
 	"ops-monitor/server/internal/alert"
 	"ops-monitor/server/internal/config"
@@ -828,12 +829,34 @@ func (s *Server) handleLogin(c *gin.Context) {
 	}
 
 	s.db.Model(&user).Updates(map[string]any{"last_login_ip": ip, "last_login_at": &now})
+	loginCity, _, _, _ := lookupIPGeo(ip)
+	loginProto := "HTTPS / TLS"
+	if xfProto := strings.TrimSpace(c.GetHeader("X-Forwarded-Proto")); xfProto != "" {
+		loginProto = strings.ToUpper(xfProto)
+	} else if c.Request.TLS == nil {
+		loginProto = "HTTP"
+	}
+	loginChain := accessarchive.SynthesizeRouteChain(accessarchive.ChainContext{
+		Action:       "login",
+		ClientIP:     ip,
+		SourceCity:   loginCity,
+		TargetNode:   "海滩云卫中心端",
+		Actor:        user.Username,
+		Detail:       fmt.Sprintf("通过 %s 登录监控大盘成功 (method=%s)", authDesc, defaultStr(smsItem.authMethod, "bootstrap_otp")),
+		RequestHost:  c.Request.Host,
+		ForwardedFor: c.GetHeader("X-Forwarded-For"),
+		Protocol:     loginProto,
+		UserAgent:    c.GetHeader("User-Agent"),
+	})
+	loginChainGz, _, _ := accessarchive.EncodeRouteChain(loginChain)
 	s.db.Create(&model.AuditLog{
-		Actor:    user.Username,
-		Action:   "login",
-		Target:   "dashboard",
-		ClientIP: ip,
-		Detail:   fmt.Sprintf("通过 %s 登录监控大盘成功 (method=%s)", authDesc, defaultStr(smsItem.authMethod, "bootstrap_otp")),
+		Actor:        user.Username,
+		Action:       "login",
+		Target:       "dashboard",
+		ClientIP:     ip,
+		Detail:       fmt.Sprintf("通过 %s 登录监控大盘成功 (method=%s)", authDesc, defaultStr(smsItem.authMethod, "bootstrap_otp")),
+		AccessMethod: loginChain.Method,
+		RouteChainGz: loginChainGz,
 	})
 
 	tok := jwt.NewWithClaims(jwt.SigningMethodHS256, jwt.MapClaims{
@@ -2044,12 +2067,26 @@ func (s *Server) handleCreateFixedGrant(c *gin.Context) {
 		c.JSON(http.StatusInternalServerError, gin.H{"error": "创建白名单失败"})
 		return
 	}
+	grantCity, _, _, _ := lookupIPGeo(grant.IPAddress)
+	grantChain := accessarchive.SynthesizeRouteChain(accessarchive.ChainContext{
+		Action:       "grant_fixed_ip",
+		ClientIP:     grant.IPAddress,
+		SourceCity:   grantCity,
+		TargetNode:   grant.NodeIDs,
+		Actor:        user.Username,
+		Detail:       fmt.Sprintf("添加白名单 %s (%s) 节点:%s 服务:%s 规则数:%d", grant.OwnerLabel, grant.IPAddress, grant.NodeIDs, grant.Services, len(normRules)),
+		ForwardedFor: c.GetHeader("X-Forwarded-For"),
+		UserAgent:    c.GetHeader("User-Agent"),
+	})
+	grantChainGz, _, _ := accessarchive.EncodeRouteChain(grantChain)
 	s.db.Create(&model.AuditLog{
-		Actor:    user.Username,
-		Action:   "grant_fixed_ip",
-		Target:   grant.IPAddress,
-		ClientIP: s.clientIP(c),
-		Detail:   fmt.Sprintf("添加白名单 %s (%s) 节点:%s 服务:%s 规则数:%d", grant.OwnerLabel, grant.IPAddress, grant.NodeIDs, grant.Services, len(normRules)),
+		Actor:        user.Username,
+		Action:       "grant_fixed_ip",
+		Target:       grant.IPAddress,
+		ClientIP:     s.clientIP(c),
+		Detail:       fmt.Sprintf("添加白名单 %s (%s) 节点:%s 服务:%s 规则数:%d", grant.OwnerLabel, grant.IPAddress, grant.NodeIDs, grant.Services, len(normRules)),
+		AccessMethod: grantChain.Method,
+		RouteChainGz: grantChainGz,
 	})
 	ver, _, total := scheduler.SyncTargetNodesACL(s.db, s.hub, grant.ID, grant.NodeIDs)
 	s.db.Model(&grant).Update("policy_version", ver)
@@ -2829,12 +2866,31 @@ func (s *Server) handleAgentSecurityEvent(c *gin.Context) {
 		return
 	}
 	sev := defaultStr(req.Severity, "P2")
+	evtCity := ""
+	if strings.TrimSpace(req.SourceIP) != "" {
+		evtCity, _, _, _ = lookupIPGeo(req.SourceIP)
+	}
+	evtChain := accessarchive.SynthesizeRouteChain(accessarchive.ChainContext{
+		Action:       req.EventType,
+		ClientIP:     req.SourceIP,
+		SourceCity:   evtCity,
+		TargetNode:   node.Name,
+		TargetIP:     node.PublicIP,
+		Provider:     node.Provider,
+		FirewallMode: node.FirewallMode,
+		SSHPort:      node.SSHPort,
+		Actor:        node.Name,
+		Detail:       req.Detail,
+	})
+	evtChainGz, _, _ := accessarchive.EncodeRouteChain(evtChain)
 	s.db.Create(&model.AuditLog{
-		Actor:    node.Name,
-		Action:   req.EventType,
-		Target:   node.PublicIP,
-		ClientIP: req.SourceIP,
-		Detail:   req.Detail,
+		Actor:        node.Name,
+		Action:       req.EventType,
+		Target:       node.PublicIP,
+		ClientIP:     req.SourceIP,
+		Detail:       req.Detail,
+		AccessMethod: evtChain.Method,
+		RouteChainGz: evtChainGz,
 	})
 	s.alertEngine.Fire(node.ID, node.Name, sev, "security", req.Title, req.Detail)
 	c.JSON(http.StatusOK, gin.H{"ok": true})

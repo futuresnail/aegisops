@@ -363,19 +363,21 @@ func (s *Server) handleOverviewAccessFlows(c *gin.Context) {
 }
 
 type AccessLogItemDTO struct {
-	ID          uint   `json:"id"`
-	IP          string `json:"ip"`
-	Source      string `json:"source"`
-	Target      string `json:"target"`
-	TargetNode  string `json:"target_node"`
-	Service     string `json:"service"`
-	Action      string `json:"action"` // "allow" | "deny"
-	RawAction   string `json:"raw_action"`
-	Actor       string `json:"actor"`
-	Detail      string `json:"detail"`
-	LastSeenAt  string `json:"last_seen_at"`
-	FromArchive bool   `json:"from_archive"`
-	ArchiveDate string `json:"archive_date,omitempty"`
+	ID           uint                           `json:"id"`
+	IP           string                         `json:"ip"`
+	Source       string                         `json:"source"`
+	Target       string                         `json:"target"`
+	TargetNode   string                         `json:"target_node"`
+	Service      string                         `json:"service"`
+	Action       string                         `json:"action"` // "allow" | "deny"
+	RawAction    string                         `json:"raw_action"`
+	Actor        string                         `json:"actor"`
+	Detail       string                         `json:"detail"`
+	AccessMethod string                         `json:"access_method"`
+	RouteChain   accessarchive.AccessRouteChain `json:"route_chain"`
+	LastSeenAt   string                         `json:"last_seen_at"`
+	FromArchive  bool                           `json:"from_archive"`
+	ArchiveDate  string                         `json:"archive_date,omitempty"`
 }
 
 type AccessArchiveInfoDTO struct {
@@ -503,15 +505,17 @@ func (s *Server) handleOverviewAccessLogs(c *gin.Context) {
 	}
 
 	type rawEntry struct {
-		id          uint
-		actor       string
-		action      string
-		target      string
-		clientIP    string
-		detail      string
-		ts          time.Time
-		fromArchive bool
-		archiveDate string
+		id           uint
+		actor        string
+		action       string
+		target       string
+		clientIP     string
+		detail       string
+		accessMethod string
+		routeChainGz string
+		ts           time.Time
+		fromArchive  bool
+		archiveDate  string
 	}
 
 	matchesFilter := func(e rawEntry) bool {
@@ -553,13 +557,15 @@ func (s *Server) handleOverviewAccessLogs(c *gin.Context) {
 	tx.Order("created_at desc").Limit(5000).Find(&hotLogs)
 	for _, lg := range hotLogs {
 		e := rawEntry{
-			id:       lg.ID,
-			actor:    lg.Actor,
-			action:   lg.Action,
-			target:   lg.Target,
-			clientIP: lg.ClientIP,
-			detail:   lg.Detail,
-			ts:       lg.CreatedAt,
+			id:           lg.ID,
+			actor:        lg.Actor,
+			action:       lg.Action,
+			target:       lg.Target,
+			clientIP:     lg.ClientIP,
+			detail:       lg.Detail,
+			accessMethod: lg.AccessMethod,
+			routeChainGz: lg.RouteChainGz,
+			ts:           lg.CreatedAt,
 		}
 		if matchesFilter(e) {
 			entries = append(entries, e)
@@ -589,15 +595,17 @@ func (s *Server) handleOverviewAccessLogs(c *gin.Context) {
 				continue
 			}
 			e := rawEntry{
-				id:          rec.ID,
-				actor:       rec.Actor,
-				action:      rec.Action,
-				target:      rec.Target,
-				clientIP:    rec.ClientIP,
-				detail:      rec.Detail,
-				ts:          ts,
-				fromArchive: true,
-				archiveDate: arch.ArchiveDate,
+				id:           rec.ID,
+				actor:        rec.Actor,
+				action:       rec.Action,
+				target:       rec.Target,
+				clientIP:     rec.ClientIP,
+				detail:       rec.Detail,
+				accessMethod: rec.AccessMethod,
+				routeChainGz: rec.RouteChainGz,
+				ts:           ts,
+				fromArchive:  true,
+				archiveDate:  arch.ArchiveDate,
 			}
 			if matchesFilter(e) {
 				entries = append(entries, e)
@@ -661,20 +669,48 @@ func (s *Server) handleOverviewAccessLogs(c *gin.Context) {
 			act = "deny"
 		}
 
+		// Decode stored compressed route chain if present, otherwise synthesize on the fly
+		var chain accessarchive.AccessRouteChain
+		if decoded, err := accessarchive.DecodeRouteChain(e.routeChainGz); err == nil && decoded != nil && len(decoded.Hops) > 0 {
+			chain = *decoded
+		} else {
+			chain = accessarchive.SynthesizeRouteChain(accessarchive.ChainContext{
+				Action:       e.action,
+				ClientIP:     e.clientIP,
+				SourceCity:   srcCity,
+				TargetNode:   targetNodeName,
+				TargetIP:     tn.PublicIP,
+				Provider:     tn.Provider,
+				FirewallMode: tn.FirewallMode,
+				SSHPort:      tn.SSHPort,
+				Actor:        e.actor,
+				Detail:       e.detail,
+			})
+			_, rawB, compB := accessarchive.EncodeRouteChain(chain)
+			chain.RawBytes = rawB
+			chain.CompBytes = compB
+		}
+		method := strings.TrimSpace(e.accessMethod)
+		if method == "" {
+			method = chain.Method
+		}
+
 		items = append(items, AccessLogItemDTO{
-			ID:          e.id,
-			IP:          e.clientIP,
-			Source:      srcCity,
-			Target:      targetCity,
-			TargetNode:  targetNodeName,
-			Service:     inferAccessService(e.action, e.detail),
-			Action:      act,
-			RawAction:   e.action,
-			Actor:       e.actor,
-			Detail:      e.detail,
-			LastSeenAt:  e.ts.Local().Format("2006-01-02 15:04:05"),
-			FromArchive: e.fromArchive,
-			ArchiveDate: e.archiveDate,
+			ID:           e.id,
+			IP:           e.clientIP,
+			Source:       srcCity,
+			Target:       targetCity,
+			TargetNode:   targetNodeName,
+			Service:      inferAccessService(e.action, e.detail),
+			Action:       act,
+			RawAction:    e.action,
+			Actor:        e.actor,
+			Detail:       e.detail,
+			AccessMethod: method,
+			RouteChain:   chain,
+			LastSeenAt:   e.ts.Local().Format("2006-01-02 15:04:05"),
+			FromArchive:  e.fromArchive,
+			ArchiveDate:  e.archiveDate,
 		})
 	}
 

@@ -7,6 +7,7 @@ import {
   Clock,
   Database,
   FileArchive,
+  GitBranch,
   Loader2,
   RefreshCw,
   Search,
@@ -22,6 +23,7 @@ import {
   fetchAccessArchives,
   fetchOverviewAccessLogs,
 } from '../lib/apiClient';
+import { AccessRouteTopology } from './AccessRouteTopology';
 
 interface AccessHistoryModalProps {
   open: boolean;
@@ -54,6 +56,7 @@ export const AccessHistoryModal: React.FC<AccessHistoryModalProps> = ({ open, li
   const [archiveSummary, setArchiveSummary] = useState<AccessArchiveSummaryResponse | null>(null);
   const [compressing, setCompressing] = useState(false);
   const [notice, setNotice] = useState<{ type: 'ok' | 'err'; text: string } | null>(null);
+  const [expandedKey, setExpandedKey] = useState<string | null>(null);
 
   const loadArchives = async () => {
     if (!live) return;
@@ -389,76 +392,113 @@ export const AccessHistoryModal: React.FC<AccessHistoryModalProps> = ({ open, li
                     <th className="py-2 pr-3">状态</th>
                     <th className="py-2 pr-3">来源 IP</th>
                     <th className="py-2 pr-3">路由（区域 → 节点）</th>
-                    <th className="py-2 pr-3">服务 / 事件</th>
+                    <th className="py-2 pr-3">访问方式 / 事件</th>
                     <th className="py-2 pr-3">最后访问时间</th>
-                    <th className="py-2">存储源</th>
+                    <th className="py-2 pr-2">存储源</th>
+                    <th className="py-2 text-right">链路图</th>
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-slate-100 dark:divide-slate-800/70">
                   {items.map((item, idx) => {
                     const isDeny = item.action === 'deny';
+                    const rowKey = `${item.id}-${item.last_seen_at}-${idx}`;
+                    const isExpanded = expandedKey === rowKey;
                     return (
-                      <tr
-                        key={`${item.id}-${item.last_seen_at}-${idx}`}
-                        className={
-                          isDeny
-                            ? 'bg-rose-500/[0.03] hover:bg-rose-500/[0.07] dark:bg-rose-500/[0.05]'
-                            : 'hover:bg-slate-50 dark:hover:bg-slate-800/40'
-                        }
-                      >
-                        <td className="whitespace-nowrap py-2 pr-3">
-                          <span
-                            className={`inline-flex items-center gap-1 rounded-full px-2 py-0.5 text-[10px] font-semibold ${
-                              isDeny
-                                ? 'bg-rose-500/15 text-rose-600 dark:bg-rose-500/20 dark:text-rose-300'
-                                : 'bg-emerald-500/15 text-emerald-700 dark:bg-emerald-500/20 dark:text-emerald-300'
-                            }`}
-                          >
-                            {isDeny ? <ShieldAlert className="h-3 w-3" /> : <ShieldCheck className="h-3 w-3" />}
-                            {isDeny ? '拒绝' : '放行'}
-                          </span>
-                        </td>
-                        <td className="whitespace-nowrap py-2 pr-3 font-mono font-medium text-slate-900 dark:text-slate-100">
-                          {item.ip || '-'}
-                        </td>
-                        <td className="whitespace-nowrap py-2 pr-3 text-slate-600 dark:text-slate-300">
-                          <span className="inline-flex items-center gap-1">
-                            {item.source}
-                            <ArrowRight className="h-3 w-3 text-slate-400" />
-                            {item.target_node || item.target}
-                          </span>
-                        </td>
-                        <td className="max-w-[260px] py-2 pr-3">
-                          <div className="font-medium text-slate-800 dark:text-slate-200">{item.service}</div>
-                          {item.detail && (
-                            <div className="truncate text-[11px] text-slate-500 dark:text-slate-400" title={item.detail}>
-                              {item.detail}
-                            </div>
-                          )}
-                        </td>
-                        <td className="whitespace-nowrap py-2 pr-3 font-mono text-[11px] text-slate-600 dark:text-slate-300">
-                          <span className="inline-flex items-center gap-1">
-                            <Clock className="h-3 w-3 text-slate-400" />
-                            {item.last_seen_at}
-                          </span>
-                        </td>
-                        <td className="whitespace-nowrap py-2">
-                          {item.from_archive ? (
+                      <React.Fragment key={rowKey}>
+                        <tr
+                          onClick={() => setExpandedKey(isExpanded ? null : rowKey)}
+                          className={`cursor-pointer transition ${
+                            isExpanded
+                              ? 'bg-sky-500/[0.08] dark:bg-cyan-500/[0.1]'
+                              : isDeny
+                                ? 'bg-rose-500/[0.03] hover:bg-rose-500/[0.07] dark:bg-rose-500/[0.05]'
+                                : 'hover:bg-slate-50 dark:hover:bg-slate-800/40'
+                          }`}
+                        >
+                          <td className="whitespace-nowrap py-2 pr-3">
                             <span
-                              className="inline-flex items-center gap-1 rounded bg-emerald-500/12 px-1.5 py-0.5 font-mono text-[10px] text-emerald-700 dark:text-emerald-300"
-                              title={`自动实时解压自 ${item.archive_date}.jsonl.gz`}
+                              className={`inline-flex items-center gap-1 rounded-full px-2 py-0.5 text-[10px] font-semibold ${
+                                isDeny
+                                  ? 'bg-rose-500/15 text-rose-600 dark:bg-rose-500/20 dark:text-rose-300'
+                                  : 'bg-emerald-500/15 text-emerald-700 dark:bg-emerald-500/20 dark:text-emerald-300'
+                              }`}
                             >
-                              <FileArchive className="h-3 w-3" />
-                              解压 · {item.archive_date}
+                              {isDeny ? <ShieldAlert className="h-3 w-3" /> : <ShieldCheck className="h-3 w-3" />}
+                              {isDeny ? '拒绝' : '放行'}
                             </span>
-                          ) : (
-                            <span className="inline-flex items-center gap-1 rounded bg-sky-500/10 px-1.5 py-0.5 text-[10px] text-sky-700 dark:text-cyan-300">
-                              <Database className="h-3 w-3" />
-                              热库
+                          </td>
+                          <td className="whitespace-nowrap py-2 pr-3 font-mono font-medium text-slate-900 dark:text-slate-100">
+                            {item.ip || '-'}
+                          </td>
+                          <td className="whitespace-nowrap py-2 pr-3 text-slate-600 dark:text-slate-300">
+                            <span className="inline-flex items-center gap-1">
+                              {item.source}
+                              <ArrowRight className="h-3 w-3 text-slate-400" />
+                              {item.target_node || item.target}
                             </span>
-                          )}
-                        </td>
-                      </tr>
+                          </td>
+                          <td className="max-w-[260px] py-2 pr-3">
+                            <div className="truncate font-medium text-slate-800 dark:text-slate-200" title={item.access_method || item.service}>
+                              {item.access_method || item.service}
+                            </div>
+                            {item.detail && (
+                              <div className="truncate text-[11px] text-slate-500 dark:text-slate-400" title={item.detail}>
+                                {item.detail}
+                              </div>
+                            )}
+                          </td>
+                          <td className="whitespace-nowrap py-2 pr-3 font-mono text-[11px] text-slate-600 dark:text-slate-300">
+                            <span className="inline-flex items-center gap-1">
+                              <Clock className="h-3 w-3 text-slate-400" />
+                              {item.last_seen_at}
+                            </span>
+                          </td>
+                          <td className="whitespace-nowrap py-2 pr-2">
+                            {item.from_archive ? (
+                              <span
+                                className="inline-flex items-center gap-1 rounded bg-emerald-500/12 px-1.5 py-0.5 font-mono text-[10px] text-emerald-700 dark:text-emerald-300"
+                                title={`自动实时解压自 ${item.archive_date}.jsonl.gz`}
+                              >
+                                <FileArchive className="h-3 w-3" />
+                                解压 · {item.archive_date}
+                              </span>
+                            ) : (
+                              <span className="inline-flex items-center gap-1 rounded bg-sky-500/10 px-1.5 py-0.5 text-[10px] text-sky-700 dark:text-cyan-300">
+                                <Database className="h-3 w-3" />
+                                热库
+                              </span>
+                            )}
+                          </td>
+                          <td className="whitespace-nowrap py-2 text-right">
+                            <button
+                              type="button"
+                              onClick={(e) => {
+                                e.stopPropagation();
+                                setExpandedKey(isExpanded ? null : rowKey);
+                              }}
+                              className={`inline-flex items-center gap-1 rounded-md border px-2 py-0.5 text-[10.5px] font-medium transition ${
+                                isExpanded
+                                  ? 'border-sky-500 bg-sky-500 text-white'
+                                  : 'border-sky-500/35 bg-sky-500/10 text-sky-700 hover:bg-sky-500/20 dark:text-cyan-300'
+                              }`}
+                            >
+                              <GitBranch className="h-3 w-3" />
+                              {isExpanded ? '收起' : '链路图'}
+                            </button>
+                          </td>
+                        </tr>
+                        {isExpanded && item.route_chain && (
+                          <tr>
+                            <td colSpan={7} className="bg-slate-50/40 px-2 py-2.5 dark:bg-slate-900/30">
+                              <AccessRouteTopology
+                                chain={item.route_chain}
+                                action={item.action}
+                                lastSeenAt={item.last_seen_at}
+                              />
+                            </td>
+                          </tr>
+                        )}
+                      </React.Fragment>
                     );
                   })}
                 </tbody>

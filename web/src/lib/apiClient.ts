@@ -487,6 +487,25 @@ export async function fetchOverviewAccessFlows(): Promise<AccessFlowDTO[]> {
   return apiFetch<AccessFlowDTO[]>('/api/overview/access-flows');
 }
 
+export interface AccessRouteHopDTO {
+  id: string;
+  role: string;
+  label: string;
+  sub: string;
+  status: 'pass' | 'blocked' | 'target' | 'unreached';
+  kind: 'client' | 'router' | 'gateway' | 'firewall' | 'nginx' | 'service';
+}
+
+export interface AccessRouteChainDTO {
+  method: string;
+  protocol: string;
+  summary_zh: string;
+  compressed: boolean;
+  raw_bytes: number;
+  comp_bytes: number;
+  hops: AccessRouteHopDTO[];
+}
+
 export interface AccessLogItemDTO {
   id: number;
   ip: string;
@@ -498,6 +517,8 @@ export interface AccessLogItemDTO {
   raw_action: string;
   actor: string;
   detail: string;
+  access_method: string;
+  route_chain?: AccessRouteChainDTO;
   last_seen_at: string;
   from_archive: boolean;
   archive_date?: string;
