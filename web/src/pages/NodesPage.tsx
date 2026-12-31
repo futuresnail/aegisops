@@ -2109,21 +2109,39 @@ export const NodesPage: React.FC<NodesPageProps> = ({
                 />
               </div>
               {editError && <div className="rounded-lg bg-rose-500/10 p-2.5 text-rose-600 dark:text-rose-300">{editError}</div>}
-              <div className="flex justify-end gap-2 pt-2">
-                <button
-                  type="button"
-                  onClick={() => setEditingNode(null)}
-                  className="rounded-lg border border-slate-300 px-4 py-2 text-slate-700 hover:bg-slate-100 dark:border-slate-700 dark:text-slate-300 dark:hover:bg-slate-800"
-                >
-                  取消
-                </button>
-                <button
-                  type="submit"
-                  disabled={editSaving}
-                  className="btn-primary rounded-lg px-4 py-2 font-semibold disabled:opacity-50"
-                >
-                  {editSaving ? '保存中...' : '保存修改'}
-                </button>
+              <div className="flex flex-wrap items-center justify-between gap-2 pt-2">
+                {editingNode.id > 0 && onExecTerminal ? (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      const targetId = editingNode.id;
+                      setEditingNode(null);
+                      setTerminalNodeId(targetId);
+                    }}
+                    className="inline-flex items-center gap-1.5 rounded-lg border border-sky-500/35 bg-sky-500/10 px-3.5 py-2 font-semibold text-sky-700 transition hover:bg-sky-500/20 dark:border-cyan-500/35 dark:bg-cyan-500/10 dark:text-cyan-300 dark:hover:bg-cyan-500/20"
+                  >
+                    <Terminal className="h-3.5 w-3.5" />
+                    远程终端
+                  </button>
+                ) : (
+                  <span />
+                )}
+                <div className="flex items-center gap-2">
+                  <button
+                    type="button"
+                    onClick={() => setEditingNode(null)}
+                    className="rounded-lg border border-slate-300 px-4 py-2 text-slate-700 hover:bg-slate-100 dark:border-slate-700 dark:text-slate-300 dark:hover:bg-slate-800"
+                  >
+                    取消
+                  </button>
+                  <button
+                    type="submit"
+                    disabled={editSaving}
+                    className="btn-primary rounded-lg px-4 py-2 font-semibold disabled:opacity-50"
+                  >
+                    {editSaving ? '保存中...' : '保存修改'}
+                  </button>
+                </div>
               </div>
             </form>
           </div>
