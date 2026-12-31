@@ -461,6 +461,174 @@ func (s *Server) handleTestBackupStorageDraft(c *gin.Context) {
 	c.JSON(http.StatusOK, res)
 }
 
+type s3ManualActionResult struct {
+	Action      string `json:"action"` // upload, read, edit, delete
+	OK          bool   `json:"ok"`
+	SafeBlocked bool   `json:"safe_blocked"` // true when edit/delete was properly blocked by 403/405
+	Dangerous   bool   `json:"dangerous"`    // true when edit/delete succeeded (2xx)
+	HTTPStatus  int    `json:"http_status"`
+	ProbeKey    string `json:"probe_key"`
+	Content     string `json:"content,omitempty"`
+	Message     string `json:"message"`
+	DurationMs  int64  `json:"duration_ms"`
+}
+
+func (s *Server) handleManualTestBackupStorage(c *gin.Context) {
+	var req struct {
+		ID        uint   `json:"id"`
+		Action    string `json:"action" binding:"required"` // upload | read | edit | delete
+		ProbeKey  string `json:"probe_key"`
+		Bucket    string `json:"bucket"`
+		Endpoint  string `json:"endpoint"`
+		Region    string `json:"region"`
+		Prefix    string `json:"prefix"`
+		AccessKey string `json:"access_key"`
+		SecretKey string `json:"secret_key"`
+	}
+	if err := c.ShouldBindJSON(&req); err != nil {
+		c.JSON(http.StatusBadRequest, gin.H{"error": "请指定测试动作 action（upload / read / edit / delete）"})
+		return
+	}
+	id := req.ID
+	if id == 0 {
+		if paramID, err := strconv.Atoi(c.Param("id")); err == nil && paramID > 0 {
+			id = uint(paramID)
+		}
+	}
+
+	bucket := strings.TrimSpace(req.Bucket)
+	endpoint := strings.TrimSpace(req.Endpoint)
+	region := strings.TrimSpace(req.Region)
+	prefix := strings.Trim(strings.TrimSpace(req.Prefix), "/")
+	ak := strings.TrimSpace(req.AccessKey)
+	sk := strings.TrimSpace(req.SecretKey)
+
+	if id > 0 {
+		var existing model.BackupStorage
+		if err := s.db.First(&existing, id).Error; err != nil {
+			c.JSON(http.StatusNotFound, gin.H{"error": "对象存储配置不存在"})
+			return
+		}
+		if bucket == "" {
+			bucket = existing.Bucket
+		}
+		if endpoint == "" {
+			endpoint = existing.Endpoint
+		}
+		if region == "" {
+			region = existing.Region
+		}
+		if prefix == "" {
+			prefix = strings.Trim(strings.TrimSpace(existing.Prefix), "/")
+		}
+		if ak == "" {
+			ak, _ = crypto.DecryptAESGCM(s.cfg.EncryptKey, existing.AccessKeyEnc)
+		}
+		if sk == "" {
+			sk, _ = crypto.DecryptAESGCM(s.cfg.EncryptKey, existing.SecretKeyEnc)
+		}
+	}
+
+	if bucket == "" || endpoint == "" || ak == "" || sk == "" {
+		c.JSON(http.StatusBadRequest, gin.H{"error": "Bucket、Endpoint 与 AccessKey / SecretKey 不能为空"})
+		return
+	}
+
+	probeKey := strings.TrimLeft(strings.TrimSpace(req.ProbeKey), "/")
+	if probeKey == "" {
+		if prefix != "" {
+			probeKey = prefix + "/aegisops-manual-test.txt"
+		} else {
+			probeKey = "aegisops-manual-test.txt"
+		}
+	}
+
+	targetURL, err := buildS3ObjectURL(endpoint, bucket, probeKey)
+	if err != nil {
+		c.JSON(http.StatusBadRequest, gin.H{"error": err.Error()})
+		return
+	}
+
+	action := strings.ToLower(strings.TrimSpace(req.Action))
+	client := &http.Client{Timeout: 12 * time.Second}
+	start := time.Now()
+	out := s3ManualActionResult{
+		Action:   action,
+		ProbeKey: probeKey,
+	}
+
+	switch action {
+	case "upload":
+		payload := []byte(fmt.Sprintf("AegisOps 手动上传测试文件\n时间: %s\n版本: v1 (初始上传)\n", time.Now().Format("2006-01-02 15:04:05")))
+		st, body, reqErr := signedS3Request(client, http.MethodPut, targetURL, region, ak, sk, payload)
+		out.DurationMs = time.Since(start).Milliseconds()
+		out.HTTPStatus = st
+		if reqErr != nil {
+			out.Message = fmt.Sprintf("上传请求失败：%v", reqErr)
+		} else if st >= 200 && st < 300 {
+			out.OK = true
+			out.Message = fmt.Sprintf("上传成功 (HTTP %d)！现在可前往对象存储桶查看文件：%s", st, probeKey)
+		} else {
+			out.Message = fmt.Sprintf("上传失败 (HTTP %d)：%s", st, truncateStr(body, 160))
+		}
+	case "read":
+		st, body, reqErr := signedS3Request(client, http.MethodGet, targetURL, region, ak, sk, nil)
+		out.DurationMs = time.Since(start).Milliseconds()
+		out.HTTPStatus = st
+		if reqErr != nil {
+			out.Message = fmt.Sprintf("读取请求失败：%v", reqErr)
+		} else if st >= 200 && st < 300 {
+			out.OK = true
+			out.Content = truncateStr(body, 300)
+			out.Message = fmt.Sprintf("读取成功 (HTTP %d)，已成功读回测试文件内容", st)
+		} else if st == 404 {
+			out.Message = fmt.Sprintf("文件不存在 (HTTP 404)：请先点击「1. 上传」生成测试文件 %s", probeKey)
+		} else {
+			out.Message = fmt.Sprintf("读取失败 (HTTP %d)：%s", st, truncateStr(body, 160))
+		}
+	case "edit":
+		payload := []byte(fmt.Sprintf("AegisOps 手动编辑覆盖测试文件\n时间: %s\n版本: v2 (已被覆盖修改)\n", time.Now().Format("2006-01-02 15:04:05")))
+		st, body, reqErr := signedS3Request(client, http.MethodPut, targetURL, region, ak, sk, payload)
+		out.DurationMs = time.Since(start).Milliseconds()
+		out.HTTPStatus = st
+		if reqErr != nil {
+			out.Message = fmt.Sprintf("编辑测试请求失败：%v", reqErr)
+		} else if st >= 200 && st < 300 {
+			out.OK = true
+			out.Dangerous = true
+			out.Message = fmt.Sprintf("高危警告 (HTTP %d)：同名文件 %s 已被覆盖修改！可在存储桶确认内容已变更为 v2；建议开启版本控制与 WORM 锁定防止历史备份被篡改。", st, probeKey)
+		} else if st == 403 || st == 405 || st == 412 {
+			out.OK = true
+			out.SafeBlocked = true
+			out.Message = fmt.Sprintf("安全通过 (HTTP %d)：云端已拒绝覆盖编辑同名文件，防篡改策略生效！", st)
+		} else {
+			out.Message = fmt.Sprintf("编辑测试返回 HTTP %d：%s", st, truncateStr(body, 160))
+		}
+	case "delete":
+		st, body, reqErr := signedS3Request(client, http.MethodDelete, targetURL, region, ak, sk, nil)
+		out.DurationMs = time.Since(start).Milliseconds()
+		out.HTTPStatus = st
+		if reqErr != nil {
+			out.Message = fmt.Sprintf("删除测试请求失败：%v", reqErr)
+		} else if st >= 200 && st < 300 {
+			out.OK = true
+			out.Dangerous = true
+			out.Message = fmt.Sprintf("高危警告 (HTTP %d)：测试文件 %s 已被直接删除！请前往云厂商 RAM/CAM 策略收回 DeleteObject 权限，改由存储桶生命周期自动清理。", st, probeKey)
+		} else if st == 403 || st == 405 {
+			out.OK = true
+			out.SafeBlocked = true
+			out.Message = fmt.Sprintf("安全通过 (HTTP %d)：删除请求已被云端拒绝（AccessDenied），防勒索删除基线生效！", st)
+		} else {
+			out.Message = fmt.Sprintf("删除测试返回 HTTP %d：%s", st, truncateStr(body, 160))
+		}
+	default:
+		c.JSON(http.StatusBadRequest, gin.H{"error": "仅支持 upload / read / edit / delete 四种测试动作"})
+		return
+	}
+
+	c.JSON(http.StatusOK, out)
+}
+
 func (s *Server) handleUpdateBackupJob(c *gin.Context) {
 	id, _ := strconv.Atoi(c.Param("id"))
 	var job model.BackupJob

@@ -25,12 +25,13 @@ import {
   deleteBackupJob,
   deleteBackupStorage,
   fetchBackupStorages,
+  manualTestBackupStorage,
   testBackupStorage,
   testBackupStorageDraft,
   updateBackupJob,
   updateBackupStorage,
 } from '../lib/apiClient';
-import { BackupJob, BackupStorageItem, ServerNode, StorageTestResult, ThemeMode } from '../types';
+import { BackupJob, BackupStorageItem, ServerNode, StorageManualActionResult, StorageTestResult, ThemeMode } from '../types';
 
 interface BackupsPageProps {
   theme: ThemeMode;
@@ -107,6 +108,12 @@ export const BackupsPage: React.FC<BackupsPageProps> = ({
   const [loadingStorages, setLoadingStorages] = useState(false);
   const [testingStorageId, setTestingStorageId] = useState<number | null>(null);
   const [storageTestMap, setStorageTestMap] = useState<Record<number, StorageTestResult>>({});
+  const [manualOpenStorageId, setManualOpenStorageId] = useState<number | null>(null);
+  const [manualBusyKey, setManualBusyKey] = useState<string | null>(null);
+  const [manualResultsMap, setManualResultsMap] = useState<
+    Record<string, Partial<Record<'upload' | 'read' | 'edit' | 'delete', StorageManualActionResult>>>
+  >({});
+  const [modalManualOpen, setModalManualOpen] = useState(false);
   const [bannerError, setBannerError] = useState('');
 
   // Storage Modal state
@@ -169,6 +176,7 @@ export const BackupsPage: React.FC<BackupsPageProps> = ({
     setStAK('');
     setStSK('');
     setStModalTestResult(null);
+    setModalManualOpen(false);
     setStModalError('');
     setStorageModalOpen(true);
   };
@@ -184,8 +192,47 @@ export const BackupsPage: React.FC<BackupsPageProps> = ({
     setStAK('');
     setStSK('');
     setStModalTestResult(null);
+    setModalManualOpen(false);
     setStModalError('');
     setStorageModalOpen(true);
+  };
+
+  const runManualAction = async (
+    scopeKey: string,
+    action: 'upload' | 'read' | 'edit' | 'delete',
+    opts: {
+      id?: number;
+      bucket?: string;
+      endpoint?: string;
+      region?: string;
+      prefix?: string;
+      access_key?: string;
+      secret_key?: string;
+    },
+  ) => {
+    const busyId = `${scopeKey}:${action}`;
+    setManualBusyKey(busyId);
+    setBannerError('');
+    setStModalError('');
+    try {
+      const res = await manualTestBackupStorage({
+        ...opts,
+        action,
+      });
+      setManualResultsMap((prev) => ({
+        ...prev,
+        [scopeKey]: {
+          ...(prev[scopeKey] || {}),
+          [action]: res,
+        },
+      }));
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : '手动测试请求失败';
+      if (scopeKey === 'modal') setStModalError(msg);
+      else setBannerError(msg);
+    } finally {
+      setManualBusyKey(null);
+    }
   };
 
   const handleTestDraftInModal = async () => {
@@ -612,6 +659,17 @@ export const BackupsPage: React.FC<BackupsPageProps> = ({
                       </button>
                       <button
                         type="button"
+                        onClick={() => setManualOpenStorageId((cur) => (cur === st.id ? null : st.id))}
+                        className={`rounded-md border px-2 py-1 text-[11px] font-semibold transition ${
+                          manualOpenStorageId === st.id
+                            ? 'border-violet-500/50 bg-violet-500/15 text-violet-700 dark:text-violet-300'
+                            : 'border-slate-300 bg-white text-slate-600 hover:bg-slate-100 dark:border-slate-700 dark:bg-slate-900 dark:text-slate-300 dark:hover:bg-slate-800'
+                        }`}
+                      >
+                        手动测试
+                      </button>
+                      <button
+                        type="button"
                         onClick={() => openEditStorageModal(st)}
                         title="编辑对象存储"
                         className="rounded-md border border-slate-300 p-1 text-slate-500 hover:bg-slate-100 dark:border-slate-700 dark:text-slate-400 dark:hover:bg-slate-800"
@@ -628,6 +686,16 @@ export const BackupsPage: React.FC<BackupsPageProps> = ({
                       </button>
                     </div>
                   </div>
+
+                  {manualOpenStorageId === st.id && (
+                    <ManualProbePanel
+                      scopeKey={`st-${st.id}`}
+                      probePath={`${st.prefix ? `${st.prefix.replace(/^\/+|\/+$/g, '')}/` : ''}aegisops-manual-test.txt`}
+                      busyKey={manualBusyKey}
+                      results={manualResultsMap[`st-${st.id}`] || {}}
+                      onRun={(action) => void runManualAction(`st-${st.id}`, action, { id: st.id })}
+                    />
+                  )}
 
                   {isDangerous && (
                     <div className="mt-2.5 flex items-start gap-2 rounded-lg border border-rose-500/50 bg-rose-500/15 px-3 py-2 text-[11px] leading-relaxed text-rose-700 dark:text-rose-200">
@@ -1027,16 +1095,57 @@ export const BackupsPage: React.FC<BackupsPageProps> = ({
                 </div>
               )}
 
+              {modalManualOpen && (
+                <ManualProbePanel
+                  scopeKey="modal"
+                  probePath={`${stPrefix.trim() ? `${stPrefix.trim().replace(/^\/+|\/+$/g, '')}/` : ''}aegisops-manual-test.txt`}
+                  busyKey={manualBusyKey}
+                  results={manualResultsMap['modal'] || {}}
+                  onRun={(action) => {
+                    if (!stBucket.trim() || !stEndpoint.trim()) {
+                      setStModalError('请先填写 Bucket 与 Endpoint');
+                      return;
+                    }
+                    if (!editingStorage && (!stAK.trim() || !stSK.trim())) {
+                      setStModalError('请先填写 AccessKey 与 SecretKey');
+                      return;
+                    }
+                    void runManualAction('modal', action, {
+                      id: editingStorage?.id,
+                      bucket: stBucket.trim(),
+                      endpoint: stEndpoint.trim(),
+                      region: stRegion.trim(),
+                      prefix: stPrefix.trim(),
+                      access_key: stAK.trim() || undefined,
+                      secret_key: stSK.trim() || undefined,
+                    });
+                  }}
+                />
+              )}
+
               <div className="flex flex-wrap items-center justify-between gap-2 pt-2">
-                <button
-                  type="button"
-                  disabled={stTesting}
-                  onClick={() => void handleTestDraftInModal()}
-                  className="inline-flex items-center gap-1.5 rounded-lg border border-sky-500/40 bg-sky-500/10 px-3 py-2 font-semibold text-sky-700 hover:bg-sky-500/20 disabled:opacity-50 dark:text-cyan-300"
-                >
-                  <ShieldCheck className="h-3.5 w-3.5" />
-                  {stTesting ? '测试与权限审计中...' : '测试连通与权限'}
-                </button>
+                <div className="flex items-center gap-1.5">
+                  <button
+                    type="button"
+                    disabled={stTesting}
+                    onClick={() => void handleTestDraftInModal()}
+                    className="inline-flex items-center gap-1.5 rounded-lg border border-sky-500/40 bg-sky-500/10 px-3 py-2 font-semibold text-sky-700 hover:bg-sky-500/20 disabled:opacity-50 dark:text-cyan-300"
+                  >
+                    <ShieldCheck className="h-3.5 w-3.5" />
+                    {stTesting ? '审计中...' : '一键测试'}
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setModalManualOpen((v) => !v)}
+                    className={`rounded-lg border px-3 py-2 font-semibold transition ${
+                      modalManualOpen
+                        ? 'border-violet-500/50 bg-violet-500/15 text-violet-700 dark:text-violet-300'
+                        : 'border-slate-300 bg-white text-slate-600 hover:bg-slate-100 dark:border-slate-700 dark:bg-slate-900 dark:text-slate-300 dark:hover:bg-slate-800'
+                    }`}
+                  >
+                    手动测试
+                  </button>
+                </div>
                 <div className="flex items-center gap-2">
                   <button
                     type="button"
@@ -1150,16 +1259,10 @@ export const BackupsPage: React.FC<BackupsPageProps> = ({
                 )}
               </div>
 
-              <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
-                <div>
-                  <label className="mb-1 block text-slate-500 dark:text-slate-400">Cron 定时计划</label>
-                  <input
-                    value={jobCron}
-                    onChange={(e) => setJobCron(e.target.value)}
-                    placeholder="0 3 * * *"
-                    className="w-full rounded-lg border border-slate-300 bg-white px-3 py-2 font-mono text-slate-900 outline-none focus:border-sky-500 dark:border-slate-700 dark:bg-slate-900 dark:text-white"
-                  />
-                </div>
+              {/* Visual Cron Schedule Builder */}
+              <CronVisualEditor value={jobCron} onChange={setJobCron} />
+
+              <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
                 <div>
                   <label className="mb-1 block text-slate-500 dark:text-slate-400">本地保留天数</label>
                   <input
@@ -1241,6 +1344,363 @@ export const BackupsPage: React.FC<BackupsPageProps> = ({
           </div>
         </div>
       )}
+    </div>
+  );
+};
+
+const MANUAL_ACTIONS: Array<{ key: 'upload' | 'read' | 'edit' | 'delete'; label: string; desc: string }> = [
+  { key: 'upload', label: '1. 上传', desc: '写入 v1 测试文件' },
+  { key: 'read', label: '2. 读取', desc: '回读验证内容' },
+  { key: 'edit', label: '3. 编辑', desc: '尝试覆盖写入 v2' },
+  { key: 'delete', label: '4. 删除', desc: '尝试删除测试文件' },
+];
+
+const ManualProbePanel: React.FC<{
+  scopeKey: string;
+  probePath: string;
+  busyKey: string | null;
+  results: Partial<Record<'upload' | 'read' | 'edit' | 'delete', StorageManualActionResult>>;
+  onRun: (action: 'upload' | 'read' | 'edit' | 'delete') => void;
+}> = ({ scopeKey, probePath, busyKey, results, onRun }) => {
+  const latestAction = (['delete', 'edit', 'read', 'upload'] as const).find((k) => results[k]);
+  const latest = latestAction ? results[latestAction] : undefined;
+
+  return (
+    <div className="mt-2.5 rounded-lg border border-violet-500/30 bg-violet-500/5 p-3 text-[11px]">
+      <div className="flex flex-wrap items-center justify-between gap-1.5">
+        <span className="font-semibold text-violet-700 dark:text-violet-300">
+          手动分步测试（点击后可同步刷新云端存储桶核对文件变化）
+        </span>
+        <span className="font-mono text-[10px] text-slate-500 dark:text-slate-400">测试文件：{probePath}</span>
+      </div>
+      <div className="mt-2 grid grid-cols-2 gap-2 sm:grid-cols-4">
+        {MANUAL_ACTIONS.map((item) => {
+          const r = results[item.key];
+          const busy = busyKey === `${scopeKey}:${item.key}`;
+          const btnStyle = r
+            ? r.dangerous
+              ? 'border-rose-500/60 bg-rose-500/15 text-rose-700 dark:text-rose-200'
+              : r.ok
+                ? 'border-emerald-500/50 bg-emerald-500/15 text-emerald-700 dark:text-emerald-300'
+                : 'border-amber-500/50 bg-amber-500/10 text-amber-700 dark:text-amber-300'
+            : 'border-slate-300 bg-white text-slate-700 hover:border-violet-400 hover:text-violet-700 dark:border-slate-700 dark:bg-slate-900 dark:text-slate-200 dark:hover:border-violet-500';
+          return (
+            <button
+              key={item.key}
+              type="button"
+              disabled={busyKey !== null}
+              onClick={() => onRun(item.key)}
+              title={item.desc}
+              className={`flex flex-col items-center justify-center rounded-lg border px-2 py-1.5 transition disabled:opacity-50 ${btnStyle}`}
+            >
+              <span className="font-semibold">{busy ? '执行中...' : item.label}</span>
+              <span className="mt-0.5 text-[10px] opacity-80">
+                {r
+                  ? r.dangerous
+                    ? `高危 HTTP ${r.http_status}`
+                    : r.safe_blocked
+                      ? `已拦截 ${r.http_status}`
+                      : r.ok
+                        ? `成功 ${r.http_status}`
+                        : `失败 ${r.http_status || ''}`
+                  : item.desc}
+              </span>
+            </button>
+          );
+        })}
+      </div>
+      {latest && (
+        <div
+          className={`mt-2 rounded-md border px-2.5 py-2 leading-relaxed ${
+            latest.dangerous
+              ? 'border-rose-500/50 bg-rose-500/15 text-rose-700 dark:text-rose-200'
+              : latest.ok
+                ? 'border-emerald-500/35 bg-emerald-500/10 text-emerald-700 dark:text-emerald-300'
+                : 'border-amber-500/35 bg-amber-500/10 text-amber-700 dark:text-amber-300'
+          }`}
+        >
+          <div>
+            {latest.message}
+            {latest.duration_ms > 0 ? ` (${latest.duration_ms}ms)` : ''}
+          </div>
+          {latest.content && (
+            <pre className="mt-1.5 whitespace-pre-wrap rounded bg-slate-950/85 px-2 py-1.5 font-mono text-[10px] text-emerald-300">
+              {latest.content}
+            </pre>
+          )}
+        </div>
+      )}
+    </div>
+  );
+};
+
+type CronMode = 'daily' | 'weekly' | 'monthly' | 'hourly' | 'custom';
+
+const WEEKDAYS: Array<{ v: number; label: string }> = [
+  { v: 1, label: '周一' },
+  { v: 2, label: '周二' },
+  { v: 3, label: '周三' },
+  { v: 4, label: '周四' },
+  { v: 5, label: '周五' },
+  { v: 6, label: '周六' },
+  { v: 0, label: '周日' },
+];
+
+function parseCronState(expr: string): {
+  mode: CronMode;
+  minute: number;
+  hour: number;
+  everyHours: number;
+  weekdays: number[];
+  dayOfMonth: number;
+} {
+  const parts = expr.trim().split(/\s+/);
+  if (parts.length !== 5) {
+    return { mode: 'custom', minute: 0, hour: 3, everyHours: 6, weekdays: [0], dayOfMonth: 1 };
+  }
+  const [minStr, hourStr, domStr, monStr, dowStr] = parts;
+  const min = /^\d+$/.test(minStr) ? Math.min(59, Math.max(0, parseInt(minStr, 10))) : -1;
+  const hr = /^\d+$/.test(hourStr) ? Math.min(23, Math.max(0, parseInt(hourStr, 10))) : -1;
+
+  if (min >= 0 && hourStr.startsWith('*/') && domStr === '*' && monStr === '*' && dowStr === '*') {
+    const n = parseInt(hourStr.slice(2), 10);
+    if ([1, 2, 3, 4, 6, 8, 12].includes(n)) {
+      return { mode: 'hourly', minute: min, hour: 3, everyHours: n, weekdays: [0], dayOfMonth: 1 };
+    }
+  }
+  if (min >= 0 && hr >= 0 && domStr === '*' && monStr === '*' && dowStr === '*') {
+    return { mode: 'daily', minute: min, hour: hr, everyHours: 6, weekdays: [0], dayOfMonth: 1 };
+  }
+  if (min >= 0 && hr >= 0 && domStr === '*' && monStr === '*' && /^[0-6](,[0-6])*$/.test(dowStr)) {
+    const dows = dowStr.split(',').map((d) => parseInt(d, 10));
+    return { mode: 'weekly', minute: min, hour: hr, everyHours: 6, weekdays: dows, dayOfMonth: 1 };
+  }
+  if (min >= 0 && hr >= 0 && /^\d+$/.test(domStr) && monStr === '*' && dowStr === '*') {
+    const dom = Math.min(28, Math.max(1, parseInt(domStr, 10)));
+    return { mode: 'monthly', minute: min, hour: hr, everyHours: 6, weekdays: [0], dayOfMonth: dom };
+  }
+  return { mode: 'custom', minute: 0, hour: 3, everyHours: 6, weekdays: [0], dayOfMonth: 1 };
+}
+
+function describeCron(expr: string): string {
+  const st = parseCronState(expr);
+  const pad = (n: number) => String(n).padStart(2, '0');
+  if (st.mode === 'daily') return `每天 ${pad(st.hour)}:${pad(st.minute)} 自动执行`;
+  if (st.mode === 'hourly') return `每隔 ${st.everyHours} 小时（第 ${pad(st.minute)} 分）自动执行`;
+  if (st.mode === 'weekly') {
+    const names = st.weekdays
+      .map((d) => WEEKDAYS.find((w) => w.v === d)?.label || `周${d}`)
+      .join('、');
+    return `每周 ${names} ${pad(st.hour)}:${pad(st.minute)} 自动执行`;
+  }
+  if (st.mode === 'monthly') return `每月 ${st.dayOfMonth} 日 ${pad(st.hour)}:${pad(st.minute)} 自动执行`;
+  return `自定义 Cron 表达式：${expr}`;
+}
+
+const CronVisualEditor: React.FC<{ value: string; onChange: (next: string) => void }> = ({ value, onChange }) => {
+  const parsed = useMemo(() => parseCronState(value), [value]);
+  const [mode, setMode] = useState<CronMode>(parsed.mode);
+  const [hour, setHour] = useState(parsed.hour);
+  const [minute, setMinute] = useState(parsed.minute);
+  const [everyHours, setEveryHours] = useState(parsed.everyHours);
+  const [weekdays, setWeekdays] = useState<number[]>(parsed.weekdays);
+  const [dayOfMonth, setDayOfMonth] = useState(parsed.dayOfMonth);
+
+  const emit = (
+    nextMode: CronMode,
+    h = hour,
+    m = minute,
+    eh = everyHours,
+    dows = weekdays,
+    dom = dayOfMonth,
+  ) => {
+    if (nextMode === 'daily') onChange(`${m} ${h} * * *`);
+    else if (nextMode === 'hourly') onChange(`${m} */${eh} * * *`);
+    else if (nextMode === 'weekly') {
+      const list = dows.length > 0 ? dows : [0];
+      onChange(`${m} ${h} * * ${list.join(',')}`);
+    } else if (nextMode === 'monthly') onChange(`${m} ${h} ${dom} * *`);
+  };
+
+  return (
+    <div className="rounded-lg border border-slate-200 bg-slate-50/80 p-3 dark:border-slate-800 dark:bg-slate-900/60">
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        <span className="font-semibold text-slate-700 dark:text-slate-200">定时执行计划（可视化配置）</span>
+        <span className="rounded bg-sky-500/10 px-2 py-0.5 font-mono text-[10.5px] font-semibold text-sky-700 dark:text-cyan-300">
+          {value || '0 3 * * *'}
+        </span>
+      </div>
+
+      {/* Mode Tabs */}
+      <div className="mt-2 flex flex-wrap gap-1.5">
+        {(
+          [
+            ['daily', '每天'],
+            ['weekly', '每周'],
+            ['monthly', '每月'],
+            ['hourly', '每 N 小时'],
+            ['custom', '高级 Cron'],
+          ] as Array<[CronMode, string]>
+        ).map(([k, label]) => (
+          <button
+            key={k}
+            type="button"
+            onClick={() => {
+              setMode(k);
+              if (k !== 'custom') emit(k);
+            }}
+            className={`rounded-md px-2.5 py-1 text-[11px] font-semibold transition ${
+              mode === k
+                ? 'bg-sky-600 text-white shadow-xs dark:bg-cyan-500 dark:text-slate-950'
+                : 'border border-slate-200 bg-white text-slate-600 hover:bg-slate-100 dark:border-slate-700 dark:bg-slate-900 dark:text-slate-300 dark:hover:bg-slate-800'
+            }`}
+          >
+            {label}
+          </button>
+        ))}
+      </div>
+
+      {/* Mode-specific Controls */}
+      <div className="mt-2.5 space-y-2">
+        {mode === 'weekly' && (
+          <div className="flex flex-wrap items-center gap-1.5">
+            <span className="text-[11px] text-slate-500 dark:text-slate-400">执行星期：</span>
+            {WEEKDAYS.map((w) => {
+              const active = weekdays.includes(w.v);
+              return (
+                <button
+                  key={w.v}
+                  type="button"
+                  onClick={() => {
+                    const next = active
+                      ? weekdays.length > 1
+                        ? weekdays.filter((x) => x !== w.v)
+                        : weekdays
+                      : [...weekdays, w.v];
+                    setWeekdays(next);
+                    emit('weekly', hour, minute, everyHours, next, dayOfMonth);
+                  }}
+                  className={`rounded px-2 py-0.5 text-[11px] font-medium transition ${
+                    active
+                      ? 'bg-sky-500/20 text-sky-700 ring-1 ring-sky-500/40 dark:text-cyan-300'
+                      : 'border border-slate-200 bg-white text-slate-500 dark:border-slate-700 dark:bg-slate-900 dark:text-slate-400'
+                  }`}
+                >
+                  {w.label}
+                </button>
+              );
+            })}
+          </div>
+        )}
+
+        {mode === 'monthly' && (
+          <div className="flex items-center gap-2">
+            <span className="text-[11px] text-slate-500 dark:text-slate-400">每月第</span>
+            <select
+              value={dayOfMonth}
+              onChange={(e) => {
+                const d = Number(e.target.value);
+                setDayOfMonth(d);
+                emit('monthly', hour, minute, everyHours, weekdays, d);
+              }}
+              className="rounded-md border border-slate-300 bg-white px-2 py-1 font-mono text-xs text-slate-900 dark:border-slate-700 dark:bg-slate-900 dark:text-white"
+            >
+              {Array.from({ length: 28 }, (_, i) => i + 1).map((d) => (
+                <option key={d} value={d}>
+                  {d} 日
+                </option>
+              ))}
+            </select>
+          </div>
+        )}
+
+        {mode === 'hourly' && (
+          <div className="flex flex-wrap items-center gap-2">
+            <span className="text-[11px] text-slate-500 dark:text-slate-400">执行间隔：每</span>
+            <select
+              value={everyHours}
+              onChange={(e) => {
+                const eh = Number(e.target.value);
+                setEveryHours(eh);
+                emit('hourly', hour, minute, eh, weekdays, dayOfMonth);
+              }}
+              className="rounded-md border border-slate-300 bg-white px-2 py-1 font-mono text-xs text-slate-900 dark:border-slate-700 dark:bg-slate-900 dark:text-white"
+            >
+              {[1, 2, 3, 4, 6, 8, 12].map((n) => (
+                <option key={n} value={n}>
+                  {n} 小时
+                </option>
+              ))}
+            </select>
+            <span className="text-[11px] text-slate-500 dark:text-slate-400">第</span>
+            <select
+              value={minute}
+              onChange={(e) => {
+                const m = Number(e.target.value);
+                setMinute(m);
+                emit('hourly', hour, m, everyHours, weekdays, dayOfMonth);
+              }}
+              className="rounded-md border border-slate-300 bg-white px-2 py-1 font-mono text-xs text-slate-900 dark:border-slate-700 dark:bg-slate-900 dark:text-white"
+            >
+              {[0, 15, 30, 45].map((m) => (
+                <option key={m} value={m}>
+                  {String(m).padStart(2, '0')} 分
+                </option>
+              ))}
+            </select>
+          </div>
+        )}
+
+        {(mode === 'daily' || mode === 'weekly' || mode === 'monthly') && (
+          <div className="flex flex-wrap items-center gap-2">
+            <span className="text-[11px] text-slate-500 dark:text-slate-400">执行时间：</span>
+            <select
+              value={hour}
+              onChange={(e) => {
+                const h = Number(e.target.value);
+                setHour(h);
+                emit(mode, h, minute, everyHours, weekdays, dayOfMonth);
+              }}
+              className="rounded-md border border-slate-300 bg-white px-2 py-1 font-mono text-xs text-slate-900 dark:border-slate-700 dark:bg-slate-900 dark:text-white"
+            >
+              {Array.from({ length: 24 }, (_, i) => i).map((h) => (
+                <option key={h} value={h}>
+                  {String(h).padStart(2, '0')} 时
+                </option>
+              ))}
+            </select>
+            <span className="font-mono text-slate-400">:</span>
+            <select
+              value={minute}
+              onChange={(e) => {
+                const m = Number(e.target.value);
+                setMinute(m);
+                emit(mode, hour, m, everyHours, weekdays, dayOfMonth);
+              }}
+              className="rounded-md border border-slate-300 bg-white px-2 py-1 font-mono text-xs text-slate-900 dark:border-slate-700 dark:bg-slate-900 dark:text-white"
+            >
+              {[0, 5, 10, 15, 20, 30, 40, 45, 50, 55].map((m) => (
+                <option key={m} value={m}>
+                  {String(m).padStart(2, '0')} 分
+                </option>
+              ))}
+            </select>
+          </div>
+        )}
+
+        {mode === 'custom' && (
+          <input
+            value={value}
+            onChange={(e) => onChange(e.target.value)}
+            placeholder="分 时 日 月 周，例如：0 3 * * *"
+            className="w-full rounded-md border border-slate-300 bg-white px-3 py-1.5 font-mono text-xs text-slate-900 outline-none focus:border-sky-500 dark:border-slate-700 dark:bg-slate-900 dark:text-white"
+          />
+        )}
+      </div>
+
+      <div className="mt-2 text-[11px] text-emerald-700 dark:text-emerald-300">
+        计划预览：{describeCron(value || '0 3 * * *')}
+      </div>
     </div>
   );
 };

@@ -838,6 +838,24 @@ export async function testBackupStorageDraft(payload: {
   });
 }
 
+export async function manualTestBackupStorage(payload: {
+  id?: number;
+  action: 'upload' | 'read' | 'edit' | 'delete';
+  probe_key?: string;
+  bucket?: string;
+  endpoint?: string;
+  region?: string;
+  prefix?: string;
+  access_key?: string;
+  secret_key?: string;
+}): Promise<import('../types').StorageManualActionResult> {
+  const url = payload.id ? `/api/backups/storages/${payload.id}/test-action` : '/api/backups/storages/test-action';
+  return apiFetch<import('../types').StorageManualActionResult>(url, {
+    method: 'POST',
+    body: JSON.stringify(payload),
+  });
+}
+
 export async function createBackupJob(payload: {
   node_id: number;
   storage_id: number;

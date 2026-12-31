@@ -134,6 +134,18 @@ export interface StorageTestResult {
   duration_ms: number;
 }
 
+export interface StorageManualActionResult {
+  action: 'upload' | 'read' | 'edit' | 'delete';
+  ok: boolean;
+  safe_blocked: boolean;
+  dangerous: boolean;
+  http_status: number;
+  probe_key: string;
+  content?: string;
+  message: string;
+  duration_ms: number;
+}
+
 export interface BackupJob {
   id: number;
   nodeId?: number;
