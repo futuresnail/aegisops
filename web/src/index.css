@@ -231,6 +231,18 @@ main > div {
   box-shadow: 0 4px 16px -4px rgba(56, 189, 248, 0.5);
 }
 
+/* Keep browser autofilled inputs matching dark-mode surfaces instead of turning bright white */
+.dark input:-webkit-autofill,
+.dark input:-webkit-autofill:hover,
+.dark input:-webkit-autofill:focus,
+.dark textarea:-webkit-autofill,
+.dark select:-webkit-autofill {
+  -webkit-box-shadow: 0 0 0 1000px #0f172a inset !important;
+  -webkit-text-fill-color: #f8fafc !important;
+  caret-color: #f8fafc;
+  transition: background-color 9999s ease-out 0s;
+}
+
 ::-webkit-scrollbar {
   width: 6px;
   height: 6px;

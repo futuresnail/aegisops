@@ -947,6 +947,9 @@ export const BackupsPage: React.FC<BackupsPageProps> = ({
                     AccessKey (SecretId) {editingStorage ? '（留空则保持原值）' : '*'}
                   </label>
                   <input
+                    name="s3_access_key"
+                    autoComplete="off"
+                    data-lpignore="true"
                     value={stAK}
                     onChange={(e) => setStAK(e.target.value)}
                     required={!editingStorage}
@@ -959,7 +962,10 @@ export const BackupsPage: React.FC<BackupsPageProps> = ({
                     SecretKey {editingStorage ? '（留空则保持原值）' : '*'}
                   </label>
                   <input
+                    name="s3_secret_key"
                     type="password"
+                    autoComplete="new-password"
+                    data-lpignore="true"
                     value={stSK}
                     onChange={(e) => setStSK(e.target.value)}
                     required={!editingStorage}
