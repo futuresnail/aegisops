@@ -4,12 +4,14 @@ import { apiFetch } from '../lib/apiClient';
 
 interface InviteRedeemPageProps {
   inviteCode: string;
+  siteName?: string;
   isLiveMode: boolean;
   onExitToLogin: () => void;
 }
 
 export const InviteRedeemPage: React.FC<InviteRedeemPageProps> = ({
   inviteCode,
+  siteName = '海滩云卫',
   isLiveMode,
   onExitToLogin,
 }) => {
@@ -67,7 +69,7 @@ export const InviteRedeemPage: React.FC<InviteRedeemPageProps> = ({
             <Shield className="h-5 w-5" />
           </span>
           <div>
-            <h1 className="text-base font-bold text-slate-900 dark:text-white">AegisOps 自助访问授权核销</h1>
+            <h1 className="text-base font-bold text-slate-900 dark:text-white">{siteName} · 自助访问授权核销</h1>
             <p className="text-xs text-slate-500 dark:text-slate-400">一次性零信任门禁放行通道</p>
           </div>
         </div>

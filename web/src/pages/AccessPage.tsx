@@ -6,7 +6,6 @@ import {
   Clock,
   Copy,
   ExternalLink,
-  KeyRound,
   Link2,
   Lock,
   Mail,
@@ -26,6 +25,7 @@ import { DEFAULT_FULL_PORT_RULE, isFullPortRule, PortRuleInput, ProtocolPortSele
 
 interface AccessPageProps {
   clientIp: string;
+  siteName?: string;
   nodes?: ServerNode[];
   grants: AccessGrant[];
   invites: AccessInvite[];
@@ -61,13 +61,13 @@ interface AccessPageProps {
     linkMinutes: number,
     nodeScope: string,
   ) => void;
-  onSimulateInviteeAccept: (inviteId: number, simulatedIp: string) => void;
   onRevokeInvite: (inviteId: number) => void;
   onRevokeGrant: (id: number) => void;
 }
 
 export const AccessPage: React.FC<AccessPageProps> = ({
   clientIp,
+  siteName = 'AegisOps 海滩云卫',
   nodes = [],
   grants,
   invites,
@@ -80,7 +80,6 @@ export const AccessPage: React.FC<AccessPageProps> = ({
   onGrantCurrentIp,
   onGrantOtherIp,
   onCreateInvite,
-  onSimulateInviteeAccept,
   onRevokeInvite,
   onRevokeGrant,
 }) => {
@@ -110,10 +109,6 @@ export const AccessPage: React.FC<AccessPageProps> = ({
   const [newAppDomain, setNewAppDomain] = useState('');
   const [newAppPort, setNewAppPort] = useState('');
   const [copiedInviteId, setCopiedInviteId] = useState<number | null>(null);
-  const [previewInvite, setPreviewInvite] = useState<AccessInvite | null>(null);
-  const [previewPasscode, setPreviewPasscode] = useState('');
-  const [previewIp, setPreviewIp] = useState('183.14.205.77');
-  const [previewErr, setPreviewErr] = useState('');
 
   // Tab 3: Direct grant for someone else / Jenkins fixed IP / custom protocol fixed grant
   const [otherLabel, setOtherLabel] = useState('');
@@ -217,9 +212,28 @@ export const AccessPage: React.FC<AccessPageProps> = ({
     setInviteeEmail('');
   };
 
+  const resolveScopeLabel = (scope: string) => {
+    if (!scope || scope === '*' || scope === '全部节点') return '全部受管服务器';
+    const matched = nodes.find((n) => String(n.id) === scope || n.name === scope);
+    return matched ? `${matched.name} (${matched.publicIp})` : scope;
+  };
+
+  const formatDurationLabel = (h: number) => {
+    if (h >= 8760) return '1 年';
+    if (h >= 4320) return '6 个月';
+    if (h >= 2160) return '3 个月';
+    if (h >= 24 && h % 24 === 0) return `${h / 24} 天`;
+    return `${h} 小时`;
+  };
+
+  const buildInviteUrl = (code: string) => {
+    const origin = typeof window !== 'undefined' && window.location?.origin ? window.location.origin : '';
+    return `${origin}/?invite=${code}`;
+  };
+
   const copyInvitePackage = async (inv: AccessInvite) => {
-    const url = `https://ops.yourdomain.com/invite/${inv.code}`;
-    const text = `【AegisOps 访问授权邀请】\n受邀人：${inv.inviteeName}\n允许服务：${inv.services.join(' / ').toUpperCase()}\n放行时长：${inv.grantHours} 小时\n自助放行链接：${url}\n6位提取口令：${inv.passcode}\n（链接仅限使用一次，请用需要访问的电脑打开）`;
+    const url = buildInviteUrl(inv.code);
+    const text = `【${siteName} 访问授权邀请】\n受邀人：${inv.inviteeName}\n授权节点：${resolveScopeLabel(inv.nodeScope)}\n允许服务：${inv.services.join(' / ').toUpperCase()}\n放行时长：${formatDurationLabel(inv.grantHours)}\n自助核销链接：${url}\n6 位核销口令：${inv.passcode}\n（该链接仅限单次核销，请使用需要访问服务器的电脑打开）`;
     try {
       await navigator.clipboard.writeText(text);
       setCopiedInviteId(inv.id);
@@ -227,19 +241,6 @@ export const AccessPage: React.FC<AccessPageProps> = ({
     } catch {
       setCopiedInviteId(null);
     }
-  };
-
-  const handleConfirmPreviewInvite = (e: React.FormEvent) => {
-    e.preventDefault();
-    if (!previewInvite) return;
-    if (previewPasscode.trim() !== previewInvite.passcode) {
-      setPreviewErr(`口令不正确（该邀请的 6 位口令为 ${previewInvite.passcode}）`);
-      return;
-    }
-    setPreviewErr('');
-    onSimulateInviteeAccept(previewInvite.id, previewIp.trim() || '183.14.205.77');
-    setPreviewInvite(null);
-    setPreviewPasscode('');
   };
 
   const handleManualGrant = async (e: React.FormEvent) => {
@@ -734,7 +735,7 @@ AGENT_PROTECTED_PORTS=${portPairs}
                 <input
                   value={inviteeName}
                   onChange={(e) => setInviteeName(e.target.value)}
-                  placeholder="受邀人姓名（如 赵工·外包）"
+                  placeholder="受邀人姓名（如 张三 / 研发协同）"
                   required
                   className="rounded-lg border border-slate-300 bg-white px-3 py-2 text-xs text-slate-900 outline-none focus:border-sky-500 dark:border-slate-700 dark:bg-slate-900 dark:text-white"
                 />
@@ -745,7 +746,7 @@ AGENT_PROTECTED_PORTS=${portPairs}
                     type="email"
                     value={inviteeEmail}
                     onChange={(e) => setInviteeEmail(e.target.value)}
-                    placeholder="受邀人邮箱（自动发邮件）"
+                    placeholder="受邀人邮箱（自动发送正式邀请邮件）"
                     className="w-full rounded-lg border border-slate-300 bg-white py-2 pl-8 pr-3 text-xs text-slate-900 outline-none focus:border-sky-500 dark:border-slate-700 dark:bg-slate-900 dark:text-white"
                   />
                 </div>
@@ -755,9 +756,12 @@ AGENT_PROTECTED_PORTS=${portPairs}
                   onChange={(e) => setInviteScope(e.target.value)}
                   className="rounded-lg border border-slate-300 bg-white px-3 py-2 text-xs text-slate-900 outline-none focus:border-sky-500 dark:border-slate-700 dark:bg-slate-900 dark:text-white"
                 >
-                  <option value="tx-gz-portal-git-01">混布节点 (Git/Jenkins)</option>
-                  <option value="全部节点">全部服务器节点</option>
-                  <option value="vendor-hk-app-01">小厂商香港应用机</option>
+                  <option value="*">全部受管服务器 (*)</option>
+                  {nodes.map((n) => (
+                    <option key={n.id} value={String(n.id)}>
+                      {n.name} ({n.publicIp})
+                    </option>
+                  ))}
                 </select>
 
                 <div className="grid grid-cols-2 gap-2">
@@ -766,19 +770,26 @@ AGENT_PROTECTED_PORTS=${portPairs}
                     onChange={(e) => setInviteGrantHours(Number(e.target.value))}
                     className="rounded-lg border border-slate-300 bg-white px-2 py-2 text-xs text-slate-900 outline-none dark:border-slate-700 dark:bg-slate-900 dark:text-white"
                   >
-                    <option value={2}>放行 2h</option>
-                    <option value={4}>放行 4h</option>
-                    <option value={12}>放行 12h</option>
-                    <option value={24}>放行 24h</option>
+                    <option value={2}>放行 2 小时</option>
+                    <option value={4}>放行 4 小时</option>
+                    <option value={12}>放行 12 小时</option>
+                    <option value={24}>放行 24 小时</option>
+                    <option value={168}>放行 7 天</option>
+                    <option value={360}>放行 15 天</option>
+                    <option value={720}>放行 30 天</option>
+                    <option value={2160}>放行 3 个月</option>
+                    <option value={4320}>放行 6 个月</option>
+                    <option value={8760}>放行 1 年</option>
                   </select>
                   <select
                     value={inviteLinkMinutes}
                     onChange={(e) => setInviteLinkMinutes(Number(e.target.value))}
                     className="rounded-lg border border-slate-300 bg-white px-2 py-2 text-xs text-slate-900 outline-none dark:border-slate-700 dark:bg-slate-900 dark:text-white"
                   >
-                    <option value={15}>有效15分</option>
-                    <option value={30}>有效30分</option>
-                    <option value={60}>有效1小时</option>
+                    <option value={15}>链接有效 15 分钟</option>
+                    <option value={30}>链接有效 30 分钟</option>
+                    <option value={60}>链接有效 1 小时</option>
+                    <option value={1440}>链接有效 24 小时</option>
                   </select>
                 </div>
 
@@ -828,7 +839,7 @@ AGENT_PROTECTED_PORTS=${portPairs}
                         )}
                       </div>
                       <div className="break-all font-mono text-[11px] text-slate-500 dark:text-slate-400">
-                        https://ops.yourdomain.com/invite/{inv.code} · {inv.services.join('/').toUpperCase()} · {inv.grantHours}h
+                        {buildInviteUrl(inv.code)} · {resolveScopeLabel(inv.nodeScope)} · {inv.services.join('/').toUpperCase()} · {formatDurationLabel(inv.grantHours)}
                       </div>
                     </div>
 
@@ -841,17 +852,15 @@ AGENT_PROTECTED_PORTS=${portPairs}
                           {copiedInviteId === inv.id ? <Check className="h-3 w-3" /> : <Copy className="h-3 w-3" />}
                           {copiedInviteId === inv.id ? '已复制链接+口令' : '复制发给对方'}
                         </button>
-                        <button
-                          onClick={() => {
-                            setPreviewInvite(inv);
-                            setPreviewPasscode(inv.passcode);
-                            setPreviewErr('');
-                          }}
-                          className="inline-flex items-center gap-1 rounded-[10px] border border-indigo-500/35 bg-indigo-500/10 px-2.5 py-1.5 text-[11px] font-medium text-indigo-700 hover:bg-indigo-500/20 dark:text-indigo-300"
+                        <a
+                          href={buildInviteUrl(inv.code)}
+                          target="_blank"
+                          rel="noreferrer"
+                          className="inline-flex items-center gap-1 rounded-[10px] border border-slate-300 bg-slate-100 px-2.5 py-1.5 text-[11px] font-medium text-slate-700 hover:bg-slate-200 dark:border-slate-700 dark:bg-slate-800/80 dark:text-slate-200 dark:hover:bg-slate-800"
                         >
                           <ExternalLink className="h-3 w-3" />
-                          模拟对方打开
-                        </button>
+                          打开核销页
+                        </a>
                         <button
                           onClick={() => onRevokeInvite(inv.id)}
                           className="inline-flex items-center gap-1 rounded-[10px] border border-rose-500/30 bg-rose-500/10 px-2 py-1.5 text-[11px] text-rose-600 hover:bg-rose-500/20 dark:text-rose-300"
@@ -1233,67 +1242,6 @@ AGENT_PROTECTED_PORTS=${portPairs}
 
       {/* Per-Node Command Delivery ACK & Retry Table */}
       <AccessDeliveriesCard />
-
-      {/* Simulated Invitee Self-Grant Preview Modal */}
-      {previewInvite && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/70 p-4 backdrop-blur-sm">
-          <div className="ops-card w-full max-w-md rounded-[10px] p-6">
-            <div className="flex items-center justify-between border-b border-slate-200 pb-3 dark:border-slate-800">
-              <div className="flex items-center gap-2">
-                <KeyRound className="h-4 w-4 text-indigo-500 dark:text-cyan-400" />
-                <h3 className="text-sm font-semibold text-slate-900 dark:text-white">
-                  受邀人自助放行页面（模拟预览）
-                </h3>
-              </div>
-              <button onClick={() => setPreviewInvite(null)} className="text-slate-400 hover:text-slate-700 dark:hover:text-white">
-                <X className="h-4 w-4" />
-              </button>
-            </div>
-
-            <form onSubmit={handleConfirmPreviewInvite} className="mt-4 space-y-3 text-xs">
-              <div className="rounded-lg bg-slate-100 p-3 dark:bg-slate-900">
-                <div className="text-slate-500 dark:text-slate-400">
-                  管理员已为您开放 <strong className="text-slate-900 dark:text-white">{previewInvite.nodeScope}</strong> 的{' '}
-                  <strong className="uppercase text-sky-700 dark:text-cyan-300">{previewInvite.services.join(' / ')}</strong>{' '}
-                  临时访问权限（有效期 {previewInvite.grantHours} 小时）。
-                </div>
-              </div>
-
-              <div>
-                <label className="mb-1 block text-slate-500 dark:text-slate-400">自动识别受邀人当前公网 IP（演示可改）</label>
-                <input
-                  value={previewIp}
-                  onChange={(e) => setPreviewIp(e.target.value)}
-                  className="w-full rounded-lg border border-slate-300 bg-white px-3 py-2 font-mono text-xs text-slate-900 outline-none dark:border-slate-700 dark:bg-slate-900 dark:text-cyan-300"
-                />
-              </div>
-
-              <div>
-                <label className="mb-1 block text-slate-500 dark:text-slate-400">输入 6 位授权口令</label>
-                <input
-                  value={previewPasscode}
-                  onChange={(e) => setPreviewPasscode(e.target.value)}
-                  className="w-full rounded-lg border border-slate-300 bg-white px-3 py-2 font-mono text-sm tracking-[0.18em] text-slate-900 outline-none placeholder:font-sans placeholder:text-xs placeholder:tracking-normal dark:border-slate-700 dark:bg-slate-900 dark:text-white"
-                />
-                {previewErr && <p className="mt-1 text-rose-500">{previewErr}</p>}
-              </div>
-
-              <div className="flex justify-end gap-2 pt-2">
-                <button
-                  type="button"
-                  onClick={() => setPreviewInvite(null)}
-                  className="rounded-lg border border-slate-300 px-4 py-2 text-xs text-slate-700 dark:border-slate-700 dark:text-slate-300"
-                >
-                  取消
-                </button>
-                <button type="submit" className="btn-primary rounded-lg px-4 py-2 text-xs font-semibold">
-                  确认放行我的 IP
-                </button>
-              </div>
-            </form>
-          </div>
-        </div>
-      )}
     </div>
   );
 };

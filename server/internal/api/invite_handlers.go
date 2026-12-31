@@ -64,7 +64,7 @@ func (s *Server) handleCreateInvite(c *gin.Context) {
 	}
 
 	grantHours := defaultInt(req.GrantHours, 4)
-	if grantHours < 1 || grantHours > 72 {
+	if grantHours < 1 || grantHours > 8760 {
 		grantHours = 4
 	}
 	linkMinutes := defaultInt(req.LinkMinutes, 30)
@@ -115,27 +115,38 @@ func (s *Server) handleCreateInvite(c *gin.Context) {
 				if baseURL == "" {
 					baseURL = "https://ops.yourdomain.com"
 				}
+				siteName := "AegisOps 海滩云卫"
+				var brand model.SiteBranding
+				if err := s.db.First(&brand).Error; err == nil && strings.TrimSpace(brand.SiteName) != "" {
+					siteName = strings.TrimSpace(brand.SiteName)
+				}
+				nodeScopeText := "全部受管服务器"
+				if inv.NodeScope != "" && inv.NodeScope != "*" {
+					var targetNode model.Node
+					if err := s.db.First(&targetNode, inv.NodeScope).Error; err == nil && targetNode.Name != "" {
+						if targetNode.PublicIP != "" {
+							nodeScopeText = fmt.Sprintf("%s (%s)", targetNode.Name, targetNode.PublicIP)
+						} else {
+							nodeScopeText = targetNode.Name
+						}
+					} else {
+						nodeScopeText = inv.NodeScope
+					}
+				}
+				durationText := formatInviteDurationCN(inv.GrantHours)
 				inviteURL := fmt.Sprintf("%s/?invite=%s", baseURL, inv.Code)
-				subject := fmt.Sprintf("【AegisOps 访问授权邀请】请核销您的临时访问权限（%dh）", inv.GrantHours)
-				body := fmt.Sprintf(
-					"您好 %s：\n\n管理员 %s 为您生成了一次性零信任访问授权邀请：\n"+
-						"- 允许服务：%s\n"+
-						"- 节点范围：%s\n"+
-						"- 放行时长：%d 小时（到期自动回收）\n"+
-						"- 链接有效期至：%s\n\n"+
-						"请使用需要访问服务器的电脑打开以下链接并输入 6 位核销口令：\n"+
-						"自助放行链接：%s\n"+
-						"6 位核销口令：%s\n\n"+
-						"提示：该链接仅限使用一次，核销后将自动放行您当前电脑的公网 IP。",
-					inv.InviteeName,
-					user.Username,
-					strings.ToUpper(inv.Services),
-					inv.NodeScope,
-					inv.GrantHours,
-					inv.LinkExpiresAt.Format("2006-01-02 15:04:05"),
-					inviteURL,
-					inv.Passcode,
-				)
+				subject := fmt.Sprintf("【%s 访问授权邀请】请核销您的临时访问权限（%s）", siteName, durationText)
+				body := report.RenderInviteEmailHTML(report.InviteEmailData{
+					SiteName:      siteName,
+					InviteeName:   inv.InviteeName,
+					CreatedBy:     user.Username,
+					NodeScopeText: nodeScopeText,
+					ServicesText:  formatInviteServicesCN(inv.Services),
+					DurationText:  durationText,
+					ExpiresAtText: inv.LinkExpiresAt.Format("2006-01-02 15:04:05"),
+					InviteURL:     inviteURL,
+					Passcode:      inv.Passcode,
+				})
 				err := report.SendPDFEmail(report.SMTPSettings{
 					Host:       mailCfg.SMTPHost,
 					Port:       mailCfg.SMTPPort,
@@ -321,4 +332,48 @@ func (s *Server) handleRedeemInvite(c *gin.Context) {
 		"services":   inv.Services,
 		"expires_at": exp,
 	})
+}
+
+func formatInviteDurationCN(hours int) string {
+	switch {
+	case hours >= 8760:
+		return "1 年"
+	case hours >= 4320:
+		return "6 个月"
+	case hours >= 2160:
+		return "3 个月"
+	case hours >= 24 && hours%24 == 0:
+		return fmt.Sprintf("%d 天", hours/24)
+	default:
+		return fmt.Sprintf("%d 小时", hours)
+	}
+}
+
+func formatInviteServicesCN(raw string) string {
+	labels := map[string]string{
+		"ssh":       "SSH",
+		"git":       "Git",
+		"jenkins":   "Jenkins",
+		"admin":     "Admin 后台",
+		"biz_a":     "业务系统A组",
+		"biz_b":     "业务系统B组",
+		"biz_other": "其他业务系统",
+	}
+	parts := strings.Split(raw, ",")
+	out := make([]string, 0, len(parts))
+	for _, p := range parts {
+		k := strings.ToLower(strings.TrimSpace(p))
+		if k == "" {
+			continue
+		}
+		if lbl, ok := labels[k]; ok {
+			out = append(out, lbl)
+		} else {
+			out = append(out, strings.ToUpper(k))
+		}
+	}
+	if len(out) == 0 {
+		return "全部授权服务"
+	}
+	return strings.Join(out, " / ")
 }

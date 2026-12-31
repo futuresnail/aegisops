@@ -277,6 +277,97 @@ func RenderTestEmailHTML(siteName, consoleURL string) string {
 </html>`, html.EscapeString(siteName), nowStr, html.EscapeString(consoleURL))
 }
 
+// InviteEmailData holds structured fields for a formal zero-trust access invitation email.
+type InviteEmailData struct {
+	SiteName      string
+	InviteeName   string
+	CreatedBy     string
+	NodeScopeText string
+	ServicesText  string
+	DurationText  string
+	ExpiresAtText string
+	InviteURL     string
+	Passcode      string
+}
+
+// RenderInviteEmailHTML builds a formal, branded Chinese HTML access-invitation email.
+func RenderInviteEmailHTML(d InviteEmailData) string {
+	siteName := strings.TrimSpace(d.SiteName)
+	if siteName == "" {
+		siteName = "AegisOps 海滩云卫"
+	}
+	return fmt.Sprintf(`<!DOCTYPE html>
+<html lang="zh-CN">
+<head><meta charset="UTF-8"><meta name="viewport" content="width=device-width,initial-scale=1.0"></head>
+<body style="margin:0;padding:24px 12px;background:#f1f5f9;font-family:-apple-system,BlinkMacSystemFont,'Segoe UI','PingFang SC','Microsoft YaHei',sans-serif;color:#0f172a;">
+  <div style="max-width:600px;margin:0 auto;background:#ffffff;border-radius:16px;overflow:hidden;border:1px solid #e2e8f0;box-shadow:0 8px 30px rgba(15,23,42,0.06);">
+    <div style="background:linear-gradient(135deg,#091428 0%%,#132a4f 58%%,#1d4ed8 100%%);padding:24px 28px;color:#ffffff;">
+      <div style="font-size:11px;font-weight:700;letter-spacing:1.5px;color:#38bdf8;">%s</div>
+      <div style="font-size:20px;font-weight:700;margin-top:6px;">一次性零信任访问授权邀请</div>
+      <div style="font-size:12px;color:#cbd5e1;margin-top:4px;">由管理员 %s 签发 &nbsp;&middot;&nbsp; 仅限本人单次核销</div>
+    </div>
+
+    <div style="padding:24px 28px 28px;font-size:13px;color:#334155;line-height:1.7;">
+      <p style="margin:0 0 14px;">您好 <strong>%s</strong>：</p>
+      <p style="margin:0 0 18px;">管理员已为您开通临时零信任门禁自助放行权限。请使用需要访问内部服务的电脑打开下方链接，并输入 6 位核销口令完成本机公网 IP 自动放行。</p>
+
+      <div style="border:1px solid #e2e8f0;border-radius:12px;overflow:hidden;margin-bottom:20px;">
+        <table width="100%%" cellpadding="0" cellspacing="0" border="0" style="border-collapse:collapse;font-size:13px;">
+          <tr style="background:#f8fafc;border-bottom:1px solid #e2e8f0;">
+            <td style="padding:10px 14px;color:#64748b;width:110px;">授权服务器</td>
+            <td style="padding:10px 14px;font-weight:600;color:#0f172a;">%s</td>
+          </tr>
+          <tr style="background:#ffffff;border-bottom:1px solid #e2e8f0;">
+            <td style="padding:10px 14px;color:#64748b;">允许访问服务</td>
+            <td style="padding:10px 14px;font-weight:600;color:#0284c7;">%s</td>
+          </tr>
+          <tr style="background:#f8fafc;border-bottom:1px solid #e2e8f0;">
+            <td style="padding:10px 14px;color:#64748b;">放行有效时长</td>
+            <td style="padding:10px 14px;font-weight:600;color:#0f172a;">%s（到期自动回收）</td>
+          </tr>
+          <tr style="background:#ffffff;">
+            <td style="padding:10px 14px;color:#64748b;">链接有效期至</td>
+            <td style="padding:10px 14px;font-family:Menlo,Consolas,monospace;font-size:12px;color:#475569;">%s</td>
+          </tr>
+        </table>
+      </div>
+
+      <div style="background:#f0f9ff;border:1px dashed #38bdf8;border-radius:12px;padding:16px;text-align:center;margin-bottom:22px;">
+        <div style="font-size:12px;color:#0369a1;margin-bottom:6px;">6 位核销口令（一次性有效）</div>
+        <div style="font-size:28px;font-weight:800;letter-spacing:6px;color:#0f172a;font-family:Menlo,Consolas,monospace;">%s</div>
+      </div>
+
+      <div style="text-align:center;margin-bottom:18px;">
+        <a href="%s" target="_blank" style="display:inline-block;padding:12px 30px;border-radius:10px;background:linear-gradient(90deg,#0284c7,#4f46e5);color:#ffffff;font-size:14px;font-weight:600;text-decoration:none;letter-spacing:0.3px;">前往核销并放行当前 IP &rarr;</a>
+      </div>
+
+      <div style="font-size:11px;color:#64748b;word-break:break-all;background:#f8fafc;border-radius:8px;padding:10px 12px;">
+        如按钮无法点击，请复制以下链接至浏览器打开：<br/>
+        <a href="%s" style="color:#0284c7;text-decoration:none;">%s</a>
+      </div>
+    </div>
+
+    <div style="background:#f8fafc;border-top:1px solid #e2e8f0;padding:14px 28px;font-size:11px;color:#64748b;text-align:center;line-height:1.6;">
+      本邮件由 <strong>%s</strong> 自动发送。该链接核销一次后即自动失效，请勿转发给无关人员。
+    </div>
+  </div>
+</body>
+</html>`,
+		html.EscapeString(siteName),
+		html.EscapeString(d.CreatedBy),
+		html.EscapeString(d.InviteeName),
+		html.EscapeString(d.NodeScopeText),
+		html.EscapeString(d.ServicesText),
+		html.EscapeString(d.DurationText),
+		html.EscapeString(d.ExpiresAtText),
+		html.EscapeString(d.Passcode),
+		html.EscapeString(d.InviteURL),
+		html.EscapeString(d.InviteURL),
+		html.EscapeString(d.InviteURL),
+		html.EscapeString(siteName),
+	)
+}
+
 func metricHexColor(v float64) string {
 	if v >= 80 {
 		return "#e11d48"

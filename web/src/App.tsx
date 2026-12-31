@@ -185,16 +185,15 @@ export default function App() {
   const [nodes, setNodes] = useState<ServerNode[]>(() => (import.meta.env.DEV ? INITIAL_NODES : []));
   const [grants, setGrants] = useState<AccessGrant[]>(() => (import.meta.env.DEV ? INITIAL_GRANTS : []));
   const [invites, setInvites] = useState<AccessInvite[]>(() => (import.meta.env.DEV ? INITIAL_INVITES : []));
-  const [protectedApps, setProtectedApps] = useState<ProtectedApp[]>(() =>
-    import.meta.env.DEV
-      ? [
-          { id: 'ssh', label: 'SSH', port: 22, builtin: true },
-          { id: 'git', label: 'Git', domain: 'git.yourdomain.com', port: 8443, builtin: true },
-          { id: 'jenkins', label: 'Jenkins', domain: 'jenkins.yourdomain.com', port: 9443, builtin: true },
-          { id: 'grafana', label: 'Grafana 监控', domain: 'grafana.yourdomain.com', port: 3001 },
-        ]
-      : [{ id: 'ssh', label: 'SSH', port: 22, builtin: true }],
-  );
+  const [protectedApps, setProtectedApps] = useState<ProtectedApp[]>(() => [
+    { id: 'ssh', label: 'SSH', port: 22, builtin: true },
+    { id: 'git', label: 'Git', builtin: true },
+    { id: 'jenkins', label: 'Jenkins', builtin: true },
+    { id: 'admin', label: 'Admin 后台', builtin: true },
+    { id: 'biz_a', label: '业务系统A组', builtin: true },
+    { id: 'biz_b', label: '业务系统B组', builtin: true },
+    { id: 'biz_other', label: '其他业务系统', builtin: true },
+  ]);
   const [backups, setBackups] = useState<BackupJob[]>(() => (import.meta.env.DEV ? INITIAL_BACKUP_JOBS : []));
   const [alerts, setAlerts] = useState<AlertEvent[]>(INITIAL_ALERT_EVENTS);
   const [alertChannels, setAlertChannels] = useState(INITIAL_ALERT_CHANNELS);
@@ -217,6 +216,7 @@ export default function App() {
       const [
         rawNodes,
         rawGrantsRes,
+        rawInvites,
         rawBackups,
         rawEvents,
         rawChannels,
@@ -229,6 +229,7 @@ export default function App() {
       ] = await Promise.all([
         apiFetch<Record<string, unknown>[]>('/api/nodes'),
         apiFetch<{ client_ip: string; grants: Record<string, unknown>[] }>('/api/access/grants'),
+        apiFetch<Record<string, unknown>[]>('/api/access/invites').catch(() => []),
         apiFetch<Record<string, unknown>[]>('/api/backups/jobs'),
         apiFetch<Record<string, unknown>[]>('/api/alerts/events'),
         apiFetch<Record<string, unknown>[]>('/api/alerts/channels'),
@@ -243,6 +244,26 @@ export default function App() {
       setNodes((rawNodes ?? []).map(mapNode));
       if (rawGrantsRes?.client_ip) setClientIp(rawGrantsRes.client_ip);
       setGrants((rawGrantsRes?.grants ?? []).map(mapGrant));
+      setInvites(
+        (rawInvites ?? []).map((item) => ({
+          id: Number(item.id ?? 0),
+          code: String(item.code ?? ''),
+          inviteeName: String(item.invitee_name ?? ''),
+          inviteeEmail: item.invitee_email ? String(item.invitee_email) : undefined,
+          emailSent: Boolean(item.email_sent),
+          passcode: String(item.passcode ?? ''),
+          nodeScope: String(item.node_scope ?? '*'),
+          services: String(item.services ?? '')
+            .split(',')
+            .map((s) => s.trim())
+            .filter(Boolean),
+          grantHours: Number(item.grant_hours ?? 4),
+          linkExpiresAt: String(item.link_expires_at ?? ''),
+          status: (String(item.status ?? 'pending') as 'pending' | 'used' | 'revoked'),
+          usedByIp: item.used_by_ip ? String(item.used_by_ip) : undefined,
+          createdAt: String(item.created_at ?? ''),
+        })),
+      );
       setBackups((rawBackups ?? []).map(mapBackupJob));
       setAlerts((rawEvents ?? []).map(mapAlertEvent));
       setAlertChannels((rawChannels ?? []).map(mapAlertChannel));
@@ -677,48 +698,19 @@ export default function App() {
     );
   };
 
-  const handleSimulateInviteeAccept = (inviteId: number, simulatedIp: string) => {
-    const inv = invites.find((i) => i.id === inviteId);
-    if (!inv) return;
-    setInvites((prev) =>
-      prev.map((i) => (i.id === inviteId ? { ...i, status: 'used', usedByIp: simulatedIp } : i)),
-    );
-    const exp = new Date(Date.now() + inv.grantHours * 3600 * 1000).toISOString();
-    setGrants((prev) => [
-      {
-        id: Date.now(),
-        ownerId: `invite_${inv.id}`,
-        ownerLabel: `${inv.inviteeName} (邀请放行)`,
-        grantType: 'dynamic',
-        ipAddress: simulatedIp,
-        nodeScope: inv.nodeScope,
-        services: inv.services,
-        status: 'active',
-        syncStatus: 'synced',
-        expiresAt: exp,
-        createdAt: nowString(),
-        note: `通过邀请链接 ${inv.code} 自助核销放行`,
-      },
-      ...prev,
-    ]);
-    setAuditLogs((prev) => [
-      {
-        id: Date.now(),
-        actor: inv.inviteeName,
-        action: 'grant_ip',
-        target: simulatedIp,
-        clientIp: simulatedIp,
-        detail: `受邀人 ${inv.inviteeName} 使用邀请链接自助放行 IP ${simulatedIp}（${inv.services.join('/')}，${inv.grantHours}h）`,
-        createdAt: nowString(),
-      },
-      ...prev,
-    ]);
-    showToast(`受邀人 ${inv.inviteeName} 的 IP (${simulatedIp}) 已放行生效`);
-  };
-
-  const handleRevokeInvite = (inviteId: number) => {
+  const handleRevokeInvite = async (inviteId: number) => {
+    if (isLiveMode) {
+      try {
+        await apiFetch(`/api/access/invites/${inviteId}/revoke`, { method: 'POST' });
+        setInvites((prev) => prev.map((i) => (i.id === inviteId ? { ...i, status: 'revoked' } : i)));
+        showToast('已作废该授权邀请链接');
+      } catch (err) {
+        showToast(err instanceof Error ? err.message : '作废邀请失败');
+      }
+      return;
+    }
     setInvites((prev) => prev.map((i) => (i.id === inviteId ? { ...i, status: 'revoked' } : i)));
-    showToast('已作废该邀请链接');
+    showToast('已作废该授权邀请链接');
   };
 
   const handleRevokeGrant = async (id: number) => {
@@ -950,6 +942,7 @@ export default function App() {
     return (
       <InviteRedeemPage
         inviteCode={inviteRedeemCode}
+        siteName={branding.site_name}
         isLiveMode={isLiveMode}
         onExitToLogin={() => {
           setInviteRedeemCode(null);
@@ -1811,6 +1804,7 @@ export default function App() {
             {activeTab === 'access' && (
               <AccessPage
                 clientIp={clientIp}
+                siteName={branding.site_name}
                 nodes={nodes}
                 grants={grants}
                 invites={invites}
@@ -1829,7 +1823,6 @@ export default function App() {
                 onGrantCurrentIp={handleGrantCurrentIp}
                 onGrantOtherIp={handleGrantOtherIp}
                 onCreateInvite={handleCreateInvite}
-                onSimulateInviteeAccept={handleSimulateInviteeAccept}
                 onRevokeInvite={handleRevokeInvite}
                 onRevokeGrant={handleRevokeGrant}
               />
