@@ -4,6 +4,7 @@ import { FitAddon } from '@xterm/addon-fit';
 import '@xterm/xterm/css/xterm.css';
 import { ArrowUpCircle, CheckCircle2, KeyRound, Plug, Power, Terminal, Upload, X } from 'lucide-react';
 import { execNodeTerminal, getAuthToken } from '../lib/apiClient';
+import { clearNodeSSHCred, loadNodeSSHCred, saveNodeSSHCred } from '../lib/sshVault';
 import { ServerNode } from '../types';
 
 interface WebSSHTerminalModalProps {
@@ -43,6 +44,26 @@ export const WebSSHTerminalModal: React.FC<WebSSHTerminalModalProps> = ({
   const [sshKey, setSshKey] = useState('');
   const [sshKeyFileName, setSshKeyFileName] = useState('');
   const [sshPassphrase, setSshPassphrase] = useState('');
+  const [rememberCred, setRememberCred] = useState(true);
+
+  useEffect(() => {
+    let active = true;
+    void loadNodeSSHCred(node.id).then((saved) => {
+      if (!active || !saved) return;
+      if (saved.sshHost) setSshHost(saved.sshHost);
+      if (saved.sshPort) setSshPort(saved.sshPort);
+      if (saved.sshUser) setSshUser(saved.sshUser);
+      setAuthType(saved.authType === 'key' ? 'key' : 'password');
+      if (saved.sshPass) setSshPass(saved.sshPass);
+      if (saved.sshKey) setSshKey(saved.sshKey);
+      if (saved.sshKeyFileName) setSshKeyFileName(saved.sshKeyFileName);
+      if (saved.sshPassphrase) setSshPassphrase(saved.sshPassphrase);
+      setRememberCred(true);
+    });
+    return () => {
+      active = false;
+    };
+  }, [node.id]);
 
   const [status, setStatus] = useState<'idle' | 'connecting' | 'connected' | 'closed'>('idle');
   const [statusLabel, setStatusLabel] = useState('');
@@ -449,8 +470,23 @@ export const WebSSHTerminalModal: React.FC<WebSSHTerminalModalProps> = ({
             setStatus('connected');
             setStatusLabel(`${msg.host || sshHost} · ${msg.auth || 'SSH'} · PTY 已连接`);
             setErrorMsg(null);
-            setSshPass('');
-            setSshPassphrase('');
+            if (rememberCred) {
+              void saveNodeSSHCred(node.id, {
+                sshHost: sshHost.trim(),
+                sshPort: String(Number(sshPort) || node.sshPort || 22),
+                sshUser: sshUser.trim() || 'root',
+                authType,
+                sshPass: authType === 'password' ? sshPass : '',
+                sshKey: authType === 'key' ? sshKey.trim() : '',
+                sshKeyFileName: authType === 'key' ? sshKeyFileName : '',
+                sshPassphrase: authType === 'key' ? sshPassphrase : '',
+                savedAt: Date.now(),
+              });
+            } else {
+              clearNodeSSHCred(node.id);
+              setSshPass('');
+              setSshPassphrase('');
+            }
             termRef.current?.clear();
             termRef.current?.focus();
             window.setTimeout(() => {
@@ -774,9 +810,22 @@ export const WebSSHTerminalModal: React.FC<WebSSHTerminalModalProps> = ({
                   type="password"
                   value={sshPass}
                   onChange={(e) => setSshPass(e.target.value)}
-                  placeholder="输入 SSH 登录密码（仅本次会话内存使用，连接成功即清除，绝不落库）"
-                  className="min-w-[260px] flex-1 rounded-md border border-slate-700 bg-slate-950 px-3 py-1.5 font-mono text-xs text-white outline-none focus:border-cyan-500"
+                  placeholder="输入 SSH 登录密码"
+                  className="min-w-[220px] flex-1 rounded-md border border-slate-700 bg-slate-950 px-3 py-1.5 font-mono text-xs text-white outline-none focus:border-cyan-500"
                 />
+                <label className="inline-flex shrink-0 cursor-pointer items-center gap-1.5 text-[11px] text-slate-300" title="使用浏览器 Web Crypto AES-256-GCM 加密保存在本机，绝不上传明文落库">
+                  <input
+                    type="checkbox"
+                    checked={rememberCred}
+                    onChange={(e) => {
+                      const next = e.target.checked;
+                      setRememberCred(next);
+                      if (!next) clearNodeSSHCred(node.id);
+                    }}
+                    className="h-3.5 w-3.5 accent-cyan-500"
+                  />
+                  记住密码（本地加密）
+                </label>
                 <button
                   type="submit"
                   disabled={status === 'connecting'}
@@ -815,8 +864,21 @@ export const WebSSHTerminalModal: React.FC<WebSSHTerminalModalProps> = ({
                     value={sshPassphrase}
                     onChange={(e) => setSshPassphrase(e.target.value)}
                     placeholder="私钥口令 Passphrase（未加密留空）"
-                    className="min-w-[180px] flex-1 rounded-md border border-slate-700 bg-slate-950 px-2.5 py-1.5 font-mono text-xs text-white outline-none focus:border-cyan-500"
+                    className="min-w-[160px] flex-1 rounded-md border border-slate-700 bg-slate-950 px-2.5 py-1.5 font-mono text-xs text-white outline-none focus:border-cyan-500"
                   />
+                  <label className="inline-flex shrink-0 cursor-pointer items-center gap-1.5 text-[11px] text-slate-300" title="使用浏览器 Web Crypto AES-256-GCM 加密保存在本机，绝不上传明文落库">
+                    <input
+                      type="checkbox"
+                      checked={rememberCred}
+                      onChange={(e) => {
+                        const next = e.target.checked;
+                        setRememberCred(next);
+                        if (!next) clearNodeSSHCred(node.id);
+                      }}
+                      className="h-3.5 w-3.5 accent-cyan-500"
+                    />
+                    记住密钥（本地加密）
+                  </label>
                   <button
                     type="submit"
                     disabled={status === 'connecting'}
