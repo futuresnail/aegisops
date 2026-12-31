@@ -34,6 +34,7 @@ var allowedNginxDirs = []string{
 }
 
 var (
+	reServerBlock = regexp.MustCompile(`(?m)^\s*server\s*\{`)
 	reServerName  = regexp.MustCompile(`(?m)^\s*server_name\s+([^;]+);`)
 	reGateService = regexp.MustCompile(`127\.0\.0\.1:18900/verify\?service=([a-zA-Z0-9_-]+)`)
 	reBlockStrip  = regexp.MustCompile(`(?s)[ \t]*# >>> AEGISOPS_GATE_BEGIN.*?# <<< AEGISOPS_GATE_END\r?\n?`)
@@ -74,8 +75,14 @@ func DiscoverSites() []SiteInfo {
 			if dir != "/etc/nginx/sites-enabled" && !strings.HasSuffix(name, ".conf") {
 				continue
 			}
-			// Skip Baota internal default/panel configs
-			if name == "0.default.conf" || name == "phpfpm_status.conf" || name == "btwaf.conf" {
+			// Skip Baota / Nginx global helper snippets & status configs
+			lowerName := strings.ToLower(name)
+			if strings.HasPrefix(lowerName, "0.") ||
+				strings.HasPrefix(lowerName, "waf2monitor") ||
+				lowerName == "phpfpm_status.conf" ||
+				lowerName == "nginx_status.conf" ||
+				lowerName == "btwaf.conf" ||
+				lowerName == "default.conf" {
 				continue
 			}
 			full := filepath.Join(dir, name)
@@ -89,7 +96,10 @@ func DiscoverSites() []SiteInfo {
 				continue
 			}
 			content := string(raw)
-			domain := extractPrimaryDomain(content, name)
+			if !reServerBlock.MatchString(content) {
+				continue
+			}
+			domain := extractPrimaryDomain(content)
 			if domain == "" || domain == "_" || domain == "localhost" || domain == "127.0.0.1" {
 				continue
 			}
@@ -122,7 +132,7 @@ func DiscoverSites() []SiteInfo {
 	return sites
 }
 
-func extractPrimaryDomain(content, filename string) string {
+func extractPrimaryDomain(content string) string {
 	matches := reServerName.FindAllStringSubmatch(content, -1)
 	for _, m := range matches {
 		if len(m) < 2 {
@@ -135,7 +145,7 @@ func extractPrimaryDomain(content, filename string) string {
 			}
 		}
 	}
-	return strings.TrimSuffix(filename, ".conf")
+	return ""
 }
 
 func findNginxBin() string {
