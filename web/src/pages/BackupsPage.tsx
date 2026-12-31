@@ -500,7 +500,7 @@ export const BackupsPage: React.FC<BackupsPageProps> = ({
   const healthyCount = jobs.filter((j) => j.lastStatus === 'healthy').length;
   const anomalyCount = jobs.length - healthyCount;
   const totalSizeGB = (jobs.reduce((s, j) => s + j.lastSizeMB, 0) / 1024).toFixed(2);
-  const dangerousStorageCount = storages.filter((s) => s.last_test_status === 'ok_dangerous' || s.can_delete || s.can_overwrite).length;
+  const dangerousStorageCount = storages.filter((s) => s.can_delete).length;
   const activeProviderMeta = STORAGE_PROVIDERS.find((p) => p.value === stProvider) || STORAGE_PROVIDERS[0];
   const selectedJobStorage = storages.find((s) => s.id === jobStorageId);
 
@@ -534,7 +534,7 @@ export const BackupsPage: React.FC<BackupsPageProps> = ({
             {dangerousStorageCount > 0 ? (
               <span className="inline-flex items-center gap-1.5 rounded-full bg-rose-500/15 px-2.5 py-1 text-xs font-semibold text-rose-700 dark:text-rose-300">
                 <ShieldAlert className="h-3.5 w-3.5" />
-                {dangerousStorageCount} 个存储桶含删除/编辑高危权限
+                {dangerousStorageCount} 个存储桶含删除高危权限
               </span>
             ) : (
               <span className="inline-flex items-center gap-1.5 rounded-full bg-emerald-500/15 px-2.5 py-1 text-xs font-semibold text-emerald-700 dark:text-emerald-300">
@@ -601,10 +601,10 @@ export const BackupsPage: React.FC<BackupsPageProps> = ({
               const liveTest = storageTestMap[st.id];
               const isDangerous = liveTest
                 ? liveTest.status === 'ok_dangerous'
-                : st.last_test_status === 'ok_dangerous' || st.can_delete || st.can_overwrite;
+                : st.can_delete;
               const isSafe = liveTest
                 ? liveTest.status === 'ok_safe'
-                : st.last_test_status === 'ok_safe' && st.write_only_verified;
+                : (st.last_test_status === 'ok_safe' || (st.last_test_status === 'ok_dangerous' && !st.can_delete)) && !st.can_delete;
               const isFailed = liveTest ? liveTest.status === 'failed' : st.last_test_status === 'failed';
               return (
                 <div
@@ -631,7 +631,7 @@ export const BackupsPage: React.FC<BackupsPageProps> = ({
                         {isDangerous && (
                           <span className="inline-flex items-center gap-1 rounded-full bg-rose-500/15 px-2 py-0.5 text-[10px] font-semibold text-rose-700 dark:text-rose-300">
                             <ShieldAlert className="h-3 w-3" />
-                            高危：含删除/编辑权限
+                            高危：含删除权限
                           </span>
                         )}
                         {isFailed && (
@@ -702,14 +702,10 @@ export const BackupsPage: React.FC<BackupsPageProps> = ({
                       <ShieldAlert className="mt-0.5 h-4 w-4 shrink-0 text-rose-600 dark:text-rose-400" />
                       <div>
                         <div className="font-semibold">
-                          高危安全警告：检测到当前密钥具备
-                          {st.can_delete || liveTest?.can_delete ? '「删除文件 (DeleteObject)」' : ''}
-                          {(st.can_delete || liveTest?.can_delete) && (st.can_overwrite || liveTest?.can_overwrite) ? '与' : ''}
-                          {st.can_overwrite || liveTest?.can_overwrite ? '「覆盖编辑同名文件」' : ''}
-                          权限！
+                          高危安全警告：检测到当前密钥具备「删除文件 (DeleteObject)」权限！
                         </div>
                         <p className="mt-0.5 opacity-90">
-                          备份密钥仅需上传/读取权限，请在云厂商 RAM/CAM 中收回删除与覆盖权限，并直接在对象存储端设置生命周期自动清理与合规保留（WORM 锁定）规则。
+                          备份密钥仅需上传/读取权限，请在云厂商 RAM/CAM 策略中收回 DeleteObject 等删除权限，改由对象存储端配置生命周期自动清理与合规保留（WORM 锁定）规则。
                         </p>
                       </div>
                     </div>
@@ -1085,7 +1081,7 @@ export const BackupsPage: React.FC<BackupsPageProps> = ({
                         {stModalTestResult.status === 'ok_safe'
                           ? '连通性正常 · 防勒索权限审计通过'
                           : stModalTestResult.status === 'ok_dangerous'
-                            ? '高危安全警告：检测到删除/编辑文件权限！'
+                            ? '高危安全警告：检测到删除文件 (DeleteObject) 权限！'
                             : '连通性测试失败'}
                         {stModalTestResult.duration_ms > 0 ? ` (${stModalTestResult.duration_ms}ms)` : ''}
                       </div>
@@ -1252,9 +1248,9 @@ export const BackupsPage: React.FC<BackupsPageProps> = ({
                     </option>
                   ))}
                 </select>
-                {selectedJobStorage && (selectedJobStorage.can_delete || selectedJobStorage.can_overwrite) && (
+                {selectedJobStorage && selectedJobStorage.can_delete && (
                   <p className="mt-1 text-[11px] font-medium text-rose-600 dark:text-rose-400">
-                    注意：所选存储桶检测存在删除/覆盖权限，建议在云端收回删除权限并开启 WORM 锁定。
+                    注意：所选存储桶检测存在删除文件 (DeleteObject) 权限，建议在云端收回删除权限并开启生命周期/WORM 锁定。
                   </p>
                 )}
               </div>
@@ -1397,11 +1393,13 @@ const ManualProbePanel: React.FC<{
               <span className="mt-0.5 text-[10px] opacity-80">
                 {r
                   ? r.dangerous
-                    ? `高危 HTTP ${r.http_status}`
+                    ? `高危可删 ${r.http_status}`
                     : r.safe_blocked
                       ? `已拦截 ${r.http_status}`
                       : r.ok
-                        ? `成功 ${r.http_status}`
+                        ? item.key === 'edit'
+                          ? `可覆盖 ${r.http_status}`
+                          : `成功 ${r.http_status}`
                         : `失败 ${r.http_status || ''}`
                   : item.desc}
               </span>

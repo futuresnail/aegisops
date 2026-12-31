@@ -211,27 +211,22 @@ func probeS3StoragePermissions(endpoint, bucket, region, prefix, accessKey, secr
 	res.OK = true
 	res.DurationMs = time.Since(start).Milliseconds()
 
-	if res.CanDelete || res.CanOverwrite {
+	if res.CanDelete {
 		res.Status = "ok_dangerous"
 		res.WriteOnlyVerified = false
-		var risky []string
-		if res.CanDelete {
-			risky = append(risky, "删除文件 (DeleteObject)")
-		}
-		if res.CanOverwrite {
-			risky = append(risky, "覆盖/编辑同名文件")
-		}
-		res.DangerousWarning = fmt.Sprintf(
-			"高危安全警告：检测到当前密钥拥有【%s】权限！备份密钥仅需上传/读取权限，强烈建议在云厂商 RAM/CAM 中收回删除与覆盖权限，并在存储桶端开启版本控制、合规保留（WORM 防篡改锁定）与生命周期自动清理规则，避免服务器被攻破后勒索删除历史备份。",
-			strings.Join(risky, "、"),
-		)
-		res.Message = fmt.Sprintf("连通性正常（上传%s / 读取%s），但存在高危权限风险：%s",
-			boolMark(res.CanWrite), boolMark(res.CanRead), strings.Join(risky, " + "))
+		res.DangerousWarning = "高危安全警告：检测到当前密钥拥有【删除文件 (DeleteObject)】权限！备份密钥仅需上传/读取权限，强烈建议立即在云厂商 RAM/CAM 策略中收回 DeleteObject 等删除权限，改由对象存储端配置生命周期自动清理与合规保留（WORM 锁定）规则，防止服务器被攻破后勒索删除历史备份。"
+		res.Message = fmt.Sprintf("连通性正常（上传%s / 读取%s），但存在高危风险：密钥具备删除文件 (DeleteObject) 权限",
+			boolMark(res.CanWrite), boolMark(res.CanRead))
 	} else {
 		res.Status = "ok_safe"
 		res.WriteOnlyVerified = true
-		res.Message = fmt.Sprintf("连通性正常（上传%s / 读取%s），且删除与覆盖编辑均已被云端拦截（防勒索与防篡改基线已验证通过）",
-			boolMark(res.CanWrite), boolMark(res.CanRead))
+		if res.CanOverwrite {
+			res.Message = fmt.Sprintf("连通性正常（上传%s / 读取%s），删除已被云端拒绝 (403)，防勒索基线通过！注：S3 协议上传与覆盖共用 PutObject（备份均带时间戳不冲突），如需防覆盖可在桶端开启版本控制 / WORM。",
+				boolMark(res.CanWrite), boolMark(res.CanRead))
+		} else {
+			res.Message = fmt.Sprintf("连通性正常（上传%s / 读取%s），且删除与覆盖编辑均已被云端拦截（防勒索与防篡改基线完美通过）",
+				boolMark(res.CanWrite), boolMark(res.CanRead))
+		}
 	}
 	return res
 }
@@ -595,12 +590,11 @@ func (s *Server) handleManualTestBackupStorage(c *gin.Context) {
 			out.Message = fmt.Sprintf("编辑测试请求失败：%v", reqErr)
 		} else if st >= 200 && st < 300 {
 			out.OK = true
-			out.Dangerous = true
-			out.Message = fmt.Sprintf("高危警告 (HTTP %d)：同名文件 %s 已被覆盖修改！可在存储桶确认内容已变更为 v2；建议开启版本控制与 WORM 锁定防止历史备份被篡改。", st, probeKey)
+			out.Message = fmt.Sprintf("已写入覆盖 (HTTP %d)：S3 协议中上传与同名覆盖共用 PutObject（正常现象，正式备份文件名含时间戳不会互相覆盖）；如需保留历史版本可在存储桶开启「版本控制 / WORM 锁定」。", st)
 		} else if st == 403 || st == 405 || st == 412 {
 			out.OK = true
 			out.SafeBlocked = true
-			out.Message = fmt.Sprintf("安全通过 (HTTP %d)：云端已拒绝覆盖编辑同名文件，防篡改策略生效！", st)
+			out.Message = fmt.Sprintf("已开启防覆盖锁定 (HTTP %d)：云端拒绝覆盖编辑同名文件，防篡改策略生效！", st)
 		} else {
 			out.Message = fmt.Sprintf("编辑测试返回 HTTP %d：%s", st, truncateStr(body, 160))
 		}
