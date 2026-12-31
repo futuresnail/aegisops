@@ -8,12 +8,14 @@ import {
   Edit3,
   Globe,
   HardDrive,
+  KeyRound,
   MemoryStick,
   Plus,
   Server,
   Shield,
   Terminal,
   Trash2,
+  Upload,
   X,
 } from 'lucide-react';
 import type { EChartsCoreOption } from 'echarts/core';
@@ -54,6 +56,19 @@ interface SSHInstallPayload {
   ssh_user?: string;
   ssh_password?: string;
   ssh_private_key?: string;
+  ssh_passphrase?: string;
+}
+
+interface TerminalExecPayload {
+  command: string;
+  cwd?: string;
+  mode?: 'agent' | 'ssh';
+  ssh_host?: string;
+  ssh_port?: number;
+  ssh_user?: string;
+  ssh_password?: string;
+  ssh_private_key?: string;
+  ssh_passphrase?: string;
 }
 
 interface ProtectedPortRule {
@@ -91,8 +106,8 @@ interface NodesPageProps {
   ) => Promise<{ ok: boolean; message?: string; error?: string }>;
   onExecTerminal?: (
     nodeId: number,
-    payload: { command: string; cwd?: string },
-  ) => Promise<{ ok: boolean; output: string; cwd: string; exit_code: number; error?: string }>;
+    payload: TerminalExecPayload,
+  ) => Promise<{ ok: boolean; output: string; cwd: string; exit_code: number; channel?: string; error?: string }>;
   onRotateNodeToken?: (nodeId: number) => Promise<NodeActionResult>;
   onRevokeNodeToken?: (nodeId: number) => Promise<{ ok: boolean; error?: string }>;
   onUpdateProtectedPorts?: (nodeId: number, rules: ProtectedPortRule[]) => Promise<{ ok: boolean; error?: string }>;
@@ -134,9 +149,13 @@ export const NodesPage: React.FC<NodesPageProps> = ({
   const [newIp, setNewIp] = useState('');
   const [newRole, setNewRole] = useState('业务应用节点');
   const [addInstallMode, setAddInstallMode] = useState<'manual' | 'ssh'>('manual');
+  const [newSshAuthType, setNewSshAuthType] = useState<'password' | 'key'>('password');
   const [newSshPort, setNewSshPort] = useState('22');
   const [newSshUser, setNewSshUser] = useState('root');
   const [newSshPass, setNewSshPass] = useState('');
+  const [newSshKey, setNewSshKey] = useState('');
+  const [newSshKeyFileName, setNewSshKeyFileName] = useState('');
+  const [newSshPassphrase, setNewSshPassphrase] = useState('');
   const [sshInstallOutput, setSshInstallOutput] = useState<string | null>(null);
   const [sshInstallSuccessMsg, setSshInstallSuccessMsg] = useState<string | null>(null);
 
@@ -154,11 +173,14 @@ export const NodesPage: React.FC<NodesPageProps> = ({
 
   // SSH Auto-Install Modal for existing node
   const [sshTargetNode, setSshTargetNode] = useState<ServerNode | null>(null);
+  const [sshAuthType, setSshAuthType] = useState<'password' | 'key'>('password');
   const [sshHostInput, setSshHostInput] = useState('');
   const [sshPortInput, setSshPortInput] = useState('22');
   const [sshUserInput, setSshUserInput] = useState('root');
   const [sshPassInput, setSshPassInput] = useState('');
   const [sshKeyInput, setSshKeyInput] = useState('');
+  const [sshKeyFileName, setSshKeyFileName] = useState('');
+  const [sshPassphraseInput, setSshPassphraseInput] = useState('');
   const [sshRunning, setSshRunning] = useState(false);
   const [sshResult, setSshResult] = useState<{ ok: boolean; text: string; output?: string } | null>(null);
 
@@ -171,8 +193,18 @@ export const NodesPage: React.FC<NodesPageProps> = ({
   const [gateServiceMap, setGateServiceMap] = useState<Record<string, string>>({});
   const [gateMsg, setGateMsg] = useState<{ type: 'ok' | 'err'; text: string } | null>(null);
 
-  // Interactive Web Virtual Terminal Modal state (via Agent WSS channel)
+  // Interactive Web Virtual Terminal Modal state (Agent WSS or Direct SSH password/keyfile)
   const [terminalNode, setTerminalNode] = useState<ServerNode | null>(null);
+  const [termMode, setTermMode] = useState<'agent' | 'ssh'>('agent');
+  const [termSshAuthType, setTermSshAuthType] = useState<'password' | 'key'>('password');
+  const [termSshHost, setTermSshHost] = useState('');
+  const [termSshPort, setTermSshPort] = useState('22');
+  const [termSshUser, setTermSshUser] = useState('root');
+  const [termSshPass, setTermSshPass] = useState('');
+  const [termSshKey, setTermSshKey] = useState('');
+  const [termSshKeyFileName, setTermSshKeyFileName] = useState('');
+  const [termSshPassphrase, setTermSshPassphrase] = useState('');
+  const [termSshPanelOpen, setTermSshPanelOpen] = useState(true);
   const [termCwd, setTermCwd] = useState('/root');
   const [termInput, setTermInput] = useState('');
   const [termRunning, setTermRunning] = useState(false);
@@ -182,8 +214,44 @@ export const NodesPage: React.FC<NodesPageProps> = ({
     Array<{ id: number; prompt: string; cmd: string; output: string; exitCode: number; error?: string }>
   >([]);
 
+  const readPrivateKeyFile = (
+    file: File | undefined,
+    onLoaded: (content: string, fileName: string) => void,
+    onError?: (msg: string) => void,
+  ) => {
+    if (!file) return;
+    if (file.size > 64 * 1024) {
+      onError?.('密钥文件过大（超过 64KB），请确认选择的是 SSH 私钥文件');
+      return;
+    }
+    const reader = new FileReader();
+    reader.onload = () => {
+      const text = typeof reader.result === 'string' ? reader.result : '';
+      if (!text.trim()) {
+        onError?.('读取到的密钥文件内容为空');
+        return;
+      }
+      onLoaded(text, file.name);
+    };
+    reader.onerror = () => {
+      onError?.('读取本地密钥文件失败');
+    };
+    reader.readAsText(file);
+  };
+
   const openTerminalModal = (node: ServerNode) => {
     setTerminalNode(node);
+    const defaultMode: 'agent' | 'ssh' = node.controlChannel === 'ws' ? 'agent' : 'ssh';
+    setTermMode(defaultMode);
+    setTermSshAuthType('password');
+    setTermSshHost(node.publicIp || '');
+    setTermSshPort(String(node.sshPort || 22));
+    setTermSshUser('root');
+    setTermSshPass('');
+    setTermSshKey('');
+    setTermSshKeyFileName('');
+    setTermSshPassphrase('');
+    setTermSshPanelOpen(true);
     setTermCwd('/root');
     setTermInput('');
     setTermLines([]);
@@ -199,14 +267,65 @@ export const NodesPage: React.FC<NodesPageProps> = ({
       setTermInput('');
       return;
     }
+    if (termMode === 'ssh') {
+      if (termSshAuthType === 'password' && !termSshPass) {
+        setTermSshPanelOpen(true);
+        setTermLines((prev) => [
+          ...prev,
+          {
+            id: Date.now(),
+            prompt: `${termSshUser || 'root'}@${termSshHost || terminalNode.publicIp}:${termCwd}#`,
+            cmd,
+            output: '',
+            exitCode: 1,
+            error: '请先在上方填写 SSH 登录密码，或切换为「密钥文件」并上传私钥',
+          },
+        ]);
+        return;
+      }
+      if (termSshAuthType === 'key' && !termSshKey.trim()) {
+        setTermSshPanelOpen(true);
+        setTermLines((prev) => [
+          ...prev,
+          {
+            id: Date.now(),
+            prompt: `${termSshUser || 'root'}@${termSshHost || terminalNode.publicIp}:${termCwd}#`,
+            cmd,
+            output: '',
+            exitCode: 1,
+            error: '请先在上方选择 SSH 密钥文件或粘贴私钥内容',
+          },
+        ]);
+        return;
+      }
+    }
     setTermRunning(true);
     setTermCmdHistory((prev) => [cmd, ...prev.slice(0, 49)]);
     setTermHistIdx(-1);
     setTermInput('');
-    const prompt = `root@${terminalNode.hostname || terminalNode.name}:${termCwd}#`;
+    const promptUser = termMode === 'ssh' ? termSshUser.trim() || 'root' : 'root';
+    const promptHost = termMode === 'ssh' ? termSshHost.trim() || terminalNode.publicIp : terminalNode.hostname || terminalNode.name;
+    const prompt = `${promptUser}@${promptHost}:${termCwd}#`;
     try {
-      const res = await onExecTerminal(terminalNode.id, { command: cmd, cwd: termCwd });
+      const payload: TerminalExecPayload =
+        termMode === 'ssh'
+          ? {
+              command: cmd,
+              cwd: termCwd,
+              mode: 'ssh',
+              ssh_host: termSshHost.trim() || terminalNode.publicIp,
+              ssh_port: Number(termSshPort) || terminalNode.sshPort || 22,
+              ssh_user: termSshUser.trim() || 'root',
+              ssh_password: termSshAuthType === 'password' ? termSshPass : undefined,
+              ssh_private_key: termSshAuthType === 'key' ? termSshKey.trim() : undefined,
+              ssh_passphrase: termSshAuthType === 'key' && termSshPassphrase ? termSshPassphrase : undefined,
+            }
+          : { command: cmd, cwd: termCwd, mode: 'agent' };
+      const res = await onExecTerminal(terminalNode.id, payload);
       if (res.cwd) setTermCwd(res.cwd);
+      if (res.ok && termMode === 'ssh') {
+        setTermSshPanelOpen(false);
+      }
       setTermLines((prev) => [
         ...prev,
         {
@@ -286,19 +405,26 @@ export const NodesPage: React.FC<NodesPageProps> = ({
 
   const openSSHInstallModal = (node: ServerNode) => {
     setSshTargetNode(node);
+    setSshAuthType('password');
     setSshHostInput(node.publicIp || '');
     setSshPortInput(String(node.sshPort || 22));
     setSshUserInput('root');
     setSshPassInput('');
     setSshKeyInput('');
+    setSshKeyFileName('');
+    setSshPassphraseInput('');
     setSshResult(null);
   };
 
   const handleRunSSHInstall = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!sshTargetNode || !onSSHInstallNode || sshRunning) return;
-    if (!sshPassInput && !sshKeyInput.trim()) {
-      setSshResult({ ok: false, text: '请填写 SSH 登录密码或私钥' });
+    if (sshAuthType === 'password' && !sshPassInput) {
+      setSshResult({ ok: false, text: '请填写 SSH 登录密码' });
+      return;
+    }
+    if (sshAuthType === 'key' && !sshKeyInput.trim()) {
+      setSshResult({ ok: false, text: '请上传 SSH 密钥文件或粘贴私钥内容' });
       return;
     }
     setSshRunning(true);
@@ -308,11 +434,14 @@ export const NodesPage: React.FC<NodesPageProps> = ({
         ssh_host: sshHostInput.trim(),
         ssh_port: Number(sshPortInput) || 22,
         ssh_user: sshUserInput.trim() || 'root',
-        ssh_password: sshPassInput,
-        ssh_private_key: sshKeyInput.trim() || undefined,
+        ssh_password: sshAuthType === 'password' ? sshPassInput : undefined,
+        ssh_private_key: sshAuthType === 'key' ? sshKeyInput.trim() : undefined,
+        ssh_passphrase: sshAuthType === 'key' && sshPassphraseInput ? sshPassphraseInput : undefined,
       });
       setSshPassInput('');
       setSshKeyInput('');
+      setSshKeyFileName('');
+      setSshPassphraseInput('');
       setSshResult({
         ok: Boolean(res.ok),
         text: res.ok ? res.message || 'SSH 自动安装成功，节点即将上线' : res.error || 'SSH 自动安装失败',
@@ -450,9 +579,15 @@ export const NodesPage: React.FC<NodesPageProps> = ({
   const handleCreate = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!newName.trim() || !newIp.trim() || creating) return;
-    if (addInstallMode === 'ssh' && !newSshPass) {
-      setCreateError('SSH 一键自动安装模式请填写目标服务器登录密码');
-      return;
+    if (addInstallMode === 'ssh') {
+      if (newSshAuthType === 'password' && !newSshPass) {
+        setCreateError('SSH 一键自动安装模式请填写目标服务器登录密码');
+        return;
+      }
+      if (newSshAuthType === 'key' && !newSshKey.trim()) {
+        setCreateError('SSH 密钥认证模式请上传密钥文件或粘贴私钥内容');
+        return;
+      }
     }
     setCreating(true);
     setCreateError(null);
@@ -492,9 +627,14 @@ export const NodesPage: React.FC<NodesPageProps> = ({
             ssh_host: newIp.trim(),
             ssh_port: Number(newSshPort) || 22,
             ssh_user: newSshUser.trim() || 'root',
-            ssh_password: newSshPass,
+            ssh_password: newSshAuthType === 'password' ? newSshPass : undefined,
+            ssh_private_key: newSshAuthType === 'key' ? newSshKey.trim() : undefined,
+            ssh_passphrase: newSshAuthType === 'key' && newSshPassphrase ? newSshPassphrase : undefined,
           });
           setNewSshPass('');
+          setNewSshKey('');
+          setNewSshKeyFileName('');
+          setNewSshPassphrase('');
           if (sshRes.ok) {
             setSshInstallSuccessMsg(sshRes.message || '已通过 SSH 自动完成 Agent 安装并接入监控');
             setSshInstallOutput(sshRes.output || null);
@@ -1102,42 +1242,138 @@ export const NodesPage: React.FC<NodesPageProps> = ({
                       : 'text-slate-500 hover:text-slate-800 dark:text-slate-400'
                   }`}
                 >
-                  方式二：输入 SSH 密码一键安装
+                  方式二：SSH 密码 / 密钥文件一键安装
                 </button>
               </div>
 
               {addInstallMode === 'ssh' && (
-                <div className="grid grid-cols-1 gap-2.5 rounded-lg border border-emerald-500/30 bg-emerald-500/5 p-3 sm:grid-cols-3">
-                  <div>
-                    <label className="mb-1 block text-[11px] text-slate-500 dark:text-slate-400">SSH 端口</label>
-                    <input
-                      value={newSshPort}
-                      onChange={(e) => setNewSshPort(e.target.value)}
-                      placeholder="22"
-                      className="w-full rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 font-mono text-xs text-slate-900 outline-none focus:border-emerald-500 dark:border-slate-700 dark:bg-slate-900 dark:text-white"
-                    />
+                <div className="space-y-2.5 rounded-lg border border-emerald-500/30 bg-emerald-500/5 p-3">
+                  <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-3">
+                    <div>
+                      <label className="mb-1 block text-[11px] text-slate-500 dark:text-slate-400">SSH 端口</label>
+                      <input
+                        value={newSshPort}
+                        onChange={(e) => setNewSshPort(e.target.value)}
+                        placeholder="22"
+                        className="w-full rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 font-mono text-xs text-slate-900 outline-none focus:border-emerald-500 dark:border-slate-700 dark:bg-slate-900 dark:text-white"
+                      />
+                    </div>
+                    <div>
+                      <label className="mb-1 block text-[11px] text-slate-500 dark:text-slate-400">SSH 账号</label>
+                      <input
+                        value={newSshUser}
+                        onChange={(e) => setNewSshUser(e.target.value)}
+                        placeholder="root"
+                        className="w-full rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 font-mono text-xs text-slate-900 outline-none focus:border-emerald-500 dark:border-slate-700 dark:bg-slate-900 dark:text-white"
+                      />
+                    </div>
+                    <div>
+                      <label className="mb-1 block text-[11px] text-slate-500 dark:text-slate-400">认证方式</label>
+                      <div className="grid grid-cols-2 gap-1 rounded-lg border border-slate-300 bg-white p-0.5 text-[11px] dark:border-slate-700 dark:bg-slate-900">
+                        <button
+                          type="button"
+                          onClick={() => setNewSshAuthType('password')}
+                          className={`rounded-md py-1 font-medium transition ${
+                            newSshAuthType === 'password'
+                              ? 'bg-emerald-600 text-white'
+                              : 'text-slate-500 hover:text-slate-800 dark:text-slate-400'
+                          }`}
+                        >
+                          密码
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => setNewSshAuthType('key')}
+                          className={`rounded-md py-1 font-medium transition ${
+                            newSshAuthType === 'key'
+                              ? 'bg-emerald-600 text-white'
+                              : 'text-slate-500 hover:text-slate-800 dark:text-slate-400'
+                          }`}
+                        >
+                          密钥文件
+                        </button>
+                      </div>
+                    </div>
                   </div>
-                  <div>
-                    <label className="mb-1 block text-[11px] text-slate-500 dark:text-slate-400">SSH 账号</label>
-                    <input
-                      value={newSshUser}
-                      onChange={(e) => setNewSshUser(e.target.value)}
-                      placeholder="root"
-                      className="w-full rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 font-mono text-xs text-slate-900 outline-none focus:border-emerald-500 dark:border-slate-700 dark:bg-slate-900 dark:text-white"
-                    />
-                  </div>
-                  <div>
-                    <label className="mb-1 block text-[11px] text-slate-500 dark:text-slate-400">SSH 登录密码 *</label>
-                    <input
-                      type="password"
-                      value={newSshPass}
-                      onChange={(e) => setNewSshPass(e.target.value)}
-                      placeholder="仅本次安装使用，不保存"
-                      className="w-full rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 font-mono text-xs text-slate-900 outline-none focus:border-emerald-500 dark:border-slate-700 dark:bg-slate-900 dark:text-white"
-                    />
-                  </div>
-                  <p className="text-[11px] text-slate-500 dark:text-slate-400 sm:col-span-3">
-                    安全说明：SSH 密码仅在服务端内存中用于本次一次性远程安装 Agent（默认仅监控模式），绝不写入数据库或日志。
+
+                  {newSshAuthType === 'password' ? (
+                    <div>
+                      <label className="mb-1 block text-[11px] text-slate-500 dark:text-slate-400">SSH 登录密码 *</label>
+                      <input
+                        type="password"
+                        value={newSshPass}
+                        onChange={(e) => setNewSshPass(e.target.value)}
+                        placeholder="输入 root 或 sudo 用户密码（仅本次使用，绝不保存）"
+                        className="w-full rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 font-mono text-xs text-slate-900 outline-none focus:border-emerald-500 dark:border-slate-700 dark:bg-slate-900 dark:text-white"
+                      />
+                    </div>
+                  ) : (
+                    <div className="space-y-2">
+                      <div className="flex flex-wrap items-center justify-between gap-2">
+                        <label className="text-[11px] text-slate-500 dark:text-slate-400">
+                          SSH 私钥文件（支持 .pem / .key / id_rsa / id_ed25519）*
+                        </label>
+                        <div className="flex items-center gap-1.5">
+                          <label className="inline-flex cursor-pointer items-center gap-1 rounded-md border border-emerald-500/40 bg-emerald-500/10 px-2 py-1 text-[11px] font-medium text-emerald-700 hover:bg-emerald-500/20 dark:text-emerald-300">
+                            <Upload className="h-3 w-3" />
+                            选择密钥文件
+                            <input
+                              type="file"
+                              className="hidden"
+                              onChange={(e) => {
+                                const file = e.target.files?.[0];
+                                readPrivateKeyFile(
+                                  file,
+                                  (content, name) => {
+                                    setNewSshKey(content);
+                                    setNewSshKeyFileName(name);
+                                    setCreateError(null);
+                                  },
+                                  (msg) => setCreateError(msg),
+                                );
+                                e.target.value = '';
+                              }}
+                            />
+                          </label>
+                          {newSshKeyFileName && (
+                            <span className="inline-flex items-center gap-1 rounded bg-slate-200/80 px-1.5 py-0.5 font-mono text-[10px] text-slate-700 dark:bg-slate-800 dark:text-slate-200">
+                              <KeyRound className="h-2.5 w-2.5 text-emerald-500" />
+                              {newSshKeyFileName}
+                              <button
+                                type="button"
+                                onClick={() => {
+                                  setNewSshKey('');
+                                  setNewSshKeyFileName('');
+                                }}
+                                className="text-slate-400 hover:text-rose-500"
+                              >
+                                <X className="h-2.5 w-2.5" />
+                              </button>
+                            </span>
+                          )}
+                        </div>
+                      </div>
+                      <textarea
+                        rows={2}
+                        value={newSshKey}
+                        onChange={(e) => {
+                          setNewSshKey(e.target.value);
+                          setNewSshKeyFileName('');
+                        }}
+                        placeholder="点击上方「选择密钥文件」上传，或直接粘贴 -----BEGIN OPENSSH PRIVATE KEY----- ..."
+                        className="w-full rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 font-mono text-[11px] text-slate-900 outline-none focus:border-emerald-500 dark:border-slate-700 dark:bg-slate-900 dark:text-white"
+                      />
+                      <input
+                        type="password"
+                        value={newSshPassphrase}
+                        onChange={(e) => setNewSshPassphrase(e.target.value)}
+                        placeholder="私钥口令 Passphrase（如密钥未加密请留空）"
+                        className="w-full rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 font-mono text-[11px] text-slate-900 outline-none focus:border-emerald-500 dark:border-slate-700 dark:bg-slate-900 dark:text-white"
+                      />
+                    </div>
+                  )}
+                  <p className="text-[11px] text-slate-500 dark:text-slate-400">
+                    安全说明：SSH 密码 / 密钥文件仅在服务端内存中用于本次一次性远程安装 Agent（默认仅监控模式），绝不写入数据库或日志。
                   </p>
                 </div>
               )}
@@ -1365,6 +1601,36 @@ export const NodesPage: React.FC<NodesPageProps> = ({
                   />
                 </div>
                 <div>
+                  <label className="mb-1 block text-slate-500 dark:text-slate-400">认证方式</label>
+                  <div className="grid grid-cols-2 gap-1 rounded-lg border border-slate-300 bg-slate-100 p-0.5 dark:border-slate-700 dark:bg-slate-900">
+                    <button
+                      type="button"
+                      onClick={() => setSshAuthType('password')}
+                      className={`rounded-md py-1.5 text-xs font-medium transition ${
+                        sshAuthType === 'password'
+                          ? 'bg-emerald-600 text-white shadow-sm'
+                          : 'text-slate-600 hover:text-slate-900 dark:text-slate-400 dark:hover:text-white'
+                      }`}
+                    >
+                      密码登录
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setSshAuthType('key')}
+                      className={`rounded-md py-1.5 text-xs font-medium transition ${
+                        sshAuthType === 'key'
+                          ? 'bg-emerald-600 text-white shadow-sm'
+                          : 'text-slate-600 hover:text-slate-900 dark:text-slate-400 dark:hover:text-white'
+                      }`}
+                    >
+                      密钥文件 / 私钥
+                    </button>
+                  </div>
+                </div>
+              </div>
+
+              {sshAuthType === 'password' ? (
+                <div>
                   <label className="mb-1 block text-slate-500 dark:text-slate-400">SSH 登录密码（仅本次使用不保存）</label>
                   <input
                     type="password"
@@ -1374,17 +1640,71 @@ export const NodesPage: React.FC<NodesPageProps> = ({
                     className="w-full rounded-lg border border-slate-300 bg-white px-3 py-2 font-mono text-slate-900 outline-none focus:border-emerald-500 dark:border-slate-700 dark:bg-slate-900 dark:text-white"
                   />
                 </div>
-              </div>
-              <div>
-                <label className="mb-1 block text-slate-500 dark:text-slate-400">或粘贴 SSH 私钥（可选，优先于密码）</label>
-                <textarea
-                  rows={2}
-                  value={sshKeyInput}
-                  onChange={(e) => setSshKeyInput(e.target.value)}
-                  placeholder="-----BEGIN OPENSSH PRIVATE KEY-----（留空则使用上方密码）"
-                  className="w-full rounded-lg border border-slate-300 bg-white px-3 py-2 font-mono text-[11px] text-slate-900 outline-none focus:border-emerald-500 dark:border-slate-700 dark:bg-slate-900 dark:text-white"
-                />
-              </div>
+              ) : (
+                <div className="space-y-2">
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <label className="text-slate-500 dark:text-slate-400">
+                      上传密钥文件（.pem / .key / id_rsa / id_ed25519）或粘贴私钥
+                    </label>
+                    <div className="flex items-center gap-1.5">
+                      <label className="inline-flex cursor-pointer items-center gap-1 rounded-md border border-emerald-500/40 bg-emerald-500/10 px-2.5 py-1 text-[11px] font-medium text-emerald-700 hover:bg-emerald-500/20 dark:text-emerald-300">
+                        <Upload className="h-3 w-3" />
+                        选择密钥文件
+                        <input
+                          type="file"
+                          className="hidden"
+                          onChange={(e) => {
+                            const file = e.target.files?.[0];
+                            readPrivateKeyFile(
+                              file,
+                              (content, name) => {
+                                setSshKeyInput(content);
+                                setSshKeyFileName(name);
+                                setSshResult(null);
+                              },
+                              (msg) => setSshResult({ ok: false, text: msg }),
+                            );
+                            e.target.value = '';
+                          }}
+                        />
+                      </label>
+                      {sshKeyFileName && (
+                        <span className="inline-flex items-center gap-1 rounded bg-slate-200/80 px-2 py-0.5 font-mono text-[11px] text-slate-700 dark:bg-slate-800 dark:text-slate-200">
+                          <KeyRound className="h-3 w-3 text-emerald-500" />
+                          {sshKeyFileName}
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setSshKeyInput('');
+                              setSshKeyFileName('');
+                            }}
+                            className="text-slate-400 hover:text-rose-500"
+                          >
+                            <X className="h-3 w-3" />
+                          </button>
+                        </span>
+                      )}
+                    </div>
+                  </div>
+                  <textarea
+                    rows={3}
+                    value={sshKeyInput}
+                    onChange={(e) => {
+                      setSshKeyInput(e.target.value);
+                      setSshKeyFileName('');
+                    }}
+                    placeholder="-----BEGIN OPENSSH PRIVATE KEY-----（可直接点击上方选择本地私钥文件，或在此粘贴）"
+                    className="w-full rounded-lg border border-slate-300 bg-white px-3 py-2 font-mono text-[11px] text-slate-900 outline-none focus:border-emerald-500 dark:border-slate-700 dark:bg-slate-900 dark:text-white"
+                  />
+                  <input
+                    type="password"
+                    value={sshPassphraseInput}
+                    onChange={(e) => setSshPassphraseInput(e.target.value)}
+                    placeholder="私钥口令 Passphrase（可选，未加密私钥留空）"
+                    className="w-full rounded-lg border border-slate-300 bg-white px-3 py-2 font-mono text-xs text-slate-900 outline-none focus:border-emerald-500 dark:border-slate-700 dark:bg-slate-900 dark:text-white"
+                  />
+                </div>
+              )}
 
               {sshResult && (
                 <div
@@ -1424,11 +1744,11 @@ export const NodesPage: React.FC<NodesPageProps> = ({
         </div>
       )}
 
-      {/* Interactive Web Virtual Terminal Modal (Encrypted WSS via Agent) */}
+      {/* Interactive Web Virtual Terminal Modal (Agent WSS or Direct SSH Password/KeyFile) */}
       {terminalNode && (
         <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/70 p-4 backdrop-blur-sm">
-          <div className="flex h-[82vh] w-full max-w-4xl flex-col overflow-hidden rounded-[12px] border border-slate-700/80 bg-[#0a0f1c] text-slate-100 shadow-2xl">
-            <div className="flex items-center justify-between border-b border-slate-800 bg-[#0f172a] px-4 py-2.5">
+          <div className="flex h-[84vh] w-full max-w-4xl flex-col overflow-hidden rounded-[12px] border border-slate-700/80 bg-[#0a0f1c] text-slate-100 shadow-2xl">
+            <div className="flex flex-wrap items-center justify-between gap-2 border-b border-slate-800 bg-[#0f172a] px-4 py-2.5">
               <div className="flex items-center gap-2.5">
                 <div className="flex items-center gap-1.5">
                   <span className="h-2.5 w-2.5 rounded-full bg-rose-500/80" />
@@ -1439,18 +1759,183 @@ export const NodesPage: React.FC<NodesPageProps> = ({
                 <span className="font-mono text-xs font-semibold text-white">
                   {terminalNode.name} ({terminalNode.hostname || terminalNode.publicIp})
                 </span>
-                <span className="rounded bg-cyan-500/15 px-1.5 py-0.5 font-mono text-[10px] text-cyan-300">
-                  WSS 加密虚拟终端 · 免密直连
-                </span>
               </div>
-              <button
-                type="button"
-                onClick={() => setTerminalNode(null)}
-                className="text-slate-400 hover:text-white"
-              >
-                <X className="h-4 w-4" />
-              </button>
+              <div className="flex items-center gap-2">
+                <div className="inline-flex rounded-lg border border-slate-700 bg-slate-900 p-0.5 text-[11px]">
+                  <button
+                    type="button"
+                    onClick={() => setTermMode('agent')}
+                    className={`rounded-md px-2.5 py-1 font-medium transition ${
+                      termMode === 'agent'
+                        ? 'bg-cyan-500/20 text-cyan-300'
+                        : 'text-slate-400 hover:text-slate-200'
+                    }`}
+                  >
+                    Agent WSS 免密
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setTermMode('ssh');
+                      setTermSshPanelOpen(true);
+                    }}
+                    className={`rounded-md px-2.5 py-1 font-medium transition ${
+                      termMode === 'ssh'
+                        ? 'bg-emerald-500/20 text-emerald-300'
+                        : 'text-slate-400 hover:text-slate-200'
+                    }`}
+                  >
+                    SSH 直连（密码 / 密钥文件）
+                  </button>
+                </div>
+                {termMode === 'ssh' && (
+                  <button
+                    type="button"
+                    onClick={() => setTermSshPanelOpen((v) => !v)}
+                    className="rounded border border-slate-700 bg-slate-900 px-2 py-1 text-[11px] text-slate-300 hover:border-emerald-500/50 hover:text-emerald-300"
+                  >
+                    {termSshPanelOpen ? '收起凭据' : 'SSH 凭据'}
+                  </button>
+                )}
+                <button
+                  type="button"
+                  onClick={() => {
+                    setTermSshPass('');
+                    setTermSshKey('');
+                    setTermSshKeyFileName('');
+                    setTermSshPassphrase('');
+                    setTerminalNode(null);
+                  }}
+                  className="text-slate-400 hover:text-white"
+                >
+                  <X className="h-4 w-4" />
+                </button>
+              </div>
             </div>
+
+            {/* Direct SSH Auth Bar (Password or Key File + Passphrase, memory-only) */}
+            {termMode === 'ssh' && termSshPanelOpen && (
+              <div className="space-y-2 border-b border-slate-800 bg-[#0d1629] px-4 py-3 text-[11px]">
+                <div className="grid grid-cols-2 gap-2 sm:grid-cols-4">
+                  <div>
+                    <label className="mb-1 block text-slate-400">SSH 主机</label>
+                    <input
+                      value={termSshHost}
+                      onChange={(e) => setTermSshHost(e.target.value)}
+                      placeholder={terminalNode.publicIp}
+                      className="w-full rounded border border-slate-700 bg-slate-950 px-2 py-1 font-mono text-white outline-none focus:border-emerald-500"
+                    />
+                  </div>
+                  <div>
+                    <label className="mb-1 block text-slate-400">端口</label>
+                    <input
+                      value={termSshPort}
+                      onChange={(e) => setTermSshPort(e.target.value)}
+                      placeholder="22"
+                      className="w-full rounded border border-slate-700 bg-slate-950 px-2 py-1 font-mono text-white outline-none focus:border-emerald-500"
+                    />
+                  </div>
+                  <div>
+                    <label className="mb-1 block text-slate-400">账号</label>
+                    <input
+                      value={termSshUser}
+                      onChange={(e) => setTermSshUser(e.target.value)}
+                      placeholder="root"
+                      className="w-full rounded border border-slate-700 bg-slate-950 px-2 py-1 font-mono text-white outline-none focus:border-emerald-500"
+                    />
+                  </div>
+                  <div>
+                    <label className="mb-1 block text-slate-400">认证方式</label>
+                    <div className="grid grid-cols-2 gap-1 rounded border border-slate-700 bg-slate-950 p-0.5">
+                      <button
+                        type="button"
+                        onClick={() => setTermSshAuthType('password')}
+                        className={`rounded py-0.5 font-medium ${
+                          termSshAuthType === 'password' ? 'bg-emerald-600 text-white' : 'text-slate-400 hover:text-white'
+                        }`}
+                      >
+                        密码
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => setTermSshAuthType('key')}
+                        className={`rounded py-0.5 font-medium ${
+                          termSshAuthType === 'key' ? 'bg-emerald-600 text-white' : 'text-slate-400 hover:text-white'
+                        }`}
+                      >
+                        密钥文件
+                      </button>
+                    </div>
+                  </div>
+                </div>
+
+                {termSshAuthType === 'password' ? (
+                  <div className="flex flex-wrap items-center gap-2">
+                    <input
+                      type="password"
+                      value={termSshPass}
+                      onChange={(e) => setTermSshPass(e.target.value)}
+                      placeholder="输入 SSH 登录密码（仅保留在当前弹窗内存，关闭即销毁，绝不落库）"
+                      className="min-w-[240px] flex-1 rounded border border-slate-700 bg-slate-950 px-2.5 py-1.5 font-mono text-white outline-none focus:border-emerald-500"
+                    />
+                  </div>
+                ) : (
+                  <div className="space-y-1.5">
+                    <div className="flex flex-wrap items-center gap-2">
+                      <label className="inline-flex cursor-pointer items-center gap-1 rounded border border-emerald-500/40 bg-emerald-500/15 px-2.5 py-1 font-medium text-emerald-300 hover:bg-emerald-500/25">
+                        <Upload className="h-3 w-3" />
+                        选择本地密钥文件 (.pem / .key / id_ed25519 / id_rsa)
+                        <input
+                          type="file"
+                          className="hidden"
+                          onChange={(e) => {
+                            const file = e.target.files?.[0];
+                            readPrivateKeyFile(file, (content, name) => {
+                              setTermSshKey(content);
+                              setTermSshKeyFileName(name);
+                            });
+                            e.target.value = '';
+                          }}
+                        />
+                      </label>
+                      {termSshKeyFileName && (
+                        <span className="inline-flex items-center gap-1 rounded bg-slate-800 px-2 py-0.5 font-mono text-emerald-300">
+                          <KeyRound className="h-3 w-3" />
+                          {termSshKeyFileName}
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setTermSshKey('');
+                              setTermSshKeyFileName('');
+                            }}
+                            className="text-slate-400 hover:text-rose-400"
+                          >
+                            <X className="h-3 w-3" />
+                          </button>
+                        </span>
+                      )}
+                      <input
+                        type="password"
+                        value={termSshPassphrase}
+                        onChange={(e) => setTermSshPassphrase(e.target.value)}
+                        placeholder="私钥口令 Passphrase（未加密留空）"
+                        className="min-w-[180px] flex-1 rounded border border-slate-700 bg-slate-950 px-2 py-1 font-mono text-white outline-none focus:border-emerald-500"
+                      />
+                    </div>
+                    <textarea
+                      rows={2}
+                      value={termSshKey}
+                      onChange={(e) => {
+                        setTermSshKey(e.target.value);
+                        setTermSshKeyFileName('');
+                      }}
+                      placeholder="也可直接粘贴 -----BEGIN OPENSSH PRIVATE KEY----- ..."
+                      className="w-full rounded border border-slate-700 bg-slate-950 px-2.5 py-1 font-mono text-[11px] text-slate-200 outline-none focus:border-emerald-500"
+                    />
+                  </div>
+                )}
+              </div>
+            )}
 
             {/* Quick Ops Command Shortcuts */}
             <div className="flex flex-wrap items-center gap-1.5 border-b border-slate-800/80 bg-[#0c1324] px-4 py-2 text-[11px]">
@@ -1485,7 +1970,17 @@ export const NodesPage: React.FC<NodesPageProps> = ({
             <div className="flex-1 overflow-y-auto p-4 font-mono text-xs leading-relaxed">
               {termLines.length === 0 && (
                 <div className="text-slate-500">
-                  已通过 AegisOps Agent 加密 WSS 通道连接至 {terminalNode.hostname || terminalNode.publicIp}。
+                  {termMode === 'agent' ? (
+                    <>
+                      已通过 AegisOps Agent 加密 WSS 通道连接至 {terminalNode.hostname || terminalNode.publicIp}（免密直连）。
+                      <br />
+                      如节点离线或尚未升级 Agent，可点击右上角切换为「SSH 直连（密码 / 密钥文件）」。
+                    </>
+                  ) : (
+                    <>
+                      当前为 SSH 直连模式：请在上方填写密码或上传本地密钥文件（.pem / .key / id_ed25519 / id_rsa），凭据仅内存使用、关闭即销毁。
+                    </>
+                  )}
                   <br />
                   输入任意 Linux 命令按回车执行（支持上下方向键翻阅历史命令，所有操作自动写入安全审计日志）。
                 </div>
@@ -1509,12 +2004,28 @@ export const NodesPage: React.FC<NodesPageProps> = ({
                     <pre className="mt-1 whitespace-pre-wrap break-all text-slate-300">{line.output}</pre>
                   )}
                   {line.error && (
-                    <div className="mt-1 text-rose-400">{line.error}</div>
+                    <div className="mt-1 flex flex-wrap items-center gap-2 text-rose-400">
+                      <span>{line.error}</span>
+                      {termMode === 'agent' && (
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setTermMode('ssh');
+                            setTermSshPanelOpen(true);
+                          }}
+                          className="rounded border border-emerald-500/40 bg-emerald-500/10 px-2 py-0.5 font-sans text-[11px] text-emerald-300 hover:bg-emerald-500/20"
+                        >
+                          改用 SSH 密码 / 密钥文件直连
+                        </button>
+                      )}
+                    </div>
                   )}
                 </div>
               ))}
               {termRunning && (
-                <div className="animate-pulse text-cyan-400">正在目标节点执行命令...</div>
+                <div className="animate-pulse text-cyan-400">
+                  正在通过 {termMode === 'ssh' ? 'SSH 直连' : 'Agent WSS'} 执行命令...
+                </div>
               )}
             </div>
 
@@ -1527,7 +2038,9 @@ export const NodesPage: React.FC<NodesPageProps> = ({
               className="flex items-center gap-2 border-t border-slate-800 bg-[#0f172a] px-4 py-2.5 font-mono text-xs"
             >
               <span className="shrink-0 text-emerald-400">
-                root@{terminalNode.hostname || terminalNode.name}:{termCwd}#
+                {termMode === 'ssh' ? termSshUser.trim() || 'root' : 'root'}@
+                {termMode === 'ssh' ? termSshHost.trim() || terminalNode.publicIp : terminalNode.hostname || terminalNode.name}:
+                {termCwd}#
               </span>
               <input
                 value={termInput}

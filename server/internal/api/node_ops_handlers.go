@@ -1,6 +1,7 @@
 package api
 
 import (
+	"bytes"
 	"encoding/json"
 	"fmt"
 	"net/http"
@@ -13,6 +14,7 @@ import (
 	"ops-monitor/server/internal/model"
 
 	"github.com/gin-gonic/gin"
+	"golang.org/x/crypto/ssh"
 )
 
 type nginxGateReply struct {
@@ -153,11 +155,128 @@ func (s *Server) handleExecNodeTerminal(c *gin.Context) {
 	}
 
 	var req struct {
-		Command string `json:"command" binding:"required"`
-		Cwd     string `json:"cwd"`
+		Command       string `json:"command" binding:"required"`
+		Cwd           string `json:"cwd"`
+		Mode          string `json:"mode"` // "agent" (default) | "ssh"
+		SSHHost       string `json:"ssh_host"`
+		SSHPort       int    `json:"ssh_port"`
+		SSHUser       string `json:"ssh_user"`
+		SSHPassword   string `json:"ssh_password"`
+		SSHPrivateKey string `json:"ssh_private_key"`
+		SSHPassphrase string `json:"ssh_passphrase"`
 	}
 	if err := c.ShouldBindJSON(&req); err != nil || strings.TrimSpace(req.Command) == "" {
 		c.JSON(http.StatusBadRequest, gin.H{"ok": false, "error": "请输入要执行的命令"})
+		return
+	}
+
+	if strings.EqualFold(strings.TrimSpace(req.Mode), "ssh") {
+		client, sshUser, addr, err := dialNodeSSH(&node, sshDialParams{
+			Host:       req.SSHHost,
+			Port:       req.SSHPort,
+			User:       req.SSHUser,
+			Password:   req.SSHPassword,
+			PrivateKey: req.SSHPrivateKey,
+			Passphrase: req.SSHPassphrase,
+		})
+		if err != nil {
+			status := http.StatusBadGateway
+			if addr == "" {
+				status = http.StatusBadRequest
+			}
+			c.JSON(status, gin.H{"ok": false, "error": err.Error()})
+			return
+		}
+		defer client.Close()
+
+		session, err := client.NewSession()
+		if err != nil {
+			c.JSON(http.StatusBadGateway, gin.H{"ok": false, "error": "创建 SSH 会话失败: " + err.Error()})
+			return
+		}
+		defer session.Close()
+
+		cwd := strings.TrimSpace(req.Cwd)
+		if cwd == "" {
+			cwd = "/root"
+		}
+		escapedCwd := strings.ReplaceAll(cwd, "'", "'\"'\"'")
+		wrapped := fmt.Sprintf(
+			"cd '%s' 2>/dev/null || true\n%s\n__aegisops_ec=$?\nprintf '\\n__AEGISOPS_CWD__:%%s\\n' \"$PWD\"\nexit $__aegisops_ec\n",
+			escapedCwd, req.Command,
+		)
+
+		var outBuf bytes.Buffer
+		session.Stdout = &outBuf
+		session.Stderr = &outBuf
+
+		done := make(chan error, 1)
+		go func() {
+			done <- session.Run(wrapped)
+		}()
+
+		var runErr error
+		select {
+		case runErr = <-done:
+		case <-time.After(30 * time.Second):
+			_ = session.Signal(ssh.SIGKILL)
+			runErr = fmt.Errorf("命令执行超时（30秒）")
+		}
+
+		exitCode := 0
+		if runErr != nil {
+			if ee, ok := runErr.(*ssh.ExitError); ok {
+				exitCode = ee.ExitStatus()
+			} else {
+				exitCode = 1
+			}
+		}
+
+		rawOut := outBuf.String()
+		newCwd := cwd
+		if idx := strings.LastIndex(rawOut, "\n__AEGISOPS_CWD__:"); idx >= 0 {
+			tail := strings.TrimSpace(rawOut[idx+len("\n__AEGISOPS_CWD__:"):])
+			if nl := strings.IndexByte(tail, '\n'); nl >= 0 {
+				tail = strings.TrimSpace(tail[:nl])
+			}
+			if tail != "" {
+				newCwd = tail
+			}
+			rawOut = rawOut[:idx]
+		}
+		if len(rawOut) > 32768 {
+			rawOut = rawOut[len(rawOut)-32768:]
+		}
+		if runErr != nil && exitCode == 1 && strings.Contains(runErr.Error(), "超时") {
+			if rawOut != "" {
+				rawOut += "\n"
+			}
+			rawOut += runErr.Error()
+		}
+
+		cmdSummary := strings.TrimSpace(req.Command)
+		if len(cmdSummary) > 120 {
+			cmdSummary = cmdSummary[:120] + "..."
+		}
+		authKind := "密码"
+		if strings.TrimSpace(req.SSHPrivateKey) != "" {
+			authKind = "密钥文件"
+		}
+		s.db.Create(&model.AuditLog{
+			Actor:    user.Username,
+			Action:   "node_terminal_ssh_exec",
+			Target:   node.Name,
+			ClientIP: s.clientIP(c),
+			Detail:   fmt.Sprintf("通过 SSH 直连（%s@%s，%s，exit=%d）执行命令: %s", sshUser, addr, authKind, exitCode, cmdSummary),
+		})
+
+		c.JSON(http.StatusOK, gin.H{
+			"ok":        true,
+			"output":    rawOut,
+			"cwd":       newCwd,
+			"exit_code": exitCode,
+			"channel":   "ssh",
+		})
 		return
 	}
 

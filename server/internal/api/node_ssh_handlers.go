@@ -109,6 +109,87 @@ func (s *Server) centerCertIsSelfSigned() (bool, []byte) {
 	return cert.Subject.String() == cert.Issuer.String(), raw
 }
 
+type sshDialParams struct {
+	Host       string
+	Port       int
+	User       string
+	Password   string
+	PrivateKey string
+	Passphrase string
+}
+
+func dialNodeSSH(node *model.Node, p sshDialParams) (*ssh.Client, string, string, error) {
+	host := strings.TrimSpace(p.Host)
+	if host == "" && node != nil {
+		host = strings.TrimSpace(node.PublicIP)
+	}
+	if host == "" {
+		return nil, "", "", fmt.Errorf("请填写目标服务器 SSH IP 或域名")
+	}
+	port := p.Port
+	if port <= 0 || port > 65535 {
+		if node != nil && node.SSHPort > 0 {
+			port = node.SSHPort
+		} else {
+			port = 22
+		}
+	}
+	sshUser := strings.TrimSpace(p.User)
+	if sshUser == "" {
+		sshUser = "root"
+	}
+
+	var authMethods []ssh.AuthMethod
+	if keyPEM := strings.TrimSpace(p.PrivateKey); keyPEM != "" {
+		var (
+			signer ssh.Signer
+			err    error
+		)
+		if p.Passphrase != "" {
+			signer, err = ssh.ParsePrivateKeyWithPassphrase([]byte(keyPEM), []byte(p.Passphrase))
+		} else {
+			signer, err = ssh.ParsePrivateKey([]byte(keyPEM))
+		}
+		if err != nil {
+			if _, isMissing := err.(*ssh.PassphraseMissingError); isMissing {
+				return nil, "", "", fmt.Errorf("该 SSH 密钥文件已加密，请填写私钥口令（Passphrase）")
+			}
+			return nil, "", "", fmt.Errorf("SSH 私钥解析失败，请确认密钥文件内容和口令正确: %v", err)
+		}
+		authMethods = append(authMethods, ssh.PublicKeys(signer))
+	}
+	if p.Password != "" {
+		pw := p.Password
+		authMethods = append(authMethods,
+			ssh.Password(pw),
+			ssh.KeyboardInteractive(func(_, _ string, questions []string, _ []bool) ([]string, error) {
+				ans := make([]string, len(questions))
+				for i := range questions {
+					ans[i] = pw
+				}
+				return ans, nil
+			}),
+		)
+	}
+	if len(authMethods) == 0 {
+		return nil, "", "", fmt.Errorf("请填写 SSH 登录密码或上传/粘贴 SSH 密钥文件（仅用于本次执行，绝不落库保存）")
+	}
+
+	sshCfg := &ssh.ClientConfig{
+		User:            sshUser,
+		Auth:            authMethods,
+		HostKeyCallback: ssh.InsecureIgnoreHostKey(), // Explicit user-initiated remote operation
+		Timeout:         12 * time.Second,
+	}
+
+	addr := net.JoinHostPort(host, strconv.Itoa(port))
+	client, err := ssh.Dial("tcp", addr, sshCfg)
+	if err != nil {
+		return nil, sshUser, addr, fmt.Errorf("SSH 连接 %s@%s 失败: %v", sshUser, addr, err)
+	}
+	return client, sshUser, addr, nil
+}
+
 func (s *Server) handleSSHInstallNodeAgent(c *gin.Context) {
 	user := c.MustGet("user").(*model.User)
 	id, _ := strconv.Atoi(c.Param("id"))
@@ -124,71 +205,27 @@ func (s *Server) handleSSHInstallNodeAgent(c *gin.Context) {
 		SSHUser       string `json:"ssh_user"`
 		SSHPassword   string `json:"ssh_password"`
 		SSHPrivateKey string `json:"ssh_private_key"`
+		SSHPassphrase string `json:"ssh_passphrase"`
 	}
 	if err := c.ShouldBindJSON(&req); err != nil {
 		c.JSON(http.StatusBadRequest, gin.H{"ok": false, "error": "请求参数无效"})
 		return
 	}
 
-	host := strings.TrimSpace(req.SSHHost)
-	if host == "" {
-		host = strings.TrimSpace(node.PublicIP)
-	}
-	if host == "" {
-		c.JSON(http.StatusBadRequest, gin.H{"ok": false, "error": "请填写目标服务器 SSH IP 或域名"})
-		return
-	}
-	port := req.SSHPort
-	if port <= 0 || port > 65535 {
-		if node.SSHPort > 0 {
-			port = node.SSHPort
-		} else {
-			port = 22
-		}
-	}
-	sshUser := strings.TrimSpace(req.SSHUser)
-	if sshUser == "" {
-		sshUser = "root"
-	}
-
-	var authMethods []ssh.AuthMethod
-	if keyPEM := strings.TrimSpace(req.SSHPrivateKey); keyPEM != "" {
-		signer, err := ssh.ParsePrivateKey([]byte(keyPEM))
-		if err != nil {
-			c.JSON(http.StatusBadRequest, gin.H{"ok": false, "error": "SSH 私钥解析失败，请确认私钥格式正确且未加密: " + err.Error()})
-			return
-		}
-		authMethods = append(authMethods, ssh.PublicKeys(signer))
-	}
-	if req.SSHPassword != "" {
-		pw := req.SSHPassword
-		authMethods = append(authMethods,
-			ssh.Password(pw),
-			ssh.KeyboardInteractive(func(_, _ string, questions []string, _ []bool) ([]string, error) {
-				ans := make([]string, len(questions))
-				for i := range questions {
-					ans[i] = pw
-				}
-				return ans, nil
-			}),
-		)
-	}
-	if len(authMethods) == 0 {
-		c.JSON(http.StatusBadRequest, gin.H{"ok": false, "error": "请填写 SSH 登录密码或私钥（仅用于本次一次性远程安装，绝不落库保存）"})
-		return
-	}
-
-	sshCfg := &ssh.ClientConfig{
-		User:            sshUser,
-		Auth:            authMethods,
-		HostKeyCallback: ssh.InsecureIgnoreHostKey(), // Explicit user-initiated one-shot onboarding
-		Timeout:         12 * time.Second,
-	}
-
-	addr := net.JoinHostPort(host, strconv.Itoa(port))
-	client, err := ssh.Dial("tcp", addr, sshCfg)
+	client, sshUser, addr, err := dialNodeSSH(&node, sshDialParams{
+		Host:       req.SSHHost,
+		Port:       req.SSHPort,
+		User:       req.SSHUser,
+		Password:   req.SSHPassword,
+		PrivateKey: req.SSHPrivateKey,
+		Passphrase: req.SSHPassphrase,
+	})
 	if err != nil {
-		c.JSON(http.StatusBadGateway, gin.H{"ok": false, "error": fmt.Sprintf("SSH 连接 %s@%s 失败: %v", sshUser, addr, err)})
+		status := http.StatusBadGateway
+		if addr == "" {
+			status = http.StatusBadRequest
+		}
+		c.JSON(status, gin.H{"ok": false, "error": err.Error()})
 		return
 	}
 	defer client.Close()

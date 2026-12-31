@@ -503,6 +503,7 @@ export async function sshInstallNodeAgent(
     ssh_user?: string;
     ssh_password?: string;
     ssh_private_key?: string;
+    ssh_passphrase?: string;
   },
 ): Promise<{ ok: boolean; message?: string; output?: string; error?: string }> {
   return apiFetch(`/api/nodes/${nodeId}/ssh-install`, {
@@ -523,8 +524,18 @@ export async function toggleNodeNginxGate(
 
 export async function execNodeTerminal(
   nodeId: number,
-  payload: { command: string; cwd?: string },
-): Promise<{ ok: boolean; output: string; cwd: string; exit_code: number; error?: string }> {
+  payload: {
+    command: string;
+    cwd?: string;
+    mode?: 'agent' | 'ssh';
+    ssh_host?: string;
+    ssh_port?: number;
+    ssh_user?: string;
+    ssh_password?: string;
+    ssh_private_key?: string;
+    ssh_passphrase?: string;
+  },
+): Promise<{ ok: boolean; output: string; cwd: string; exit_code: number; channel?: string; error?: string }> {
   return apiFetch(`/api/nodes/${nodeId}/terminal/exec`, {
     method: 'POST',
     body: JSON.stringify(payload),
