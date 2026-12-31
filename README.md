@@ -1,10 +1,20 @@
-# AegisOps 海滩云卫 · 多云零信任运维与安全监控大盘
+<p align="center">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="./web/public/prism-dark.svg">
+    <source media="(prefers-color-scheme: light)" srcset="./web/public/prism.svg">
+    <img alt="AegisOps 海滩云卫 Logo" src="./web/public/prism.svg" width="84" height="84">
+  </picture>
+</p>
 
-[![License: GPL-3.0-only](https://img.shields.io/badge/License-GPL--3.0--only-blue.svg)](./LICENSE)
-![Go 1.22+](https://img.shields.io/badge/Go-1.22%2B-00ADD8?logo=go&logoColor=white)
-![React 18 + TypeScript](https://img.shields.io/badge/Frontend-React%2018%20%2B%20TypeScript-61DAFB?logo=react&logoColor=black)
-![Databases](https://img.shields.io/badge/DB-SQLite%20%7C%20PostgreSQL%20%7C%20MySQL-4479A1)
-![Repo Status](https://img.shields.io/badge/Repository-Public-10b981)
+<h1 align="center">AegisOps 海滩云卫 · 多云零信任运维与安全监控大盘</h1>
+
+<p align="center">
+  <a href="./LICENSE"><img src="https://img.shields.io/badge/License-GPL--3.0--only-blue.svg" alt="License: GPL-3.0-only"></a>
+  <img src="https://img.shields.io/badge/Go-1.22%2B-00ADD8?logo=go&logoColor=white" alt="Go 1.22+">
+  <img src="https://img.shields.io/badge/Frontend-React%2018%20%2B%20TypeScript-61DAFB?logo=react&logoColor=black" alt="React 18 + TypeScript">
+  <img src="https://img.shields.io/badge/DB-SQLite%20%7C%20PostgreSQL%20%7C%20MySQL-4479A1" alt="Databases">
+  <img src="https://img.shields.io/badge/Repository-Public-10b981" alt="Repo Status">
+</p>
 
 > 面向中小团队与独立开发者的多云服务器安全运维控制台：专为协助抵御 AI 自动化暴力破解、降低勒索删改备份风险与治理多云资产失管而设计（在遵守最小权限与云端版本控制/WORM 等前提下提供分层防护）。
 
