@@ -495,6 +495,44 @@ export async function deleteNodeById(nodeId: number) {
   });
 }
 
+export interface SelfHostStatusDTO {
+  center_ip: string;
+  center_host: string;
+  enrolled: boolean;
+  node_id: number;
+  node_name: string;
+  node_online: boolean;
+  can_direct_install: boolean;
+}
+
+export async function fetchSelfHostStatus(): Promise<SelfHostStatusDTO> {
+  return apiFetch<SelfHostStatusDTO>('/api/nodes/self-host');
+}
+
+export async function enrollSelfHost(payload?: {
+  name?: string;
+  provider?: string;
+  region?: string;
+  ssh_port?: number;
+}): Promise<{
+  ok: boolean;
+  installed: boolean;
+  created: boolean;
+  node_id: number;
+  center_ip: string;
+  center_host?: string;
+  message?: string;
+  error?: string;
+  output?: string;
+  install_cmd?: string;
+  expires_at?: string;
+}> {
+  return apiFetch('/api/nodes/enroll-self', {
+    method: 'POST',
+    body: JSON.stringify(payload || {}),
+  });
+}
+
 export async function sshInstallNodeAgent(
   nodeId: number,
   payload: {

@@ -140,6 +140,8 @@ func (s *Server) Router() *gin.Engine {
 		authGroup.GET("/overview", s.handleOverview)
 
 		authGroup.GET("/nodes", s.handleListNodes)
+		authGroup.GET("/nodes/self-host", s.handleGetSelfHostStatus)
+		authGroup.POST("/nodes/enroll-self", s.requireAdmin(), s.handleEnrollSelfHost)
 		authGroup.POST("/nodes", s.requireAdmin(), s.handleCreateNode)
 		authGroup.PUT("/nodes/:id", s.requireAdmin(), s.handleUpdateNode)
 		authGroup.POST("/nodes/:id/ssh-install", s.requireAdmin(), s.handleSSHInstallNodeAgent)

@@ -1368,6 +1368,7 @@ export default function App() {
                 isLiveMode={isLiveMode}
                 centerVersion={versionInfo?.current_version || 'v0.1.2'}
                 nodes={nodes}
+                onRefreshNodes={refreshLiveClusterData}
                 initialSelectedId={selectedNodeId}
                 onAddNode={handleAddNode}
                 onUpdateNode={async (nodeId, patch) => {

@@ -21,7 +21,7 @@ import {
 import type { EChartsCoreOption } from 'echarts/core';
 import { EChartBox } from '../components/EChartBox';
 import { WebSSHTerminalModal } from '../components/WebSSHTerminalModal';
-import { fetchNodeMetrics, NodeMetricPoint } from '../lib/apiClient';
+import { enrollSelfHost, fetchNodeMetrics, fetchSelfHostStatus, NodeMetricPoint, SelfHostStatusDTO } from '../lib/apiClient';
 import { CloudProvider, ServerNode, ThemeMode } from '../types';
 
 const CLOUD_PROVIDERS: CloudProvider[] = ['腾讯云', '阿里云', '华为云', '火山引擎', '百度智能云', '其他云'];
@@ -114,6 +114,7 @@ interface NodesPageProps {
   onRotateNodeToken?: (nodeId: number) => Promise<NodeActionResult>;
   onRevokeNodeToken?: (nodeId: number) => Promise<{ ok: boolean; error?: string }>;
   onUpdateProtectedPorts?: (nodeId: number, rules: ProtectedPortRule[]) => Promise<{ ok: boolean; error?: string }>;
+  onRefreshNodes?: () => Promise<void> | void;
 }
 
 export const NodesPage: React.FC<NodesPageProps> = ({
@@ -132,6 +133,7 @@ export const NodesPage: React.FC<NodesPageProps> = ({
   onRotateNodeToken,
   onRevokeNodeToken,
   onUpdateProtectedPorts,
+  onRefreshNodes,
 }) => {
   const [providerFilter, setProviderFilter] = useState<'全部' | CloudProvider>('全部');
   const [selectedId, setSelectedId] = useState<number>(initialSelectedId ?? nodes[0]?.id ?? 0);
@@ -163,6 +165,56 @@ export const NodesPage: React.FC<NodesPageProps> = ({
   const [newSshPassphrase, setNewSshPassphrase] = useState('');
   const [sshInstallOutput, setSshInstallOutput] = useState<string | null>(null);
   const [sshInstallSuccessMsg, setSshInstallSuccessMsg] = useState<string | null>(null);
+  const [selfHostStatus, setSelfHostStatus] = useState<SelfHostStatusDTO | null>(null);
+  const [enrollingSelf, setEnrollingSelf] = useState(false);
+
+  useEffect(() => {
+    if (!showAddModal || !isLiveMode) return;
+    let cancelled = false;
+    void fetchSelfHostStatus()
+      .then((st) => {
+        if (!cancelled) setSelfHostStatus(st);
+      })
+      .catch(() => {
+        if (!cancelled) setSelfHostStatus(null);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [showAddModal, isLiveMode]);
+
+  const handleEnrollSelf = async () => {
+    if (enrollingSelf || !isLiveMode) return;
+    setEnrollingSelf(true);
+    setCreateError(null);
+    setIssuedCmd(null);
+    setIssuedExpiresAt(null);
+    setSshInstallOutput(null);
+    setSshInstallSuccessMsg(null);
+    try {
+      const res = await enrollSelfHost();
+      if (onRefreshNodes) await onRefreshNodes();
+      if (res.installed) {
+        setSshInstallSuccessMsg(res.message || `已自动在中心端本机 (${res.center_ip}) 完成监控接入`);
+        setSshInstallOutput(res.output || null);
+        setSelfHostStatus((prev) => (prev ? { ...prev, enrolled: true, node_online: true, node_id: res.node_id } : prev));
+      } else {
+        setSshInstallSuccessMsg(res.message || `已登记中心端本机 (${res.center_ip})，请复制下方命令在本机执行`);
+        if (res.install_cmd) setIssuedCmd(res.install_cmd);
+        if (res.expires_at) setIssuedExpiresAt(res.expires_at);
+        if (res.output) setSshInstallOutput(res.output);
+        setSelfHostStatus((prev) => (prev ? { ...prev, enrolled: true, node_id: res.node_id } : prev));
+        if (res.center_ip) {
+          setNewName('中心主站');
+          setNewIp(res.center_ip);
+        }
+      }
+    } catch (err) {
+      setCreateError(err instanceof Error ? err.message : '一键纳管本机失败');
+    } finally {
+      setEnrollingSelf(false);
+    }
+  };
 
   // Edit Node Modal state
   const [editingNode, setEditingNode] = useState<ServerNode | null>(null);
@@ -1145,6 +1197,39 @@ export const NodesPage: React.FC<NodesPageProps> = ({
                 <X className="h-4 w-4" />
               </button>
             </div>
+
+            {/* Auto-detected Center Host One-Click Self-Enroll Banner */}
+            {isLiveMode && selfHostStatus && selfHostStatus.center_ip && (!selfHostStatus.enrolled || !selfHostStatus.node_online) && (
+              <div className="mt-3 flex flex-wrap items-center justify-between gap-2.5 rounded-xl border border-sky-500/35 bg-gradient-to-r from-sky-500/10 via-indigo-500/10 to-cyan-500/10 px-3.5 py-2.5">
+                <div className="min-w-0 flex-1">
+                  <div className="flex items-center gap-1.5 text-xs font-semibold text-sky-800 dark:text-cyan-200">
+                    <Server className="h-3.5 w-3.5 shrink-0" />
+                    <span>
+                      {selfHostStatus.enrolled
+                        ? `检测到中心端本机（${selfHostStatus.center_ip}）尚未上线监控`
+                        : `检测到中心端本机（${selfHostStatus.center_ip}）尚未纳入监控`}
+                    </span>
+                  </div>
+                  <p className="mt-0.5 text-[11px] text-slate-600 dark:text-slate-400">
+                    {selfHostStatus.can_direct_install
+                      ? '支持裸机免密直接安装监控组件（仅监控模式，零配置）。'
+                      : '点击后自动创建本机记录并生成专属安装指令，无需手动填写 IP 或表单。'}
+                  </p>
+                </div>
+                <button
+                  type="button"
+                  disabled={enrollingSelf}
+                  onClick={() => void handleEnrollSelf()}
+                  className="shrink-0 rounded-lg bg-sky-600 px-3 py-1.5 text-xs font-semibold text-white shadow-sm hover:bg-sky-500 disabled:opacity-50 dark:bg-cyan-500 dark:text-slate-950 dark:hover:bg-cyan-400"
+                >
+                  {enrollingSelf
+                    ? '正在纳管本机...'
+                    : selfHostStatus.enrolled
+                      ? '一键接入本机'
+                      : '一键纳管本机'}
+                </button>
+              </div>
+            )}
 
             <form onSubmit={handleCreate} className="mt-4 space-y-3">
               <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
