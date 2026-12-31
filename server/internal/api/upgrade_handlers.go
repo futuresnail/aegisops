@@ -95,7 +95,7 @@ func detectNodeArch(osInfo string) string {
 }
 
 func (s *Server) handleUpgradeOverview(c *gin.Context) {
-	centerVer := defaultStr(s.cfg.CenterVersion, "v0.1.2")
+	centerVer := defaultStr(s.cfg.CenterVersion, "v0.1.4")
 	var nodes []model.Node
 	s.db.Order("id asc").Find(&nodes)
 
@@ -165,7 +165,7 @@ func (s *Server) handleUpgradeNodes(c *gin.Context) {
 		return
 	}
 
-	targetVer := defaultStr(strings.TrimSpace(req.TargetVersion), defaultStr(s.cfg.CenterVersion, "v0.1.2"))
+	targetVer := defaultStr(strings.TrimSpace(req.TargetVersion), defaultStr(s.cfg.CenterVersion, "v0.1.4"))
 	hostedAmd64 := s.inspectHostedAgentArtifact("amd64")
 	hostedArm64 := s.inspectHostedAgentArtifact("arm64")
 

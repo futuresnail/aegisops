@@ -923,16 +923,22 @@ export const NodesPage: React.FC<NodesPageProps> = ({
                 onDoubleClick={() => {
                   if (onUpdateNode) openEditModal(node);
                 }}
-                className={`ops-card cursor-pointer rounded-[10px] p-4 transition-all ${
+                className={`ops-card relative cursor-pointer rounded-[10px] p-4 transition-all ${
                   isDragging
                     ? 'scale-[0.99] opacity-55 ring-2 ring-sky-400/50'
                     : isDragOver
                       ? 'ring-2 ring-sky-500 dark:ring-cyan-400'
                       : isSelected
-                        ? 'border-l-4 border-l-sky-500 ring-1 ring-sky-500/30 dark:border-l-cyan-400 dark:ring-cyan-500/30'
+                        ? 'ring-1 ring-sky-500/35 dark:ring-cyan-500/30'
                         : 'ops-card-hover'
                 }`}
               >
+                {isSelected && (
+                  <span
+                    aria-hidden="true"
+                    className="pointer-events-none absolute inset-y-0 left-0 w-1 rounded-l-[10px] bg-sky-500 dark:bg-cyan-400"
+                  />
+                )}
                 <div className="flex items-start justify-between gap-3">
                   <div className="flex min-w-0 items-start gap-2.5">
                     {onReorderNodes && (
@@ -1152,8 +1158,26 @@ export const NodesPage: React.FC<NodesPageProps> = ({
                 const savedOpenPorts = selectedNode.firewallOpenPorts || '80,443';
                 const savedMeshEnabled = Boolean(selectedNode.interNodeMesh);
                 const savedMeshPorts = (selectedNode.interNodeMeshPorts || '').trim();
+                const isVersionOlder = (cur: string, target: string) => {
+                  const parse = (v: string) =>
+                    v
+                      .replace(/^v/i, '')
+                      .split('.')
+                      .map((n) => parseInt(n, 10) || 0);
+                  const a = parse(cur);
+                  const b = parse(target);
+                  for (let i = 0; i < Math.max(a.length, b.length); i++) {
+                    const av = a[i] ?? 0;
+                    const bv = b[i] ?? 0;
+                    if (av !== bv) return av < bv;
+                  }
+                  return false;
+                };
                 const isOldAgent = Boolean(
-                  selectedNode.controlChannel === 'ws' && centerVersion && selectedNode.agentVersion && selectedNode.agentVersion !== centerVersion,
+                  selectedNode.controlChannel === 'ws' &&
+                    centerVersion &&
+                    selectedNode.agentVersion &&
+                    isVersionOlder(selectedNode.agentVersion, centerVersion),
                 );
                 const applyMode = async (
                   nextMode: 'monitor' | 'partial' | 'full',
