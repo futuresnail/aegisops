@@ -3,6 +3,8 @@ import {
   AlertTriangle,
   Check,
   CheckCircle2,
+  ChevronDown,
+  ChevronUp,
   ClipboardList,
   Copy,
   Download,
@@ -11,6 +13,7 @@ import {
   RefreshCw,
   RotateCcw,
   ShieldCheck,
+  Sparkles,
   Upload,
 } from 'lucide-react';
 import {
@@ -93,10 +96,11 @@ export const CenterTLSManager: React.FC<CenterTLSManagerProps> = ({ isLiveMode }
   const [loading, setLoading] = useState(false);
   const [busy, setBusy] = useState(false);
   const [status, setStatus] = useState<CenterTLSStatusResponse>(() => (isLiveMode ? EMPTY_LIVE_STATUS : DEMO_STATUS));
-  const [modeTab, setModeTab] = useState<'self_signed' | 'upload' | 'acme'>('self_signed');
+  const [modeTab, setModeTab] = useState<'acme' | 'upload' | 'self_signed'>('acme');
   const [feedback, setFeedback] = useState<{ type: 'ok' | 'err'; text: string } | null>(null);
   const [copiedFP, setCopiedFP] = useState(false);
   const [recordsModalOpen, setRecordsModalOpen] = useState(false);
+  const [showAcmeAdvanced, setShowAcmeAdvanced] = useState(false);
 
   // Self-signed form
   const [selfDomains, setSelfDomains] = useState(() => (isLiveMode ? window.location.hostname : 'ops.example.com'));
@@ -106,28 +110,89 @@ export const CenterTLSManager: React.FC<CenterTLSManagerProps> = ({ isLiveMode }
   const [certPEM, setCertPEM] = useState('');
   const [keyPEM, setKeyPEM] = useState('');
 
-  // ACME DNS-01 form
+  // ACME DNS-01 1-Click Free SSL form (defaults to Production + Auto-Renew like Baota Panel)
   const [dnsAccountId, setDnsAccountId] = useState<number>(0);
   const [managedDomainId, setManagedDomainId] = useState<number>(0);
   const [acmeDomains, setAcmeDomains] = useState('');
   const [acmeEmail, setAcmeEmail] = useState('');
-  const [acmeEnv, setAcmeEnv] = useState<'staging' | 'production'>('staging');
-  const [acmeTOSAgreed, setAcmeTOSAgreed] = useState(false);
+  const [acmeEnv, setAcmeEnv] = useState<'staging' | 'production'>('production');
+  const [acmeTOSAgreed, setAcmeTOSAgreed] = useState(true);
   const [autoRenewEnabled, setAutoRenewEnabled] = useState(true);
   const [renewBeforeDays, setRenewBeforeDays] = useState(30);
 
+  const isLikelyDomain = (host: string) =>
+    /^[a-zA-Z0-9.-]+\.[a-zA-Z]{2,}$/.test(host) && !/^\d+\.\d+\.\d+\.\d+$/.test(host);
+
+  const autoMatchDomainAndAccount = (
+    domainInput: string,
+    accounts: CenterTLSStatusResponse['dns_accounts'],
+    managedDomains: CenterTLSStatusResponse['managed_domains'],
+  ) => {
+    const firstHost = domainInput
+      .split(/[,\n]/)
+      .map((s) => s.trim().toLowerCase().replace(/^\*\./, ''))
+      .find(Boolean);
+    const writableAccountIds = new Set(accounts.filter((a) => a.enabled && !a.read_only_only).map((a) => a.id));
+
+    if (firstHost) {
+      const matched = managedDomains.find((d) => {
+        const base = d.domain_name.toLowerCase();
+        return writableAccountIds.has(d.account_id) && (firstHost === base || firstHost.endsWith('.' + base));
+      });
+      if (matched) {
+        return { accountId: matched.account_id, domainId: matched.id, rootDomain: matched.domain_name };
+      }
+    }
+    // Fallback: pick first writable domain if only one exists
+    const writableDomains = managedDomains.filter((d) => writableAccountIds.has(d.account_id));
+    if (writableDomains.length === 1) {
+      return {
+        accountId: writableDomains[0].account_id,
+        domainId: writableDomains[0].id,
+        rootDomain: writableDomains[0].domain_name,
+      };
+    }
+    return null;
+  };
+
   const applyStatus = (res: CenterTLSStatusResponse) => {
     setStatus(res);
-    setModeTab(res.config.mode || 'self_signed');
-    setSelfDomains(res.config.domains || '');
-    setUploadDomains(res.config.domains || '');
-    setAcmeDomains(res.config.domains || '');
-    setDnsAccountId(res.config.dns_account_id || 0);
-    setManagedDomainId(res.config.managed_domain_id || 0);
-    setAcmeEmail(res.config.acme_email || '');
-    setAcmeEnv(res.config.acme_env === 'production' ? 'production' : 'staging');
-    setAcmeTOSAgreed(Boolean(res.config.acme_tos_agreed));
-    setAutoRenewEnabled(Boolean(res.config.auto_renew_enabled));
+    // Always default to 1-click Free SSL (ACME) unless user explicitly uploaded a custom PEM cert
+    setModeTab(res.config.mode === 'upload' ? 'upload' : 'acme');
+
+    const currentHost = typeof window !== 'undefined' ? window.location.hostname : '';
+    const defaultDomain =
+      res.config.domains && res.config.domains !== 'localhost'
+        ? res.config.domains
+        : isLikelyDomain(currentHost)
+          ? currentHost
+          : '';
+
+    setSelfDomains(defaultDomain || currentHost);
+    setUploadDomains(defaultDomain);
+    setAcmeDomains(defaultDomain);
+
+    let nextAcct = res.config.dns_account_id || 0;
+    let nextDom = res.config.managed_domain_id || 0;
+    let matchedRoot = '';
+    if (!nextAcct || !nextDom) {
+      const auto = autoMatchDomainAndAccount(defaultDomain, res.dns_accounts || [], res.managed_domains || []);
+      if (auto) {
+        nextAcct = auto.accountId;
+        nextDom = auto.domainId;
+        matchedRoot = auto.rootDomain;
+      }
+    } else {
+      const domObj = (res.managed_domains || []).find((d) => d.id === nextDom);
+      if (domObj) matchedRoot = domObj.domain_name;
+    }
+
+    setDnsAccountId(nextAcct);
+    setManagedDomainId(nextDom);
+    setAcmeEmail(res.config.acme_email || (matchedRoot ? `admin@${matchedRoot}` : isLikelyDomain(currentHost) ? `admin@${currentHost.split('.').slice(-2).join('.')}` : ''));
+    setAcmeEnv(res.config.acme_env === 'staging' && res.config.mode === 'acme' ? 'staging' : 'production');
+    setAcmeTOSAgreed(true);
+    setAutoRenewEnabled(res.config.mode === 'acme' ? Boolean(res.config.auto_renew_enabled) : true);
     setRenewBeforeDays(res.config.renew_before_days || 30);
   };
 
@@ -384,7 +449,7 @@ export const CenterTLSManager: React.FC<CenterTLSManagerProps> = ({ isLiveMode }
             <div className="text-[11px] text-slate-500">签发 / Nginx 生效状态</div>
             <div className="mt-1 flex flex-wrap items-center gap-1.5">
               <span className="rounded bg-emerald-500/15 px-1.5 py-0.5 text-[11px] font-medium text-emerald-700 dark:text-emerald-300">
-                签发: {cfg.issued_status}
+                签发: {cfg.issued_status === 'issued' ? '已签发' : cfg.issued_status === 'failed' ? '失败' : '未签发'}
               </span>
               <span
                 className={`rounded px-1.5 py-0.5 text-[11px] font-medium ${
@@ -395,11 +460,11 @@ export const CenterTLSManager: React.FC<CenterTLSManagerProps> = ({ isLiveMode }
                       : 'bg-slate-200 text-slate-600 dark:bg-slate-800 dark:text-slate-300'
                 }`}
               >
-                生效: {cfg.deploy_status}
+                生效: {cfg.deploy_status === 'applied' ? '已生效' : cfg.deploy_status === 'rolled_back' ? '已回滚' : '未部署'}
               </span>
             </div>
             <div className="mt-0.5 text-[11px] text-slate-500">
-              续期: {cfg.mode === 'acme' ? (cfg.auto_renew_enabled ? `自动 (${cfg.renew_status})` : '仅手动') : '不自动续期'}
+              续期: {cfg.mode === 'acme' ? (cfg.auto_renew_enabled ? `自动续期已开启（提前 ${cfg.renew_before_days || 30} 天）` : '仅手动续期') : '未启用自动续期'}
             </div>
           </div>
           <div className="rounded-lg bg-slate-50 p-3 dark:bg-slate-900/70">
@@ -439,9 +504,9 @@ export const CenterTLSManager: React.FC<CenterTLSManagerProps> = ({ isLiveMode }
       <div className="ops-card rounded-[10px] p-4 md:p-5">
         <div className="flex flex-wrap gap-2 border-b border-slate-200 pb-3 dark:border-slate-800">
           {[
-            { id: 'self_signed' as const, label: '1. 自签引导证书' },
-            { id: 'upload' as const, label: '2. 上传 PEM 证书链' },
-            { id: 'acme' as const, label: '3. ACME DNS-01 自动申请与续期' },
+            { id: 'acme' as const, label: '1. 一键申请免费证书（推荐 · 自动续期）' },
+            { id: 'upload' as const, label: '2. 上传已有证书 (PEM)' },
+            { id: 'self_signed' as const, label: '3. 内网自签证书（仅测试）' },
           ].map((t) => (
             <button
               key={t.id}
@@ -532,126 +597,199 @@ export const CenterTLSManager: React.FC<CenterTLSManagerProps> = ({ isLiveMode }
           </form>
         )}
 
-        {modeTab === 'acme' && (
-          <form onSubmit={handleIssueACME} className="mt-4 space-y-3 text-xs">
-            <p className="text-slate-600 dark:text-slate-300">
-              复用已授权可写的阿里云 DNS / 腾讯 DNSPod / Cloudflare 账户执行 Let&apos;s Encrypt DNS-01 自动验证（支持常规域名与泛域名，禁止裸 IP、只读账户与越权域名），验证完成后按记录 ID 精确清理 TXT 记录并保留其他解析值。
-            </p>
-            <div className="grid grid-cols-1 gap-3 md:grid-cols-2">
-              <div>
-                <label className="mb-1 block text-slate-500">已授权可写 DNS 账户</label>
-                <select
-                  value={dnsAccountId}
-                  onChange={(e) => {
-                    setDnsAccountId(Number(e.target.value));
-                    setManagedDomainId(0);
-                  }}
-                  required
-                  className="w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-xs text-slate-900 outline-none dark:border-slate-700 dark:bg-slate-900 dark:text-white"
+        {modeTab === 'acme' && (() => {
+          const matchedAcct = status.dns_accounts.find((a) => a.id === dnsAccountId);
+          const matchedDom = status.managed_domains.find((d) => d.id === managedDomainId);
+          const hasWritableDNS = status.dns_accounts.some((a) => a.enabled && !a.read_only_only);
+          const isReadyForOneClick = Boolean(acmeDomains.trim() && dnsAccountId > 0 && managedDomainId > 0 && acmeEmail.trim());
+          return (
+            <form onSubmit={handleIssueACME} className="mt-4 space-y-3.5 text-xs">
+              {/* Baota-style 1-Click Hero Guidance */}
+              <div className="rounded-xl border border-sky-500/25 bg-sky-500/[0.06] p-3.5 dark:border-cyan-500/25 dark:bg-cyan-500/[0.06]">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <div className="flex items-center gap-2">
+                    <Sparkles className="h-4 w-4 text-sky-600 dark:text-cyan-400" />
+                    <span className="font-semibold text-slate-900 dark:text-white">
+                      宝塔同款 · 一键申请 Let&apos;s Encrypt 免费正式 HTTPS 证书
+                    </span>
+                  </div>
+                  {matchedAcct && matchedDom ? (
+                    <span className="inline-flex items-center gap-1 rounded-full bg-emerald-500/15 px-2.5 py-0.5 text-[11px] font-medium text-emerald-700 dark:text-emerald-300">
+                      <CheckCircle2 className="h-3 w-3" />
+                      已自动匹配 DNS：{matchedDom.domain_name}（{matchedAcct.alias}）
+                    </span>
+                  ) : (
+                    <span className="inline-flex items-center gap-1 rounded-full bg-amber-500/15 px-2.5 py-0.5 text-[11px] font-medium text-amber-700 dark:text-amber-300">
+                      <AlertTriangle className="h-3 w-3" />
+                      {hasWritableDNS ? '请在下方选择对应的 DNS 账户与域名' : '请先在「多云域名」添加一个可写 DNS 账号'}
+                    </span>
+                  )}
+                </div>
+                <p className="mt-1.5 text-[11.5px] leading-relaxed text-slate-600 dark:text-slate-300">
+                  无需手动配置验证文件或修改服务器配置：输入您的域名，勾选自动续期后点击下方按钮，系统自动完成域名所有权验证、签发浏览器信任的正式证书、保存并热重载生效。
+                </p>
+              </div>
+
+              {/* Primary 1-Click Input Row */}
+              <div className="grid grid-cols-1 gap-3 md:grid-cols-[1.5fr_1fr]">
+                <div>
+                  <label className="mb-1 block font-medium text-slate-700 dark:text-slate-200">
+                    要申请 HTTPS 证书的域名（支持泛域名，多个用逗号分隔）*
+                  </label>
+                  <input
+                    value={acmeDomains}
+                    onChange={(e) => {
+                      const val = e.target.value;
+                      setAcmeDomains(val);
+                      const auto = autoMatchDomainAndAccount(val, status.dns_accounts, status.managed_domains);
+                      if (auto) {
+                        setDnsAccountId(auto.accountId);
+                        setManagedDomainId(auto.domainId);
+                        if (!acmeEmail) setAcmeEmail(`admin@${auto.rootDomain}`);
+                      }
+                    }}
+                    placeholder="例如：ops.haitansoft.com 或 *.haitansoft.com"
+                    required
+                    className="w-full rounded-lg border border-slate-300 bg-white px-3 py-2 font-mono text-xs text-slate-900 outline-none focus:border-sky-500 dark:border-slate-700 dark:bg-slate-900 dark:text-white"
+                  />
+                </div>
+                <div className="flex flex-col justify-end">
+                  <label className="flex cursor-pointer items-center gap-2.5 rounded-lg border border-emerald-500/35 bg-emerald-500/[0.07] px-3 py-2 text-slate-800 dark:border-emerald-500/30 dark:text-slate-100">
+                    <input
+                      type="checkbox"
+                      checked={autoRenewEnabled}
+                      onChange={(e) => setAutoRenewEnabled(e.target.checked)}
+                      className="h-4 w-4 accent-emerald-600"
+                    />
+                    <span>
+                      <strong className="font-semibold">开启自动续期</strong>
+                      <span className="ml-1 text-[11px] text-slate-500 dark:text-slate-400">
+                        （到期前 {renewBeforeDays} 天自动续签）
+                      </span>
+                    </span>
+                  </label>
+                </div>
+              </div>
+
+              {/* Show DNS selector automatically if not yet auto-matched, or inside Advanced */}
+              {(!matchedAcct || !matchedDom || showAcmeAdvanced) && (
+                <div className="space-y-3 rounded-lg border border-slate-200 bg-slate-50/70 p-3 dark:border-slate-800 dark:bg-slate-900/50">
+                  <div className="grid grid-cols-1 gap-3 md:grid-cols-2">
+                    <div>
+                      <label className="mb-1 block text-slate-500">DNS 托管账户（用于自动完成域名验证）</label>
+                      <select
+                        value={dnsAccountId}
+                        onChange={(e) => {
+                          setDnsAccountId(Number(e.target.value));
+                          setManagedDomainId(0);
+                        }}
+                        required
+                        className="w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-xs text-slate-900 outline-none dark:border-slate-700 dark:bg-slate-900 dark:text-white"
+                      >
+                        <option value={0}>请选择 DNS 账户...</option>
+                        {status.dns_accounts.map((a) => (
+                          <option key={a.id} value={a.id} disabled={a.read_only_only || !a.enabled}>
+                            {a.alias} ({a.provider}) {a.read_only_only ? '[只读不可用]' : !a.enabled ? '[已禁用]' : '[可写]'}
+                          </option>
+                        ))}
+                      </select>
+                    </div>
+                    <div>
+                      <label className="mb-1 block text-slate-500">所属主域名</label>
+                      <select
+                        value={managedDomainId}
+                        onChange={(e) => {
+                          const nextId = Number(e.target.value);
+                          setManagedDomainId(nextId);
+                          const dom = filteredDomains.find((d) => d.id === nextId);
+                          if (dom && !acmeEmail) setAcmeEmail(`admin@${dom.domain_name}`);
+                        }}
+                        required
+                        className="w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-xs text-slate-900 outline-none dark:border-slate-700 dark:bg-slate-900 dark:text-white"
+                      >
+                        <option value={0}>请选择受管域名...</option>
+                        {filteredDomains.map((d) => (
+                          <option key={d.id} value={d.id}>
+                            {d.domain_name}
+                          </option>
+                        ))}
+                      </select>
+                    </div>
+                  </div>
+
+                  {showAcmeAdvanced && (
+                    <div className="grid grid-cols-1 gap-3 md:grid-cols-3">
+                      <div>
+                        <label className="mb-1 block text-slate-500">通知邮箱（自动填充）</label>
+                        <input
+                          type="email"
+                          value={acmeEmail}
+                          onChange={(e) => setAcmeEmail(e.target.value)}
+                          placeholder="admin@example.com"
+                          required
+                          className="w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-xs text-slate-900 outline-none dark:border-slate-700 dark:bg-slate-900 dark:text-white"
+                        />
+                      </div>
+                      <div>
+                        <label className="mb-1 block text-slate-500">证书环境</label>
+                        <select
+                          value={acmeEnv}
+                          onChange={(e) => setAcmeEnv(e.target.value === 'production' ? 'production' : 'staging')}
+                          className="w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-xs text-slate-900 outline-none dark:border-slate-700 dark:bg-slate-900 dark:text-white"
+                        >
+                          <option value="production">正式环境（浏览器绿锁 · 默认推荐）</option>
+                          <option value="staging">测试环境（Staging · 仅调试）</option>
+                        </select>
+                      </div>
+                      <div>
+                        <label className="mb-1 block text-slate-500">提前续期天数（7–60 天）</label>
+                        <input
+                          type="number"
+                          min={7}
+                          max={60}
+                          value={renewBeforeDays}
+                          onChange={(e) => setRenewBeforeDays(Number(e.target.value) || 30)}
+                          className="w-full rounded-lg border border-slate-300 bg-white px-3 py-2 font-mono text-xs text-slate-900 dark:border-slate-700 dark:bg-slate-900 dark:text-white"
+                        />
+                      </div>
+                    </div>
+                  )}
+                </div>
+              )}
+
+              {/* Action Row */}
+              <div className="flex flex-wrap items-center justify-between gap-3 pt-1">
+                <div className="flex flex-wrap items-center gap-3">
+                  <button
+                    type="submit"
+                    disabled={busy || !isLiveMode || !acmeTOSAgreed || !isReadyForOneClick}
+                    className="btn-primary inline-flex items-center gap-1.5 rounded-lg px-5 py-2.5 text-xs font-semibold shadow-sm disabled:opacity-50"
+                  >
+                    <ShieldCheck className="h-4 w-4" />
+                    {busy ? '正在自动验证并签发部署（约 30 秒）...' : '一键申请并自动部署免费 HTTPS 证书'}
+                  </button>
+                  <label className="inline-flex cursor-pointer items-center gap-1.5 text-[11px] text-slate-500 dark:text-slate-400">
+                    <input
+                      type="checkbox"
+                      checked={acmeTOSAgreed}
+                      onChange={(e) => setAcmeTOSAgreed(e.target.checked)}
+                    />
+                    同意 Let&apos;s Encrypt 免费证书服务条款
+                  </label>
+                </div>
+
+                <button
+                  type="button"
+                  onClick={() => setShowAcmeAdvanced((v) => !v)}
+                  className="inline-flex items-center gap-1 text-[11px] font-medium text-slate-500 hover:text-sky-600 dark:text-slate-400 dark:hover:text-cyan-400"
                 >
-                  <option value={0}>请选择 DNS 账户...</option>
-                  {status.dns_accounts.map((a) => (
-                    <option key={a.id} value={a.id} disabled={a.read_only_only || !a.enabled}>
-                      {a.alias} ({a.provider}) {a.read_only_only ? '[只读不可用]' : !a.enabled ? '[已禁用]' : '[可写]'}
-                    </option>
-                  ))}
-                </select>
+                  {showAcmeAdvanced ? <ChevronUp className="h-3.5 w-3.5" /> : <ChevronDown className="h-3.5 w-3.5" />}
+                  {showAcmeAdvanced ? '收起高级选项' : '高级选项（邮箱 / CA 环境 / 提前天数）'}
+                </button>
               </div>
-              <div>
-                <label className="mb-1 block text-slate-500">所属受管域名</label>
-                <select
-                  value={managedDomainId}
-                  onChange={(e) => setManagedDomainId(Number(e.target.value))}
-                  required
-                  className="w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-xs text-slate-900 outline-none dark:border-slate-700 dark:bg-slate-900 dark:text-white"
-                >
-                  <option value={0}>请选择受管域名...</option>
-                  {filteredDomains.map((d) => (
-                    <option key={d.id} value={d.id}>
-                      {d.domain_name}
-                    </option>
-                  ))}
-                </select>
-              </div>
-            </div>
-
-            <div className="grid grid-cols-1 gap-3 md:grid-cols-3">
-              <div>
-                <label className="mb-1 block text-slate-500">申请域名（支持泛域名，逗号分隔）</label>
-                <input
-                  value={acmeDomains}
-                  onChange={(e) => setAcmeDomains(e.target.value)}
-                  placeholder="ops.example.com, *.ops.example.com"
-                  required
-                  className="w-full rounded-lg border border-slate-300 bg-white px-3 py-2 font-mono text-xs text-slate-900 outline-none dark:border-slate-700 dark:bg-slate-900 dark:text-white"
-                />
-              </div>
-              <div>
-                <label className="mb-1 block text-slate-500">ACME 联系邮箱</label>
-                <input
-                  type="email"
-                  value={acmeEmail}
-                  onChange={(e) => setAcmeEmail(e.target.value)}
-                  placeholder="ops@example.com"
-                  required
-                  className="w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-xs text-slate-900 outline-none dark:border-slate-700 dark:bg-slate-900 dark:text-white"
-                />
-              </div>
-              <div>
-                <label className="mb-1 block text-slate-500">Let&apos;s Encrypt CA 环境</label>
-                <select
-                  value={acmeEnv}
-                  onChange={(e) => setAcmeEnv(e.target.value === 'production' ? 'production' : 'staging')}
-                  className="w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-xs text-slate-900 outline-none dark:border-slate-700 dark:bg-slate-900 dark:text-white"
-                >
-                  <option value="staging">测试环境 (Staging，推荐先验通)</option>
-                  <option value="production">生产环境 (Production)</option>
-                </select>
-              </div>
-            </div>
-
-            <div className="flex flex-wrap items-center gap-4">
-              <label className="inline-flex items-center gap-2 text-slate-700 dark:text-slate-200">
-                <input
-                  type="checkbox"
-                  checked={autoRenewEnabled}
-                  onChange={(e) => setAutoRenewEnabled(e.target.checked)}
-                />
-                启用自动续期（仅 ACME 模式生效）
-              </label>
-              <label className="inline-flex items-center gap-1.5 text-slate-600 dark:text-slate-300">
-                提前续期天数：
-                <input
-                  type="number"
-                  min={7}
-                  max={60}
-                  value={renewBeforeDays}
-                  onChange={(e) => setRenewBeforeDays(Number(e.target.value) || 30)}
-                  className="w-16 rounded border border-slate-300 bg-white px-2 py-1 font-mono text-xs dark:border-slate-700 dark:bg-slate-900"
-                />
-              </label>
-            </div>
-
-            <label className="flex items-start gap-2 rounded-lg border border-slate-200 bg-slate-50 p-2.5 text-slate-700 dark:border-slate-800 dark:bg-slate-900/60 dark:text-slate-300">
-              <input
-                type="checkbox"
-                checked={acmeTOSAgreed}
-                onChange={(e) => setAcmeTOSAgreed(e.target.checked)}
-                className="mt-0.5"
-              />
-              <span>我已阅读并明确同意 Let&apos;s Encrypt 服务条款 (Subscriber Agreement / TOS)，授权系统使用上方所选 DNS 账户写入并自动清理本次 DNS-01 TXT 挑战记录。</span>
-            </label>
-
-            <button
-              type="submit"
-              disabled={busy || !isLiveMode || !acmeTOSAgreed}
-              className="btn-primary inline-flex items-center gap-1.5 rounded-lg px-4 py-2 text-xs font-semibold disabled:opacity-50"
-            >
-              <ShieldCheck className="h-3.5 w-3.5" />
-              {busy ? '正在执行 DNS-01 申请与重载...' : '申请 ACME 证书并部署生效'}
-            </button>
-          </form>
-        )}
+            </form>
+          );
+        })()}
       </div>
 
       {/* 3. Certificate Revision History & Rollback */}
