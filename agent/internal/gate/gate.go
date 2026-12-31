@@ -156,9 +156,14 @@ func (s *Server) IsAllowed(clientIP, service string) bool {
 	}
 	now := time.Now().Unix()
 	s.mu.RLock()
+	defer s.mu.RUnlock()
+	if starMap := s.allowed["*"]; starMap != nil {
+		if exp, ok := starMap[ip]; ok && (exp == 0 || exp > now) {
+			return true
+		}
+	}
 	svcMap := s.allowed[strings.ToLower(strings.TrimSpace(service))]
 	exp, ok := svcMap[ip]
-	s.mu.RUnlock()
 	return ok && (exp == 0 || exp > now)
 }
 

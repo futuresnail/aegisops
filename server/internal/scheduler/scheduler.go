@@ -654,15 +654,37 @@ func buildRulesForNode(nodeID uint, grants []model.AccessGrant, now time.Time) [
 			expUnix = g.ExpiresAt.Unix()
 		}
 		portRules, _ := acl.ParseRulesJSON(g.RulesJSON)
+		svcs := splitCSV(g.Services)
+		if len(svcs) == 0 && portRulesAllowHTTPGate(portRules) {
+			svcs = []string{"*", "git", "jenkins", "admin", "biz_a", "biz_b", "biz_other"}
+		}
 		rules = append(rules, ws.ACLRule{
 			IP:        g.IPAddress,
-			Services:  splitCSV(g.Services),
+			Services:  svcs,
 			PortRules: portRules,
 			Type:      g.GrantType,
 			ExpiresAt: expUnix,
 		})
 	}
 	return rules
+}
+
+func portRulesAllowHTTPGate(portRules []acl.PortRule) bool {
+	for _, r := range portRules {
+		p := strings.ToLower(strings.TrimSpace(r.Protocol))
+		if p != "tcp" && p != "both" {
+			continue
+		}
+		if r.AllPorts {
+			return true
+		}
+		for _, rg := range r.Ranges {
+			if (rg.Start <= 80 && rg.End >= 80) || (rg.Start <= 443 && rg.End >= 443) {
+				return true
+			}
+		}
+	}
+	return false
 }
 
 func containsCSV(csv, target string) bool {
