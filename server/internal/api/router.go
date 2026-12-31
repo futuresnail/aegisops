@@ -2127,7 +2127,7 @@ func (s *Server) handleCreateBackupJob(c *gin.Context) {
 		StorageProvider:   defaultStr(req.StorageProvider, "tencent_cos"),
 		Bucket:            req.Bucket,
 		Endpoint:          req.Endpoint,
-		Region:            defaultStr(req.Region, "ap-guangzhou"),
+		Region:            strings.TrimSpace(req.Region),
 		Prefix:            req.Prefix,
 		AccessKeyEnc:      akEnc,
 		SecretKeyEnc:      skEnc,
