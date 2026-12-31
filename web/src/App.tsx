@@ -33,6 +33,7 @@ import {
 } from './data/mockData';
 import { AccessGrant, AccessInvite, AlertEvent, AuditLog, BackupJob, NavKey, ProtectedApp, ServerNode, ThemeMode } from './types';
 import { TwoFactorModal } from './components/TwoFactorModal';
+import { TotpConfirmModal } from './components/TotpConfirmModal';
 import { BrandLogo } from './components/BrandLogo';
 import { BrandLoader, TopProgressBar } from './components/BrandLoader';
 import { SetupWizardModal } from './components/SetupWizardModal';
@@ -374,6 +375,13 @@ export default function App() {
   const [boundEmail, setBoundEmail] = useState('');
   const [versionInfo, setVersionInfo] = useState<VersionCheckDTO | null>(null);
   const [showUpdateModal, setShowUpdateModal] = useState(false);
+  const [wssUpgradePrompt, setWssUpgradePrompt] = useState<{
+    nodeId: number;
+    nodeName: string;
+    resolve: (res: { ok: boolean; message?: string; error?: string }) => void;
+  } | null>(null);
+  const [wssUpgradeLoading, setWssUpgradeLoading] = useState(false);
+  const [wssUpgradeErr, setWssUpgradeErr] = useState<string | null>(null);
   const [requireTotpForGrant, setRequireTotpForGrant] = useState(true);
   const [loginOtpChannel, setLoginOtpChannel] = useState<'sms' | 'email'>('sms');
   const [show2FAModal, setShow2FAModal] = useState(false);
@@ -1446,15 +1454,8 @@ export default function App() {
                   if (!isLiveMode) {
                     return { ok: false, error: '演示模式不支持 WSS 远程升级 Agent' };
                   }
-                  let totpCode = '';
-                  if (totpEnabled) {
-                    const input = window.prompt('已开启 2FA，请输入 6 位动态口令以通过 WSS 自我升级该节点 Agent：');
-                    if (input === null) {
-                      return { ok: false, error: '已取消升级' };
-                    }
-                    totpCode = input.trim();
-                  }
-                  try {
+                  const targetNode = nodes.find((n) => n.id === nodeId);
+                  const dispatchUpgrade = async (totpCode?: string) => {
                     const res = await triggerNodesAgentUpgrade({
                       node_ids: [nodeId],
                       totp_code: totpCode || undefined,
@@ -1468,11 +1469,25 @@ export default function App() {
                       void refreshLiveClusterData();
                     }, 6000);
                     return { ok: true, message: msg };
-                  } catch (err) {
-                    const msg = err instanceof Error ? err.message : 'WSS 下发升级失败';
-                    showToast(msg);
-                    return { ok: false, error: msg };
+                  };
+                  if (!totpEnabled) {
+                    try {
+                      return await dispatchUpgrade();
+                    } catch (err) {
+                      const msg = err instanceof Error ? err.message : 'WSS 下发升级失败';
+                      showToast(msg);
+                      return { ok: false, error: msg };
+                    }
                   }
+                  return new Promise<{ ok: boolean; message?: string; error?: string }>((resolve) => {
+                    setWssUpgradeErr(null);
+                    setWssUpgradeLoading(false);
+                    setWssUpgradePrompt({
+                      nodeId,
+                      nodeName: targetNode ? `${targetNode.name} (${targetNode.publicIp})` : `节点 #${nodeId}`,
+                      resolve,
+                    });
+                  });
                 }}
                 onExecTerminal={async (nodeId, payload) => {
                   if (!isLiveMode) {
@@ -2384,6 +2399,53 @@ export default function App() {
           </div>
         </div>
       )}
+
+      {/* Sleek 6-Digit 2FA Confirmation Modal for WSS Agent Self-Upgrade */}
+      <TotpConfirmModal
+        open={Boolean(wssUpgradePrompt)}
+        title="WSS 一键自我升级 Agent"
+        subtitle={
+          wssUpgradePrompt
+            ? `目标节点：${wssUpgradePrompt.nodeName}。验证通过后将通过加密 WSS 通道下发新版 Agent 二进制并自动热重启。`
+            : undefined
+        }
+        badge="SHA-256 强校验 · 无需 SSH 密码 · 失败自动回滚"
+        confirmLabel="核验并升级节点"
+        loading={wssUpgradeLoading}
+        error={wssUpgradeErr}
+        onCancel={() => {
+          if (wssUpgradeLoading) return;
+          wssUpgradePrompt?.resolve({ ok: false, error: '已取消升级' });
+          setWssUpgradePrompt(null);
+          setWssUpgradeErr(null);
+        }}
+        onConfirm={async (code) => {
+          if (!wssUpgradePrompt) return;
+          setWssUpgradeLoading(true);
+          setWssUpgradeErr(null);
+          try {
+            const res = await triggerNodesAgentUpgrade({
+              node_ids: [wssUpgradePrompt.nodeId],
+              totp_code: code,
+            });
+            const item = res.dispatched?.[0];
+            const msg = item?.queued_over_ws
+              ? '已通过 WSS 实时下发 Agent 自我升级指令（SHA-256 校验 + 自动回滚），约 10 秒后自动重启生效'
+              : '已下发 Agent 升级任务，等待节点下次心跳拉取生效';
+            showToast(msg);
+            window.setTimeout(() => {
+              void refreshLiveClusterData();
+            }, 6000);
+            wssUpgradePrompt.resolve({ ok: true, message: msg });
+            setWssUpgradePrompt(null);
+          } catch (err) {
+            const msg = err instanceof Error ? err.message : 'WSS 下发升级失败';
+            setWssUpgradeErr(msg);
+          } finally {
+            setWssUpgradeLoading(false);
+          }
+        }}
+      />
 
       {/* Toast */}
       {toast && (
