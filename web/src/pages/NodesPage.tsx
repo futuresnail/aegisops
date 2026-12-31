@@ -8,6 +8,7 @@ import {
   Edit3,
   Globe,
   HardDrive,
+  HelpCircle,
   KeyRound,
   MemoryStick,
   Plus,
@@ -987,9 +988,22 @@ export const NodesPage: React.FC<NodesPageProps> = ({
                   </button>
                   {showSiteProtect && (
                   <div className="border-t border-slate-200/80 px-3 pb-3 pt-2.5 dark:border-slate-800">
-                  <p className="text-[11px] text-slate-500 dark:text-slate-400">
-                    自动识别本机宝塔 / Nginx 网站；开启后仅允许已放行 IP 访问，其他人无法打开且自动记录拦截日志。
-                  </p>
+                  <div className="flex items-center justify-between gap-2">
+                    <p className="text-[11px] text-slate-500 dark:text-slate-400">
+                      自动识别本机宝塔 / Nginx 网站；开启后仅允许已放行 IP 访问，其他人无法打开且自动记录拦截日志。
+                    </p>
+                    <span className="group relative inline-flex shrink-0 items-center">
+                      <HelpCircle className="h-3.5 w-3.5 cursor-help text-slate-400 transition hover:text-sky-500 dark:hover:text-cyan-400" />
+                      <div className="pointer-events-none invisible absolute right-0 top-5 z-30 w-64 rounded-xl border border-slate-200 bg-white/95 p-3 text-[11px] leading-relaxed text-slate-600 opacity-0 shadow-xl backdrop-blur-md transition group-hover:pointer-events-auto group-hover:visible group-hover:opacity-100 dark:border-slate-700 dark:bg-slate-900/95 dark:text-slate-300">
+                        <div className="font-semibold text-slate-900 dark:text-white">如何配置网站访问保护？</div>
+                        <ol className="mt-1.5 list-decimal space-y-1 pl-3.5">
+                          <li>下拉选择该网站所属的<strong>权限分组</strong>（如 Git、Admin 后台、业务系统 A/B 组或其他业务系统）。</li>
+                          <li>点击<strong>「一键开启保护」</strong>，系统会自动备份 Nginx 配置并生效 444 隐身拦截。</li>
+                          <li>点击页面顶部<strong>「一键放行当前 IP」</strong>或在「动态访问与门禁」勾选对应权限分组，即可放行指定人员访问。</li>
+                        </ol>
+                      </div>
+                    </span>
+                  </div>
                   {selectedNode.nginxSites && selectedNode.nginxSites.length > 0 ? (
                     <div className="mt-2.5 space-y-2">
                       {selectedNode.nginxSites.map((site) => {
@@ -1015,11 +1029,15 @@ export const NodesPage: React.FC<NodesPageProps> = ({
                                 onChange={(e) =>
                                   setGateServiceMap((prev) => ({ ...prev, [site.confPath]: e.target.value }))
                                 }
-                                className="rounded border border-slate-300 bg-white px-1.5 py-1 font-mono text-[10px] text-slate-700 dark:border-slate-700 dark:bg-slate-950 dark:text-slate-200"
+                                title="选择该网站绑定的放行权限分组"
+                                className="rounded border border-slate-300 bg-white px-1.5 py-1 text-[10px] text-slate-700 dark:border-slate-700 dark:bg-slate-950 dark:text-slate-200"
                               >
-                                <option value="git">git</option>
-                                <option value="jenkins">jenkins</option>
-                                <option value="admin">admin</option>
+                                <option value="git">Git</option>
+                                <option value="jenkins">Jenkins</option>
+                                <option value="admin">Admin 后台</option>
+                                <option value="biz_a">业务系统A组</option>
+                                <option value="biz_b">业务系统B组</option>
+                                <option value="biz_other">其他业务系统</option>
                               </select>
                               <button
                                 type="button"

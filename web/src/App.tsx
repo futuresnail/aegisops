@@ -2208,21 +2208,29 @@ export default function App() {
               </div>
 
               {quickMode === 'services' && (
-                <div className="flex items-center justify-between">
-                  <span className="text-slate-500 dark:text-slate-400">放行服务</span>
-                  <div className="flex gap-1.5">
-                    {(['ssh', 'git', 'jenkins'] as const).map((svc) => (
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <span className="shrink-0 text-slate-500 dark:text-slate-400">放行服务</span>
+                  <div className="flex flex-wrap justify-end gap-1.5">
+                    {([
+                      { id: 'ssh', label: 'SSH' },
+                      { id: 'git', label: 'Git' },
+                      { id: 'jenkins', label: 'Jenkins' },
+                      { id: 'admin', label: 'Admin 后台' },
+                      { id: 'biz_a', label: '业务系统A组' },
+                      { id: 'biz_b', label: '业务系统B组' },
+                      { id: 'biz_other', label: '其他业务系统' },
+                    ] as const).map((svc) => (
                       <button
                         type="button"
-                        key={svc}
-                        onClick={() => toggleQuickSvc(svc)}
-                        className={`rounded-[10px] px-3 py-1.5 font-medium uppercase transition ${
-                          quickServices.includes(svc)
+                        key={svc.id}
+                        onClick={() => toggleQuickSvc(svc.id)}
+                        className={`rounded-[10px] px-2.5 py-1 text-[11px] font-medium transition ${
+                          quickServices.includes(svc.id)
                             ? 'bg-sky-500/15 text-sky-700 ring-1 ring-sky-500/40 dark:bg-cyan-500/20 dark:text-cyan-300'
                             : 'bg-slate-100 text-slate-500 dark:bg-slate-800'
                         }`}
                       >
-                        {svc}
+                        {svc.label}
                       </button>
                     ))}
                   </div>

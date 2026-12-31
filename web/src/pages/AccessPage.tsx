@@ -512,21 +512,29 @@ AGENT_PROTECTED_PORTS=${portPairs}
               </div>
 
               {selfMode === 'services' && (
-                <div className="flex items-center justify-between text-xs">
-                  <span className="text-slate-500 dark:text-slate-400">放行服务</span>
-                  <div className="flex gap-1.5">
-                    {(['ssh', 'git', 'jenkins'] as const).map((svc) => (
+                <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
+                  <span className="shrink-0 text-slate-500 dark:text-slate-400">放行服务</span>
+                  <div className="flex flex-wrap justify-end gap-1.5">
+                    {([
+                      { id: 'ssh', label: 'SSH' },
+                      { id: 'git', label: 'Git' },
+                      { id: 'jenkins', label: 'Jenkins' },
+                      { id: 'admin', label: 'Admin 后台' },
+                      { id: 'biz_a', label: '业务系统A组' },
+                      { id: 'biz_b', label: '业务系统B组' },
+                      { id: 'biz_other', label: '其他业务系统' },
+                    ] as const).map((svc) => (
                       <button
                         type="button"
-                        key={svc}
-                        onClick={() => toggleSvcList(services, setServices, svc)}
-                        className={`rounded-[10px] px-2.5 py-1 font-medium uppercase transition ${
-                          services.includes(svc)
+                        key={svc.id}
+                        onClick={() => toggleSvcList(services, setServices, svc.id)}
+                        className={`rounded-[10px] px-2.5 py-1 text-[11px] font-medium transition ${
+                          services.includes(svc.id)
                             ? 'bg-sky-500/15 text-sky-700 ring-1 ring-sky-500/40 dark:bg-cyan-500/20 dark:text-cyan-300'
                             : 'bg-slate-100 text-slate-500 dark:bg-slate-800'
                         }`}
                       >
-                        {svc}
+                        {svc.label}
                       </button>
                     ))}
                   </div>
@@ -945,21 +953,29 @@ AGENT_PROTECTED_PORTS=${portPairs}
               </select>
 
               {(otherType === 'manual_dynamic' || otherType === 'fixed_custom') && otherMode === 'services' && (
-                <div className="flex items-center justify-between gap-2 rounded-lg border border-slate-300 bg-white px-3 py-1.5 text-xs dark:border-slate-700 dark:bg-slate-900">
-                  <span className="text-slate-400">服务</span>
-                  <div className="flex gap-1">
-                    {(['ssh', 'git', 'jenkins'] as const).map((svc) => (
+                <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-slate-300 bg-white px-3 py-1.5 text-xs dark:border-slate-700 dark:bg-slate-900">
+                  <span className="shrink-0 text-slate-400">服务</span>
+                  <div className="flex flex-wrap gap-1">
+                    {([
+                      { id: 'ssh', label: 'SSH' },
+                      { id: 'git', label: 'Git' },
+                      { id: 'jenkins', label: 'Jenkins' },
+                      { id: 'admin', label: 'Admin' },
+                      { id: 'biz_a', label: '业务A组' },
+                      { id: 'biz_b', label: '业务B组' },
+                      { id: 'biz_other', label: '其他业务' },
+                    ] as const).map((svc) => (
                       <button
                         type="button"
-                        key={svc}
-                        onClick={() => toggleSvcList(otherServices, setOtherServices, svc)}
-                        className={`rounded px-2 py-0.5 text-[11px] font-medium uppercase ${
-                          otherServices.includes(svc)
+                        key={svc.id}
+                        onClick={() => toggleSvcList(otherServices, setOtherServices, svc.id)}
+                        className={`rounded px-2 py-0.5 text-[11px] font-medium ${
+                          otherServices.includes(svc.id)
                             ? 'bg-sky-500/20 text-sky-700 dark:text-cyan-300'
                             : 'bg-slate-100 text-slate-400 dark:bg-slate-800'
                         }`}
                       >
-                        {svc}
+                        {svc.label}
                       </button>
                     ))}
                   </div>
