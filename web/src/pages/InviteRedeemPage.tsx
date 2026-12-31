@@ -417,14 +417,17 @@ export const InviteRedeemPage: React.FC<InviteRedeemPageProps> = ({
                           className="h-42 w-42 rounded-lg border border-slate-200 bg-white p-1.5"
                         />
                       </div>
-                      <div className="mt-3 flex flex-wrap items-center justify-center gap-2">
-                        <code className="max-w-full break-all rounded bg-slate-200/80 px-2.5 py-1 font-mono text-[11px] text-slate-800 dark:bg-slate-800 dark:text-cyan-300">
+                      <div className="mt-3 flex items-center justify-between gap-2 rounded-lg bg-slate-200/70 px-2.5 py-1.5 dark:bg-slate-800/90">
+                        <code
+                          title={setupSecret}
+                          className="min-w-0 flex-1 truncate text-left font-mono text-[10px] tracking-tight text-slate-800 dark:text-cyan-300"
+                        >
                           {setupSecret}
                         </code>
                         <button
                           type="button"
                           onClick={handleCopySecret}
-                          className="inline-flex shrink-0 items-center gap-1 whitespace-nowrap rounded-md border border-slate-300 px-2.5 py-1 text-[11px] font-medium text-slate-600 hover:bg-slate-100 dark:border-slate-700 dark:text-slate-300 dark:hover:bg-slate-800"
+                          className="inline-flex shrink-0 items-center gap-1 whitespace-nowrap rounded-md border border-slate-300 bg-white px-2 py-1 text-[10px] font-medium text-slate-700 hover:bg-slate-50 dark:border-slate-700 dark:bg-slate-900 dark:text-slate-200 dark:hover:bg-slate-800"
                         >
                           {copiedSecret ? <Check className="h-3 w-3 shrink-0 text-emerald-500" /> : <Copy className="h-3 w-3 shrink-0" />}
                           {copiedSecret ? '已复制' : '复制密钥'}
