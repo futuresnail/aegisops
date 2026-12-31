@@ -2,6 +2,7 @@ import React, { useMemo, useRef, useState } from 'react';
 import {
   Download,
   FileCode2,
+  FileJson,
   Network,
   RotateCcw,
   X,
@@ -199,6 +200,123 @@ export const NetworkTopologyModal: React.FC<NetworkTopologyModalProps> = ({
     URL.revokeObjectURL(url);
   };
 
+  // Export standard XMind ZEN / XMind 2020+ content.json structure (with cross-branch relationships)
+  const handleDownloadXMindJSON = () => {
+    let seq = 1;
+    const nextId = (prefix: string) => `${prefix}_${seq++}`;
+    const makeTopic = (title: string, children?: Record<string, unknown>[], customId?: string) => {
+      const node: Record<string, unknown> = {
+        id: customId || nextId('topic'),
+        class: 'topic',
+        title,
+      };
+      if (children && children.length > 0) {
+        node.children = { attached: children };
+      }
+      return node;
+    };
+
+    const nodeTopicIdMap = new Map<number, string>();
+    const serverTopics = nodes.map((n) => {
+      const tid = `node_${n.id}`;
+      nodeTopicIdMap.set(n.id, tid);
+      const fwLabel =
+        n.firewallMode === 'full'
+          ? '全部接管（含 80/443 全端口拦截）'
+          : n.firewallMode === 'partial'
+            ? `部分接管（公开端口: ${n.firewallOpenPorts || '80,443'}）`
+            : '只读监控';
+      const stLabel = n.status === 'online' ? '在线' : n.status === 'warning' ? '高水位预警' : '离线';
+      return makeTopic(
+        `${n.name} (${n.publicIp})`,
+        [
+          makeTopic(`云厂商 / 地域：${n.provider}${n.region ? ` · ${n.region}` : ''}`),
+          makeTopic(`运行状态：${stLabel}${n.rttMs ? ` · WSS ${n.rttMs}ms` : ''}`),
+          makeTopic(`防火墙模式：${fwLabel}`),
+          makeTopic(`资源水位：CPU ${n.cpuUsage.toFixed(1)}% · 内存 ${n.memUsage.toFixed(1)}% · 磁盘 ${n.diskUsage.toFixed(1)}%`),
+          makeTopic(`Agent 版本：${n.agentVersion || '未接入'}`),
+        ],
+        tid,
+      );
+    });
+
+    const relationships: Record<string, unknown>[] = [];
+    const personTopics = people.map((p) => {
+      const pid = p.id;
+      const targetNames = p.targetNodeIds
+        .map((nid) => nodes.find((n) => n.id === nid)?.name)
+        .filter(Boolean)
+        .join('、');
+      for (const nid of p.targetNodeIds) {
+        const targetTid = nodeTopicIdMap.get(nid);
+        if (targetTid) {
+          relationships.push({
+            id: nextId('rel'),
+            end1Id: pid,
+            end2Id: targetTid,
+            title: p.services.slice(0, 3).join('/') || '放行直连',
+          });
+        }
+      }
+      return makeTopic(
+        p.label,
+        [
+          makeTopic(`公网 IP：${p.ips.join('、') || '-'}`),
+          makeTopic(`授权服务：${p.services.join(' / ') || '全端口放行'}`),
+          makeTopic(`直连目标节点：${targetNames || '无（仅控制台）'}`),
+        ],
+        pid,
+      );
+    });
+
+    const interNodeTopics = interNodeLinks.map((lnk) => {
+      const a = serverPos[lnk.fromIdx].node;
+      const b = serverPos[lnk.toIdx].node;
+      return makeTopic(`${a.name} ↔ ${b.name}（${lnk.label}）`);
+    });
+
+    const xmindDoc = [
+      {
+        id: nextId('sheet'),
+        class: 'sheet',
+        title: `${siteName} 网络拓扑`,
+        rootTopic: {
+          id: 'root_center',
+          class: 'topic',
+          title: `${siteName} · 多云零信任通讯拓扑 (${dateTag})`,
+          structureClass: 'org.xmind.ui.logic.right',
+          children: {
+            attached: [
+              makeTopic(`01 · 个人与授权访问端 (${people.length})`, personTopics),
+              makeTopic('02 · 零信任控制中心', [
+                makeTopic(`控制中心：${siteName}`),
+                makeTopic(`受管服务器：${nodes.length} 台（WSS 在线 ${onlineWssCount} 台）`),
+                makeTopic(`生效白名单凭据：${activeGrants.length} 条`),
+              ]),
+              makeTopic(`03 · 受管服务器节点群 (${nodes.length})`, serverTopics),
+              ...(interNodeTopics.length > 0
+                ? [makeTopic(`04 · 节点间互联关系 (${interNodeTopics.length})`, interNodeTopics)]
+                : []),
+            ],
+          },
+        },
+        relationships,
+      },
+    ];
+
+    const blob = new Blob([JSON.stringify(xmindDoc, null, 2)], {
+      type: 'application/json;charset=utf-8',
+    });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = `aegisops-topology-xmind-${dateTag}.json`;
+    document.body.appendChild(a);
+    a.click();
+    a.remove();
+    URL.revokeObjectURL(url);
+  };
+
   const handleDownloadPNG = async () => {
     const svgStr = serializeSVG();
     if (!svgStr) return;
@@ -334,6 +452,15 @@ export const NetworkTopologyModal: React.FC<NetworkTopologyModalProps> = ({
             >
               <FileCode2 className="h-3.5 w-3.5" />
               下载 SVG
+            </button>
+            <button
+              type="button"
+              onClick={handleDownloadXMindJSON}
+              title="导出标准 XMind ZEN JSON（含跨节点连线关系），可导入 XMind 自由编辑"
+              className="inline-flex items-center gap-1.5 rounded-lg border border-indigo-500/35 bg-indigo-500/10 px-3 py-1.5 text-xs font-medium text-indigo-700 hover:bg-indigo-500/20 dark:border-indigo-400/35 dark:bg-indigo-500/15 dark:text-indigo-300 dark:hover:bg-indigo-500/25"
+            >
+              <FileJson className="h-3.5 w-3.5" />
+              下载 XMind JSON
             </button>
             <button
               type="button"
