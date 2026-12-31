@@ -1103,7 +1103,7 @@ export default function App() {
     <div className="flex h-screen w-full max-w-full overflow-hidden">
       <TopProgressBar key={navProgressKey} active={navProgressActive} />
       {/* Locked Executive Sidebar (never scrolls with main content) */}
-      <aside className="hidden h-full w-60 shrink-0 flex-col overflow-y-auto border-r border-slate-200/80 bg-white/95 px-3.5 py-5 backdrop-blur-xl dark:border-slate-800/80 dark:bg-[#080D1A]/95 lg:flex">
+      <aside className="hidden h-full w-[216px] shrink-0 flex-col overflow-y-auto border-r border-slate-200/80 bg-white/95 px-3 py-4 backdrop-blur-xl dark:border-slate-800/80 dark:bg-[#080D1A]/95 lg:flex">
         <div className="flex items-center gap-3 px-1">
           <BrandLogo
             logoUrl={branding.logo_url}
@@ -1150,28 +1150,15 @@ export default function App() {
             <span className="text-[10px] font-medium">{totpEnabled ? '已开启' : '去绑定 →'}</span>
           </button>
 
-          <div className="rounded-[10px] border border-slate-200/80 bg-slate-50/90 p-3.5 dark:border-slate-800/80 dark:bg-slate-900/70">
+          <div className="rounded-[10px] border border-slate-200/80 bg-slate-50/90 p-3 dark:border-slate-800/80 dark:bg-slate-900/70">
             <div className="flex items-center justify-between text-[11px]">
               <span className="flex items-center gap-1.5 font-semibold text-emerald-700 dark:text-emerald-300">
                 <span className="h-2 w-2 animate-pulse rounded-full bg-emerald-500" />
-                腾讯云中心端
+                {isLiveMode ? '实时连接' : '本地演示'}
               </span>
               <button
-                onClick={() => setShowSetupWizard(true)}
-                title="点击打开数据库安装配置向导"
-                className="font-mono text-sky-600 hover:underline dark:text-cyan-400"
-              >
-                {activeDbLabel}
-              </button>
-            </div>
-            <div className="mt-2 flex items-center justify-between gap-2">
-              <div className="flex items-center gap-1.5 rounded-[10px] bg-amber-500/10 px-2 py-1 text-[10px] font-medium text-amber-700 dark:text-amber-300">
-                <Sparkles className="h-3 w-3 shrink-0" />
-                {isLiveMode ? '实时连接' : '本地演示'}
-              </div>
-              <button
                 onClick={handleLogout}
-                className="inline-flex items-center gap-1 rounded-[10px] px-2 py-1 text-[11px] font-medium text-slate-500 transition hover:bg-rose-500/10 hover:text-rose-600 dark:text-slate-400 dark:hover:text-rose-300"
+                className="inline-flex items-center gap-1 rounded-[10px] px-2 py-0.5 text-[11px] font-medium text-slate-500 transition hover:bg-rose-500/10 hover:text-rose-600 dark:text-slate-400 dark:hover:text-rose-300"
               >
                 <LogOut className="h-3 w-3" />
                 退出
