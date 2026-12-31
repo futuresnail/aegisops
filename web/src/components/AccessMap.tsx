@@ -295,11 +295,13 @@ export function AccessMap({ nodes, live, theme, openHost, records = [] }: Access
                       ? '#0284c7'
                       : '#0d9488';
 
-              // Logarithmic stroke thickness & particle density represent aggregated region traffic volume
-              const baseStroke = Math.min(3.6, 1.35 + Math.log10(Math.max(1, flow.count)) * 0.72);
-              const strokeWidth = i === pick ? baseStroke + 0.9 : baseStroke;
-              const particleCount = flow.count >= 100 ? 3 : flow.count >= 10 ? 2 : 1;
-              const durSec = Math.max(2.1, 3.4 - Math.log10(Math.max(1, flow.count)) * 0.32);
+              // Keep lines sleek & refined; express traffic volume via 1x-5x flow speed (default 1x, >=1000 hits -> 5x)
+              const baseStroke = isDeny ? 1.15 : 1.25;
+              const strokeWidth = i === pick ? baseStroke + 0.55 : baseStroke;
+              const particleCount = flow.count >= 200 ? 3 : flow.count >= 20 ? 2 : 1;
+              const speedMultiplier =
+                flow.count <= 10 ? 1 : Math.min(5, 1 + (Math.log10(flow.count) - 1) * 2);
+              const durSec = 4.5 / speedMultiplier;
 
               return (
                 <g key={`${flow.source}-${flow.target}-${flow.action}-${i}`} opacity={pick === -1 || pick === i ? 1 : 0.22}>
@@ -307,7 +309,7 @@ export function AccessMap({ nodes, live, theme, openHost, records = [] }: Access
                     d={path}
                     stroke={color}
                     strokeWidth={strokeWidth}
-                    strokeDasharray={isDeny ? '6 4' : undefined}
+                    strokeDasharray={isDeny ? '4 3.5' : undefined}
                     className={isDeny ? 'geo-deny-path' : undefined}
                     opacity={isDeny ? undefined : isDark ? '.78' : '.88'}
                     fill="none"
@@ -324,22 +326,22 @@ export function AccessMap({ nodes, live, theme, openHost, records = [] }: Access
                       strokeWidth="4"
                       paintOrder="stroke"
                     >
-                      {flow.source} ({isDeny ? '拦截' : '放行'} {formatHitCount(flow.count)})
+                      {flow.source} ({isDeny ? '拦截' : '放行'} {formatHitCount(flow.count)} · {speedMultiplier.toFixed(1)}x)
                     </text>
                   )}
-                  <circle cx={x} cy={y} r={isDeny ? 3.5 : 3} fill={color} />
-                  <circle cx={x} cy={y} r={flow.count >= 100 ? 9 : 7} stroke={color} fill="none" opacity=".55" />
+                  <circle cx={x} cy={y} r={isDeny ? 3 : 2.8} fill={color} />
+                  <circle cx={x} cy={y} r={flow.count >= 100 ? 8 : 6.5} stroke={color} fill="none" opacity=".5" />
 
                   {/* Moving flow markers: red X for denied/blocked traffic, arrow for allowed traffic */}
                   {Array.from({ length: particleCount }).map((_, pIdx) => {
                     const beginOffset = -((pIdx + 0.3) * (durSec / particleCount) + i * 0.41);
                     return isDeny ? (
                       <g key={pIdx} className="geo-deny-mark">
-                        <circle r="6" fill={isDark ? '#4c0519' : '#ffe4e6'} stroke={color} strokeWidth="1.3" />
+                        <circle r="4.8" fill={isDark ? '#4c0519' : '#ffe4e6'} stroke={color} strokeWidth="1.1" />
                         <path
-                          d="M-3.4 -3.4 L3.4 3.4 M3.4 -3.4 L-3.4 3.4"
+                          d="M-2.5 -2.5 L2.5 2.5 M2.5 -2.5 L-2.5 2.5"
                           stroke={color}
-                          strokeWidth="1.9"
+                          strokeWidth="1.5"
                           strokeLinecap="round"
                         />
                         <animateMotion
