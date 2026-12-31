@@ -1288,8 +1288,8 @@ export const BackupsPage: React.FC<BackupsPageProps> = ({
                 </div>
                 <div>
                   <div className="mb-1 flex items-center justify-between gap-2">
-                    <label className="text-slate-500 dark:text-slate-400">
-                      {jobType === 'mysql' ? '数据库名 *' : '文件 / 文件夹路径（多路径用逗号分隔）*'}
+                    <label className="whitespace-nowrap text-slate-500 dark:text-slate-400">
+                      {jobType === 'mysql' ? '数据库名 *' : '文件 / 文件夹路径 *'}
                     </label>
                     {jobType === 'directory' && isLiveMode && (
                       <button
@@ -1297,7 +1297,7 @@ export const BackupsPage: React.FC<BackupsPageProps> = ({
                         disabled={!jobNodeId}
                         onClick={() => setFsPickerOpen(true)}
                         title={jobNodeId ? '连接目标服务器树形多选文件/文件夹并配置忽略规则' : '请先在上方选择执行节点'}
-                        className="inline-flex items-center gap-1 rounded-md border border-sky-500/40 bg-sky-500/10 px-2 py-0.5 text-[11px] font-semibold text-sky-700 transition hover:bg-sky-500/20 disabled:cursor-not-allowed disabled:opacity-45 dark:text-cyan-300"
+                        className="inline-flex shrink-0 items-center gap-1 whitespace-nowrap rounded-md border border-sky-500/40 bg-sky-500/10 px-2 py-0.5 text-[11px] font-semibold text-sky-700 transition hover:bg-sky-500/20 disabled:cursor-not-allowed disabled:opacity-45 dark:text-cyan-300"
                       >
                         <FolderTree className="h-3 w-3" />
                         浏览服务器文件
@@ -1352,14 +1352,14 @@ export const BackupsPage: React.FC<BackupsPageProps> = ({
                 {jobType === 'directory' && (
                   <div className="mt-2.5">
                     <div className="mb-1 flex items-center justify-between gap-2">
-                      <label className="text-[11px] text-slate-500 dark:text-slate-400">
-                        排除规则（类 .gitignore 语法，逗号或换行分隔，支持目录与后缀通配符）
+                      <label className="truncate text-[11px] text-slate-500 dark:text-slate-400">
+                        排除规则（类 .gitignore 语法，支持目录与后缀通配符）
                       </label>
                       {isLiveMode && jobNodeId > 0 && (
                         <button
                           type="button"
                           onClick={() => setFsPickerOpen(true)}
-                          className="text-[10.5px] font-medium text-sky-600 hover:underline dark:text-cyan-400"
+                          className="shrink-0 whitespace-nowrap text-[10.5px] font-medium text-sky-600 hover:underline dark:text-cyan-400"
                         >
                           可视化配置忽略项 →
                         </button>
