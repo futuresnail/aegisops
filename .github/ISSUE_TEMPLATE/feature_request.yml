@@ -1,0 +1,24 @@
+name: 功能建议 (Feature Request)
+description: 提出新功能想法、体验优化或适配更多云厂商的建议
+title: "[Feature]: "
+labels: ["enhancement"]
+body:
+  - type: textarea
+    id: problem
+    attributes:
+      label: 使用场景与痛点
+      description: 您希望解决什么运维或安全问题？
+    validations:
+      required: true
+  - type: textarea
+    id: proposal
+    attributes:
+      label: 期望的实现方式
+      description: 描述您期望的交互方式、配置项或兼容能力。
+    validations:
+      required: true
+  - type: textarea
+    id: extra
+    attributes:
+      label: 补充说明（可选）
+      description: 可附参考截图、同类方案或环境细节。

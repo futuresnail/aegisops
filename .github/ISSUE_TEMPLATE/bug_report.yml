@@ -1,0 +1,36 @@
+name: Bug 反馈 (Bug Report)
+description: 反馈在使用 AegisOps 海滩云卫过程中遇到的异常或故障
+title: "[Bug]: "
+labels: ["bug"]
+body:
+  - type: textarea
+    id: description
+    attributes:
+      label: 问题描述
+      description: 请简明扼要地描述遇到了什么问题。
+      placeholder: 例如：点击某按钮后报错 / 某节点防火墙未生效...
+    validations:
+      required: true
+  - type: textarea
+    id: steps
+    attributes:
+      label: 复现步骤
+      description: 列出可以稳定复现该问题的操作步骤。
+      placeholder: |
+        1. 进入「...」页面
+        2. 点击「...」
+        3. 出现报错...
+    validations:
+      required: true
+  - type: input
+    id: version
+    attributes:
+      label: 当前版本与部署方式
+      placeholder: 例如：v0.1.5 / Docker Compose (或裸机) / OpenCloudOS 9 / Ubuntu 22.04
+    validations:
+      required: true
+  - type: textarea
+    id: logs
+    attributes:
+      label: 相关日志或截图（请先脱敏真实服务器 IP 与密钥）
+      placeholder: 粘贴脱敏后的报错日志或上传截图...

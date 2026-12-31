@@ -14,6 +14,8 @@
   <img src="https://img.shields.io/badge/Frontend-React%2018%20%2B%20TypeScript-61DAFB?logo=react&logoColor=black" alt="React 18 + TypeScript">
   <img src="https://img.shields.io/badge/DB-SQLite%20%7C%20PostgreSQL%20%7C%20MySQL-4479A1" alt="Databases">
   <img src="https://img.shields.io/badge/Repository-Public-10b981" alt="Repo Status">
+  <a href="https://github.com/futuresnail/aegisops/issues"><img src="https://img.shields.io/badge/Issues-Welcome-0284c7" alt="Issues Welcome"></a>
+  <a href="https://github.com/futuresnail/aegisops/pulls"><img src="https://img.shields.io/badge/PRs-Welcome-10b981" alt="PRs Welcome"></a>
 </p>
 
 > 面向中小团队与独立开发者的多云服务器安全运维控制台：专为协助抵御 AI 自动化暴力破解、降低勒索删改备份风险与治理多云资产失管而设计（在遵守最小权限与云端版本控制/WORM 等前提下提供分层防护）。
@@ -63,26 +65,27 @@ flowchart LR
 
 ## 核心能力
 
-- **混部署零信任隐身门禁（TLS SNI / 独立端口 DROP / Nginx 444）**
-  - 官网 / 门户网站 80/443 公网直通；内部管理服务支持 Agent 内置 TLS SNI 透明门禁（共用 443 且免改 Nginx 配置）、独立端口 `iptables` 四层 DROP 或 Nginx `auth_request` 返回 `444` 静默断连。
-  - SSH 双轨白名单：公网默认 `DROP`，永久放行 CI/CD（如 Jenkins）固定 IP，人员支持一键动态放行并在到期后自动回收。
-- **动态宽带一键放行 & 按应用发放邮件邀请链接**
-  - 针对家用宽带 IP 不固定痛点，登录大盘一键放行当前公网 IP 并自动顶替旧规则。
-  - 支持自定义受保护应用并按单个应用生成一次性邀请链接，填写受邀人邮箱即可通过已配置的 SMTP 邮箱网关自动发送带 6 位核销口令的自助放行链接。
-- **只写对象存储备份与体积巡检（COS / S3）**
-  - 对照当前 [agent/internal/backup/backup.go](./agent/internal/backup/backup.go) 实现：Agent 本地通过 `mysqldump` / `tar -czf` 压缩为 `.tar.gz`、计算本地 `SHA-256` 完整性摘要并经由 HTTPS（当配置 `https://` 端点时）使用 S3/COS SigV4 `PutObject` 上传。
-  - 主机仅持有只写（`PutObject`）子账号密钥并显式禁止 `DeleteObject`，降低主机失陷后直接删除云端备份的风险，同时支持备份体积骤降预警与最近备份记录追踪。
+- **三模式宿主机防火墙接管 + 节点互联 Mesh + 原始防火墙自动备份还原**
+  - 支持 **只读观察 / 部分接管（公开 80/443 等指定端口）/ 全部接管** 三模式切换；接管前自动备份宿主机原始防火墙规则与开关状态，切回只读模式时自动无损还原。
+  - 支持按节点开启 **节点间互联（Mesh）** 并自定义互联端口范围，中心端 WSS 通道内置防自锁保护；SSH 支持固定白名单（如 Docker/Jenkins 内网定向放行）与动态放行双轨策略。
+  - 混部署零信任隐身门禁（TLS SNI / 独立端口 DROP / Nginx 444）：自动发现宝塔与标准 Nginx 站点，未授权 IP 访问直接 444 静默断连并上报拦截日志。
+- **纵览大盘地理流量图 + IP 访问历史 Gzip 归档与链路拓扑**
+  - 世界/中国地图同步展示放行与拦截流量（按区域自动汇聚，支持 1x–5x 流量速度映射与拦截呼吸灯动效），IP 访问记录支持翻页、展示最后访问时间。
+  - **冷热分层自动压缩**：历史 IP 访问/拦截日志按天以 Gzip 最高压缩比归档为 `.jsonl.gz`，查看历史或点击指定日期压缩包时**自动实时解压**并合并分页展示。
+  - **中文链路解读与网络拓扑图**：记录对方访问方式与 Gzip 压缩链路快照，点击任意记录即可展开交互式多跳网络拓扑（`来源终端 → 公网/代理/Docker 路由 → 云边界网关 → 宿主机防火墙 / Nginx 444 门禁 → 目标服务`），并支持节点拓扑图（含第 4 列对象存储备份池，支持 PNG / XMind JSON 导出）。
+- **动态宽带一键放行 & 长期多 IP / 一次性邮件邀请通道**
+  - 针对家用宽带 IP 不固定痛点，登录大盘一键放行当前公网 IP（支持 2 小时至 1 年多档有效期）；支持签发 **长期多 IP 通道**（受邀人凭自身 2FA 自主换 IP 并决定是否撤销旧 IP）或一次性邮件核销链接。
+- **多云对象存储备份池 + 树形穿梭框选文件 + 防勒索权限审计**
+  - 支持配置多个 S3 兼容对象存储桶（腾讯云 COS、阿里云 OSS、华为云 OBS、七牛云、Cloudflare R2、AWS S3、MinIO），密钥 AES-256-GCM 加密存储，默认按 `<服务器IP>/<前缀>` 自动隔离目录。
+  - **防勒索权限自动/手动四步审计**：支持一键测试与「1.上传 / 2.读取 / 3.编辑 / 4.删除」手动分步实测；检测到 `DeleteObject` 权限触发高危红警，允许同名覆盖则黄色提醒确认云端已开启文件版本控制。
+  - **远程文件树形穿梭框多选 + 类 `.gitignore` 忽略规则**：支持通过 Agent WSS 免密通道（或 SSH 密码/密钥）懒加载远程服务器目录树多选文件/文件夹，内置目录与后缀快捷忽略项并实时在树中预览忽略状态；配合多格式压缩计划（`tar.gz` / `zip` / `tar.xz` / 不压缩直传）与可视化 Cron 定时计划。
   - **重要风险提示与当前缺口**：
-    1. **同名覆盖风险与 WORM 前提**：仅限制 `PutObject` 无法防止失陷主机向已有对象键重复写入覆盖；生产防勒索**必须**在对象存储主账号控制台开启**存储桶版本控制（Versioning）**与**合规保留策略（WORM / Object Lock）**，并定期在隔离环境执行**恢复验证**。
-    2. **当前尚未内置的能力**：当前版本尚未实现备份文件**客户端加密**（请优先在存储桶侧开启服务端加密 SSE）、尚未自动校验云端版本控制/WORM 配置，也尚未内置自动化恢复演练流水线。
-    3. **恢复验证与演练步骤（上传成功 ≠ 恢复成功）**：建议按月在隔离恢复机执行：① 使用对象存储主账号或只读恢复子账号下载最新 `.tar.gz`；② 校验本地 `sha256sum` 与控制台记录一致；③ 执行 `tar -tzf` 与解压试导入测试库/目录；④ 启动验证业务核心查询通过后记录演练结果。
-- **多云域名与 TLS 证书守护**
-  - 统一纳管阿里云 DNS、DNSPod、Cloudflare 解析记录，支持节点归属关联、解析漂移对比告警、证书与域名到期提醒、高防一致性检测与故障切换演练。
-- **三层防绕过登录 + 真实短信/SMTP + 多数据库自由部署**
-  - 服务端校验的高清滑块拼图 → TOTP 2FA 动态口令 → 真实阿里云 SMS / 腾讯云 SMS / 自定义 Webhook 或 SMTP 邮箱验证码（自动兼容 `AUTH LOGIN`），零预置默认手机/邮箱，全部由用户在设置中手动绑定。
-  - 配套 4 字母运维命令 `aops`（兼容 `aegisops`）：支持 `aops otp` 查首登引导码、`aops pass` 查初始账号密码、`aops recover` / `aops recover --reset-2fa` 本机应急恢复防锁死。
-  - 支持 **裸机极速安装（免 Docker，中心端 ~30MB 内存，Agent ~13MB 内存）** 与 **Docker Compose**，支持 **SQLite WAL / PostgreSQL 12–16 / MySQL 5.7 & 8.0**，支持 6 大云厂商纳管与 Agent 自动上报真实主机名。
-  - 内置每日中文 PDF 运维安全日报、中心端/节点滚动升级与 GitHub 新版本红点提醒，并支持后台白标定制（站点名称、Logo 与域名备案号 ICP）。
+    1. **同名覆盖风险与 WORM 前提**：生产防勒索**必须**在对象存储主账号控制台收回 `DeleteObject` 权限，并开启**存储桶版本控制（Versioning）**与**合规保留策略（WORM / Object Lock）**，定期在隔离环境执行**恢复验证**。
+    2. **当前尚未内置的能力**：当前版本尚未实现备份文件**客户端加密**（请优先在存储桶侧开启服务端加密 SSE），也尚未内置自动化恢复演练流水线。
+    3. **恢复验证与演练步骤（上传成功 ≠ 恢复成功）**：建议按月在隔离恢复机执行：① 下载最新归档；② 校验本地 `sha256sum` 与控制台记录一致；③ 解压试导入测试库/目录；④ 验证业务核心查询通过后记录演练结果。
+- **多云域名、TLS 证书守护与零编译滚动升级**
+  - 统一纳管阿里云 DNS、DNSPod、Cloudflare 解析记录，支持 ACME DNS-01 自动签发续期、证书到期提醒与故障切换演练。
+  - 三层防绕过登录（高清滑块拼图 + TOTP 2FA + 阿里云/腾讯云 SMS 或 SMTP 邮箱验证码）+ `aops` 应急命令 + 每日中文 PDF 运维日报 + 远程虚拟终端（WSS 免密 / SSH 密码与密钥）+ GHCR 多架构**零编译预构建镜像**一键升级与指定节点 Agent 在线滚动升级。
 
 <a id="quick-start"></a>
 
@@ -154,6 +157,13 @@ sudo bash deploy/upgrade-center.sh --bundle /tmp/aegisops-src.tar.gz --sha256 <6
 ├── CONTRIBUTING.md  # 贡献流程、代码规范与测试要求
 └── CHANGELOG.md     # 版本演进与变更记录
 ```
+
+## 参与贡献（欢迎 Issue & PR）
+
+我们非常欢迎社区开发者提交 **Issue**（问题反馈、功能建议）与 **Pull Request**（代码贡献、文档完善）：
+
+- 提交 Bug 或功能需求：[新建 Issue](https://github.com/futuresnail/aegisops/issues/new/choose)
+- 参与代码贡献：请先阅读 [CONTRIBUTING.md](./CONTRIBUTING.md)，Fork 仓库后创建特性分支并提交 [Pull Request](https://github.com/futuresnail/aegisops/pulls)
 
 ## 开源许可与安全说明
 
