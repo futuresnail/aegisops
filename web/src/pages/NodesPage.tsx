@@ -11,6 +11,7 @@ import {
   HelpCircle,
   KeyRound,
   MemoryStick,
+  Network,
   Plus,
   Server,
   Shield,
@@ -21,9 +22,10 @@ import {
 } from 'lucide-react';
 import type { EChartsCoreOption } from 'echarts/core';
 import { EChartBox } from '../components/EChartBox';
+import { NetworkTopologyModal } from '../components/NetworkTopologyModal';
 import { WebSSHTerminalModal } from '../components/WebSSHTerminalModal';
 import { enrollSelfHost, fetchNodeMetrics, fetchSelfHostStatus, NodeMetricPoint, NodeMetricRange, SelfHostStatusDTO } from '../lib/apiClient';
-import { CloudProvider, ServerNode, ThemeMode } from '../types';
+import { AccessGrant, CloudProvider, ServerNode, ThemeMode } from '../types';
 
 const CLOUD_PROVIDERS: CloudProvider[] = ['腾讯云', '阿里云', '华为云', '火山引擎', '百度智能云', '其他云'];
 
@@ -83,7 +85,10 @@ interface NodesPageProps {
   theme: ThemeMode;
   isLiveMode?: boolean;
   centerVersion?: string;
+  siteName?: string;
+  clientIp?: string;
   nodes: ServerNode[];
+  grants?: AccessGrant[];
   initialSelectedId?: number;
   onAddNode: (node: ServerNode) => Promise<NodeActionResult> | NodeActionResult | void;
   onUpdateNode?: (
@@ -127,7 +132,10 @@ export const NodesPage: React.FC<NodesPageProps> = ({
   theme,
   isLiveMode = false,
   centerVersion = 'v0.1.4',
+  siteName = 'AegisOps 海滩云卫',
+  clientIp = '',
   nodes,
+  grants = [],
   initialSelectedId,
   onAddNode,
   onUpdateNode,
@@ -144,6 +152,7 @@ export const NodesPage: React.FC<NodesPageProps> = ({
 }) => {
   const [fwModeBusy, setFwModeBusy] = useState(false);
   const [fwOpenPortsDraft, setFwOpenPortsDraft] = useState('80,443');
+  const [showTopology, setShowTopology] = useState(false);
   const [providerFilter, setProviderFilter] = useState<'全部' | CloudProvider>('全部');
   const [selectedId, setSelectedId] = useState<number>(initialSelectedId ?? nodes[0]?.id ?? 0);
 
@@ -726,21 +735,32 @@ export const NodesPage: React.FC<NodesPageProps> = ({
     <div className="space-y-4">
       {/* Toolbar */}
       <div className="flex flex-wrap items-center justify-between gap-3">
-        <div className="flex flex-wrap items-center gap-1 rounded-lg border border-slate-200 bg-white p-1 dark:border-slate-800 dark:bg-slate-900/70">
-          {(['全部', ...activeProviders] as const).map((tab) => (
-            <button
-              key={tab}
-              type="button"
-              onClick={() => setProviderFilter(tab)}
-              className={`whitespace-nowrap rounded-[10px] px-2.5 py-1.5 text-xs font-medium transition-colors ${
-                providerFilter === tab
-                  ? 'bg-sky-500/15 text-sky-700 dark:bg-cyan-500/20 dark:text-cyan-300'
-                  : 'text-slate-500 hover:text-slate-800 dark:text-slate-400 dark:hover:text-slate-200'
-              }`}
-            >
-              {tab}
-            </button>
-          ))}
+        <div className="flex flex-wrap items-center gap-2">
+          <div className="flex flex-wrap items-center gap-1 rounded-lg border border-slate-200 bg-white p-1 dark:border-slate-800 dark:bg-slate-900/70">
+            {(['全部', ...activeProviders] as const).map((tab) => (
+              <button
+                key={tab}
+                type="button"
+                onClick={() => setProviderFilter(tab)}
+                className={`whitespace-nowrap rounded-[10px] px-2.5 py-1.5 text-xs font-medium transition-colors ${
+                  providerFilter === tab
+                    ? 'bg-sky-500/15 text-sky-700 dark:bg-cyan-500/20 dark:text-cyan-300'
+                    : 'text-slate-500 hover:text-slate-800 dark:text-slate-400 dark:hover:text-slate-200'
+                }`}
+              >
+                {tab}
+              </button>
+            ))}
+          </div>
+          <button
+            type="button"
+            onClick={() => setShowTopology(true)}
+            className="inline-flex items-center gap-1.5 whitespace-nowrap rounded-lg border border-sky-500/35 bg-sky-500/10 px-3 py-2 text-xs font-semibold text-sky-700 transition hover:bg-sky-500/20 dark:border-cyan-500/35 dark:bg-cyan-500/10 dark:text-cyan-300 dark:hover:bg-cyan-500/20"
+            title="查看多云节点互联与个人放行通讯拓扑图（支持下载 PNG/SVG）"
+          >
+            <Network className="h-3.5 w-3.5" />
+            拓扑图
+          </button>
         </div>
 
         <button
@@ -2027,6 +2047,16 @@ export const NodesPage: React.FC<NodesPageProps> = ({
           </div>
         </div>
       )}
+
+      <NetworkTopologyModal
+        open={showTopology}
+        theme={theme}
+        siteName={siteName}
+        clientIp={clientIp}
+        nodes={nodes}
+        grants={grants}
+        onClose={() => setShowTopology(false)}
+      />
     </div>
   );
 };

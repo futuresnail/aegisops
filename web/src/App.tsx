@@ -1177,7 +1177,18 @@ export default function App() {
                 退出
               </button>
             </div>
-            <div className="mt-2 border-t border-slate-200/70 pt-2 dark:border-slate-800/80">
+            <div className="mt-2 flex items-center gap-1 border-t border-slate-200/70 pt-2 dark:border-slate-800/80">
+              <a
+                href="https://github.com/futuresnail/aegisops"
+                target="_blank"
+                rel="noreferrer"
+                title="访问 GitHub 开源仓库 (futuresnail/aegisops)"
+                className="inline-flex h-6 w-6 shrink-0 items-center justify-center rounded-md text-slate-500 transition hover:bg-slate-200/70 hover:text-slate-900 dark:text-slate-400 dark:hover:bg-slate-800 dark:hover:text-white"
+              >
+                <svg viewBox="0 0 24 24" className="h-3.5 w-3.5 fill-current" aria-hidden="true">
+                  <path d="M12 0.3C5.37 0.3 0 5.67 0 12.3c0 5.3 3.44 9.8 8.21 11.39.6.11.82-.26.82-.58 0-.29-.01-1.05-.02-2.06-3.34.73-4.04-1.61-4.04-1.61-.55-1.39-1.34-1.76-1.34-1.76-1.09-.75.08-.73.08-.73 1.21.08 1.85 1.24 1.85 1.24 1.07 1.84 2.81 1.31 3.5 1 .11-.78.42-1.31.76-1.61-2.67-.3-5.47-1.33-5.47-5.93 0-1.31.47-2.38 1.24-3.22-.13-.3-.54-1.52.12-3.18 0 0 1.01-.32 3.3 1.23a11.5 11.5 0 0 1 6.01 0c2.29-1.55 3.3-1.23 3.3-1.23.66 1.66.25 2.88.12 3.18.77.84 1.24 1.91 1.24 3.22 0 4.61-2.81 5.63-5.48 5.92.43.37.81 1.1.81 2.22 0 1.61-.01 2.9-.01 3.29 0 .32.21.7.82.58C20.57 22.1 24 17.6 24 12.3 24 5.67 18.63 0.3 12 0.3z" />
+                </svg>
+              </a>
               <button
                 type="button"
                 onClick={async () => {
@@ -1199,9 +1210,9 @@ export default function App() {
                       // fallback to cached current version toast
                     }
                   }
-                  showToast(`当前已是最新版本（${versionInfo?.current_version || 'v0.1.1'}）`);
+                  showToast(`当前已是最新版本（${versionInfo?.current_version || 'v0.1.4'}）`);
                 }}
-                className="flex w-full items-center justify-between rounded-md px-1.5 py-1 text-[11px] transition hover:bg-slate-200/60 dark:hover:bg-slate-800/70"
+                className="flex min-w-0 flex-1 items-center justify-between rounded-md px-1.5 py-1 text-[11px] transition hover:bg-slate-200/60 dark:hover:bg-slate-800/70"
                 title={
                   versionInfo?.has_update
                     ? `发现 GitHub 新版本 ${versionInfo.latest_version}，点击查看更新`
@@ -1210,7 +1221,7 @@ export default function App() {
               >
                 <span className="flex items-center gap-1.5 font-mono text-slate-500 dark:text-slate-400">
                   <ArrowUpCircle className="h-3.5 w-3.5 text-sky-500 dark:text-cyan-400" />
-                  <span>{versionInfo?.current_version || 'v0.1.1'}</span>
+                  <span>{versionInfo?.current_version || 'v0.1.4'}</span>
                 </span>
                 {versionInfo?.has_update ? (
                   <span className="inline-flex items-center gap-1 rounded-full bg-rose-500/15 px-1.5 py-0.5 text-[10px] font-semibold text-rose-600 dark:text-rose-300">
@@ -1378,8 +1389,11 @@ export default function App() {
               <NodesPage
                 theme={theme}
                 isLiveMode={isLiveMode}
-                centerVersion={versionInfo?.current_version || 'v0.1.2'}
+                centerVersion={versionInfo?.current_version || 'v0.1.4'}
+                siteName={branding.site_name}
+                clientIp={clientIp}
                 nodes={nodes}
+                grants={grants}
                 onRefreshNodes={refreshLiveClusterData}
                 initialSelectedId={selectedNodeId}
                 onAddNode={handleAddNode}
