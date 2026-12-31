@@ -3,8 +3,12 @@ package scheduler
 import (
 	"fmt"
 	"log"
+	"net"
+	"net/url"
 	"os"
+	"strconv"
 	"strings"
+	"sync"
 	"time"
 
 	"ops-monitor/server/internal/acl"
@@ -378,8 +382,10 @@ func SyncNodeACL(db *gorm.DB, hub *ws.Hub, node *model.Node) bool {
 		log.Printf("[ACL] abort sync for node %d: DB read failed: %v", node.ID, err)
 		return false
 	}
+	var allNodes []model.Node
+	_ = db.Find(&allNodes).Error
 	ver := CurrentPolicyVersion(db)
-	sent, _ := pushACLToNode(db, hub, node, grants, ver, 0)
+	sent, _ := pushACLToNode(db, hub, node, allNodes, grants, ver, 0)
 	return sent
 }
 
@@ -391,12 +397,14 @@ func SyncNodeACLForGrant(db *gorm.DB, hub *ws.Hub, node *model.Node, grantID uin
 		log.Printf("[ACL] abort retry sync for node %d: DB read failed: %v", node.ID, err)
 		return false, ""
 	}
+	var allNodes []model.Node
+	_ = db.Find(&allNodes).Error
 	ver, err := NextPolicyVersion(db)
 	if err != nil {
 		log.Printf("[ACL] abort retry sync for node %d: allocate policy version failed: %v", node.ID, err)
 		return false, ""
 	}
-	sent, cmdID := pushACLToNode(db, hub, node, grants, ver, grantID)
+	sent, cmdID := pushACLToNode(db, hub, node, allNodes, grants, ver, grantID)
 	if grantID > 0 {
 		RecomputeGrantSyncStatus(db, grantID)
 	}
@@ -436,7 +444,7 @@ func SyncTargetNodesACL(db *gorm.DB, hub *ws.Hub, grantID uint, targetNodeIDs st
 	}
 	queued := 0
 	for i := range targets {
-		sent, _ := pushACLToNode(db, hub, &targets[i], grants, ver, grantID)
+		sent, _ := pushACLToNode(db, hub, &targets[i], allNodes, grants, ver, grantID)
 		if sent {
 			queued++
 		}
@@ -450,7 +458,7 @@ func SyncAllNodesACL(db *gorm.DB, hub *ws.Hub) (int, int) {
 	return queued, total
 }
 
-func pushACLToNode(db *gorm.DB, hub *ws.Hub, node *model.Node, grants []model.AccessGrant, version int64, grantID uint) (bool, string) {
+func pushACLToNode(db *gorm.DB, hub *ws.Hub, node *model.Node, allNodes []model.Node, grants []model.AccessGrant, version int64, grantID uint) (bool, string) {
 	now := time.Now()
 	cmdID := fmt.Sprintf("acl-%d-%d-%s", node.ID, version, crypto.GenerateRandomToken(4))
 	rules := buildRulesForNode(node.ID, grants, now)
@@ -461,6 +469,10 @@ func pushACLToNode(db *gorm.DB, hub *ws.Hub, node *model.Node, grants []model.Ac
 			hasPortRules = true
 			break
 		}
+	}
+	rules = appendSystemAndMeshRules(node, allNodes, rules)
+	if !hasPortRules && node.InterNodeMesh && strings.TrimSpace(node.InterNodeMeshPorts) != "" {
+		hasPortRules = true
 	}
 
 	// Detect legacy connected agent that explicitly advertised capabilities without port_rules
@@ -689,6 +701,168 @@ func buildRulesForNode(nodeID uint, grants []model.AccessGrant, now time.Time) [
 			Type:      g.GrantType,
 			ExpiresAt: expUnix,
 		})
+	}
+	return rules
+}
+
+var (
+	centerInfoMu      sync.Mutex
+	centerInfoCacheIP map[string]bool
+	centerInfoPort    int
+	centerInfoAt      time.Time
+)
+
+func detectCenterHostInfo() (map[string]bool, int) {
+	centerInfoMu.Lock()
+	defer centerInfoMu.Unlock()
+	if time.Since(centerInfoAt) < 5*time.Minute && centerInfoPort > 0 {
+		return centerInfoCacheIP, centerInfoPort
+	}
+	ips := map[string]bool{}
+	port := 443
+	rawURL := strings.TrimSpace(os.Getenv("OPS_PUBLIC_URL"))
+	if rawURL != "" {
+		if u, err := url.Parse(rawURL); err == nil {
+			if u.Scheme == "http" {
+				port = 80
+			}
+			if pStr := u.Port(); pStr != "" {
+				if p, err := strconv.Atoi(pStr); err == nil && p >= 1 && p <= 65535 {
+					port = p
+				}
+			}
+			host := strings.TrimSpace(u.Hostname())
+			if host != "" {
+				if ip := net.ParseIP(host); ip != nil {
+					if v4 := ip.To4(); v4 != nil {
+						ips[v4.String()] = true
+					}
+				} else if resolved, err := net.LookupHost(host); err == nil {
+					for _, addr := range resolved {
+						if ip := net.ParseIP(addr); ip != nil {
+							if v4 := ip.To4(); v4 != nil {
+								ips[v4.String()] = true
+							}
+						}
+					}
+				}
+			}
+		}
+	}
+	if ifAddrs, err := net.InterfaceAddrs(); err == nil {
+		for _, a := range ifAddrs {
+			if ipNet, ok := a.(*net.IPNet); ok && !ipNet.IP.IsLoopback() {
+				if v4 := ipNet.IP.To4(); v4 != nil {
+					ips[v4.String()] = true
+				}
+			}
+		}
+	}
+	centerInfoCacheIP = ips
+	centerInfoPort = port
+	centerInfoAt = time.Now()
+	return ips, port
+}
+
+func normalizeIPv4String(raw string) string {
+	s := strings.TrimSpace(raw)
+	if idx := strings.IndexByte(s, '/'); idx > 0 {
+		s = s[:idx]
+	}
+	ip := net.ParseIP(s)
+	if ip == nil {
+		return ""
+	}
+	v4 := ip.To4()
+	if v4 == nil || v4.IsLoopback() {
+		return ""
+	}
+	return v4.String()
+}
+
+func isCenterHostNode(node *model.Node, centerIPs map[string]bool) bool {
+	if node == nil {
+		return false
+	}
+	if pub := normalizeIPv4String(node.PublicIP); pub != "" && centerIPs[pub] {
+		return true
+	}
+	if priv := normalizeIPv4String(node.PrivateIP); priv != "" && centerIPs[priv] {
+		return true
+	}
+	return false
+}
+
+// appendSystemAndMeshRules injects:
+// 1. Center WSS Self-Lockout Safeguard: when the Center host itself is in partial/full firewall takeover,
+//    always allow all managed nodes' IPs (including self hairpin IP) to reach the Center HTTPS/WSS port so
+//    Agents can never be locked out of heartbeat/WSS uploads.
+// 2. Per-node Inter-Node Mesh: when node.InterNodeMesh is enabled, allow other managed nodes' public & private IPs
+//    on either all ports (empty InterNodeMeshPorts) or the specified port list/ranges.
+func appendSystemAndMeshRules(node *model.Node, allNodes []model.Node, rules []ws.ACLRule) []ws.ACLRule {
+	if node == nil || len(allNodes) == 0 {
+		return rules
+	}
+	fwMode := strings.TrimSpace(node.FirewallMode)
+	centerIPs, centerPort := detectCenterHostInfo()
+
+	// 1. Center WSS self-lockout safeguard (always on when center host is under firewall takeover)
+	if (fwMode == "full" || fwMode == "partial") && isCenterHostNode(node, centerIPs) {
+		seen := map[string]bool{}
+		wssPortRule := []acl.PortRule{{
+			Protocol: "tcp",
+			Ranges:   []acl.PortRange{{Start: centerPort, End: centerPort}},
+			Spec:     strconv.Itoa(centerPort),
+		}}
+		for _, peer := range allNodes {
+			for _, rawIP := range []string{peer.PublicIP, peer.PrivateIP} {
+				ip := normalizeIPv4String(rawIP)
+				if ip == "" || seen[ip] {
+					continue
+				}
+				seen[ip] = true
+				rules = append(rules, ws.ACLRule{
+					IP:        ip,
+					PortRules: wssPortRule,
+					Type:      "center_wss_safeguard",
+					ExpiresAt: 0,
+				})
+			}
+		}
+	}
+
+	// 2. Optional per-node Inter-Node Mesh (default disabled for zero-trust isolation)
+	if node.InterNodeMesh {
+		spec := strings.TrimSpace(node.InterNodeMeshPorts)
+		var meshPortRules []acl.PortRule
+		if spec != "" && spec != "*" && !strings.EqualFold(spec, "all") && spec != "1-65535" {
+			if ranges, allPorts, err := acl.ParsePortSpec(spec); err == nil && !allPorts && len(ranges) > 0 {
+				meshPortRules = []acl.PortRule{{
+					Protocol: "both",
+					Ranges:   ranges,
+					Spec:     spec,
+				}}
+			}
+		}
+		seen := map[string]bool{}
+		for _, peer := range allNodes {
+			if peer.ID == node.ID {
+				continue
+			}
+			for _, rawIP := range []string{peer.PublicIP, peer.PrivateIP} {
+				ip := normalizeIPv4String(rawIP)
+				if ip == "" || seen[ip] {
+					continue
+				}
+				seen[ip] = true
+				rules = append(rules, ws.ACLRule{
+					IP:        ip,
+					PortRules: meshPortRules,
+					Type:      "inter_node_mesh",
+					ExpiresAt: 0,
+				})
+			}
+		}
 	}
 	return rules
 }

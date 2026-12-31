@@ -147,23 +147,44 @@ export const NetworkTopologyModal: React.FC<NetworkTopologyModalProps> = ({
     }));
   }, [nodes, svgH]);
 
-  // Inter-node links (nodes in the same cloud provider or center-to-worker mesh)
+  // Inter-node links: strictly reflect REAL per-node interNodeMesh firewall configuration!
   const interNodeLinks = useMemo(() => {
-    const pairs: Array<{ fromIdx: number; toIdx: number; label: string; sameCloud: boolean }> = [];
+    const pairs: Array<{ fromIdx: number; toIdx: number; label: string; shortLabel: string; sameCloud: boolean }> = [];
     for (let i = 0; i < serverPos.length; i++) {
       for (let j = i + 1; j < serverPos.length; j++) {
         const a = serverPos[i].node;
         const b = serverPos[j].node;
+        const aMesh = Boolean(a.interNodeMesh);
+        const bMesh = Boolean(b.interNodeMesh);
+        if (!aMesh && !bMesh) continue;
         const sameCloud = a.provider === b.provider;
+        const fmtPorts = (p?: string) => (p && p.trim() ? `端口 ${p.trim()}` : '全端口');
+        let label = '';
+        let shortLabel = '';
+        if (aMesh && bMesh) {
+          const pA = fmtPorts(a.interNodeMeshPorts);
+          const pB = fmtPorts(b.interNodeMeshPorts);
+          label = `双向互联 (${pA === pB ? pA : `${pA} / ${pB}`})`;
+          shortLabel = pA === pB ? `双向·${pA}` : '双向互联';
+        } else if (aMesh) {
+          const pA = fmtPorts(a.interNodeMeshPorts);
+          label = `${b.name} → ${a.name} (${pA})`;
+          shortLabel = pA;
+        } else {
+          const pB = fmtPorts(b.interNodeMeshPorts);
+          label = `${a.name} → ${b.name} (${pB})`;
+          shortLabel = pB;
+        }
         pairs.push({
           fromIdx: i,
           toIdx: j,
-          label: sameCloud ? `${a.provider} VPC 互联` : '跨云加密通讯',
+          label,
+          shortLabel,
           sameCloud,
         });
       }
     }
-    return pairs.slice(0, 10);
+    return pairs.slice(0, 12);
   }, [serverPos]);
 
   if (!open) return null;
@@ -657,7 +678,7 @@ export const NetworkTopologyModal: React.FC<NetworkTopologyModalProps> = ({
                         fontSize="9"
                         fontFamily="system-ui, sans-serif"
                       >
-                        {lnk.sameCloud ? '同云互联' : '跨云'}
+                        {lnk.shortLabel.length > 14 ? lnk.shortLabel.slice(0, 14) + '…' : lnk.shortLabel}
                       </text>
                     </g>
                   );

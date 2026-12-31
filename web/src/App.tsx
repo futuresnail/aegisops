@@ -1531,34 +1531,59 @@ export default function App() {
                     }
                   }
                 }}
-                onUpdateFirewallMode={async (nodeId, mode, openPorts) => {
+                onUpdateFirewallMode={async (nodeId, mode, openPorts, interNodeMesh, interNodeMeshPorts) => {
                   if (isLiveMode) {
                     try {
+                      const payload: Record<string, unknown> = {
+                        firewall_mode: mode,
+                        firewall_open_ports: openPorts,
+                      };
+                      if (typeof interNodeMesh === 'boolean') {
+                        payload.inter_node_mesh = interNodeMesh;
+                      }
+                      if (typeof interNodeMeshPorts === 'string') {
+                        payload.inter_node_mesh_ports = interNodeMeshPorts;
+                      }
                       await apiFetch(`/api/nodes/${nodeId}/firewall-mode`, {
                         method: 'PUT',
-                        body: JSON.stringify({ firewall_mode: mode, firewall_open_ports: openPorts }),
+                        body: JSON.stringify(payload),
                       });
                       await refreshLiveClusterData();
+                      const meshTip =
+                        typeof interNodeMesh === 'boolean'
+                          ? interNodeMesh
+                            ? ` · 节点互联：已开启（${interNodeMeshPorts?.trim() ? `端口 ${interNodeMeshPorts.trim()}` : '全部端口'}）`
+                            : ' · 节点互联：已关闭（仅接管规则 + 中心端 WSS 上传）'
+                          : '';
                       showToast(
-                        mode === 'full'
-                          ? '已切换为「全部接管」（含 80/443 在内的全部端口默认拦截，接管前已自动备份原防火墙）'
+                        (mode === 'full'
+                          ? '已切换为「全部接管」（含 80/443 在内的全部端口默认拦截，已自动保障中心端 WSS 上传）'
                           : mode === 'partial'
-                            ? `已切换为「部分接管」（对外放行端口: ${openPorts || '80,443'}，其余端口默认拦截，接管前已自动备份原防火墙）`
-                            : '已切换回「只读监控」，并自动还原接管前备份的宿主机原始防火墙状态与规则',
+                            ? `已切换为「部分接管」（对外放行端口: ${openPorts || '80,443'}，其余端口默认拦截）`
+                            : '已切换回「只读监控」，并自动还原接管前备份的宿主机原始防火墙状态与规则') + meshTip,
                       );
                       return { ok: true };
                     } catch (err) {
-                      const msg = err instanceof Error ? err.message : '切换防火墙模式失败';
+                      const msg = err instanceof Error ? err.message : '保存防火墙与互联策略失败';
                       showToast(msg);
                       return { ok: false, error: msg };
                     }
                   }
                   setNodes((prev) =>
                     prev.map((n) =>
-                      n.id === nodeId ? { ...n, firewallMode: mode, firewallOpenPorts: openPorts ?? n.firewallOpenPorts } : n,
+                      n.id === nodeId
+                        ? {
+                            ...n,
+                            firewallMode: mode,
+                            firewallOpenPorts: openPorts ?? n.firewallOpenPorts,
+                            interNodeMesh: typeof interNodeMesh === 'boolean' ? interNodeMesh : n.interNodeMesh,
+                            interNodeMeshPorts:
+                              typeof interNodeMeshPorts === 'string' ? interNodeMeshPorts : n.interNodeMeshPorts,
+                          }
+                        : n,
                     ),
                   );
-                  showToast(`演示模式：已切换为 ${mode === 'full' ? '全部接管' : mode === 'partial' ? '部分接管' : '只读监控'}`);
+                  showToast(`演示模式：已保存防火墙与节点互联策略`);
                   return { ok: true };
                 }}
                 onUpdateProtectedPorts={async (nodeId, rules) => {

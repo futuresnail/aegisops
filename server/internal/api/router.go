@@ -1650,8 +1650,10 @@ func (s *Server) handleUpdateNodeFirewallMode(c *gin.Context) {
 		return
 	}
 	var req struct {
-		FirewallMode      string `json:"firewall_mode" binding:"required"`
-		FirewallOpenPorts string `json:"firewall_open_ports"`
+		FirewallMode       string  `json:"firewall_mode" binding:"required"`
+		FirewallOpenPorts  string  `json:"firewall_open_ports"`
+		InterNodeMesh      *bool   `json:"inter_node_mesh"`
+		InterNodeMeshPorts *string `json:"inter_node_mesh_ports"`
 	}
 	if err := c.ShouldBindJSON(&req); err != nil {
 		c.JSON(http.StatusBadRequest, gin.H{"error": "请指定防火墙模式（monitor、partial 或 full）"})
@@ -1698,10 +1700,33 @@ func (s *Server) handleUpdateNodeFirewallMode(c *gin.Context) {
 	}
 	cleanOpenPorts := strings.Join(cleaned, ",")
 
+	interNodeMesh := node.InterNodeMesh
+	if req.InterNodeMesh != nil {
+		interNodeMesh = *req.InterNodeMesh
+	}
+	interNodeMeshPorts := strings.TrimSpace(node.InterNodeMeshPorts)
+	if req.InterNodeMeshPorts != nil {
+		rawMeshPorts := strings.TrimSpace(*req.InterNodeMeshPorts)
+		if rawMeshPorts == "" || rawMeshPorts == "*" || strings.EqualFold(rawMeshPorts, "all") || rawMeshPorts == "1-65535" {
+			interNodeMeshPorts = ""
+		} else {
+			if _, allPorts, err := acl.ParsePortSpec(rawMeshPorts); err != nil {
+				c.JSON(http.StatusBadRequest, gin.H{"error": fmt.Sprintf("无效的节点互联端口范围: %v（示例: 3306,6379,8000-8099）", err)})
+				return
+			} else if allPorts {
+				interNodeMeshPorts = ""
+			} else {
+				interNodeMeshPorts = rawMeshPorts
+			}
+		}
+	}
+
 	user := c.MustGet("user").(*model.User)
 	if err := s.db.Model(&node).Updates(map[string]any{
-		"firewall_mode":       mode,
-		"firewall_open_ports": cleanOpenPorts,
+		"firewall_mode":         mode,
+		"firewall_open_ports":   cleanOpenPorts,
+		"inter_node_mesh":       interNodeMesh,
+		"inter_node_mesh_ports": interNodeMeshPorts,
 	}).Error; err != nil {
 		c.JSON(http.StatusInternalServerError, gin.H{"error": "保存节点防火墙模式失败"})
 		return
@@ -1712,20 +1737,30 @@ func (s *Server) handleUpdateNodeFirewallMode(c *gin.Context) {
 	} else if mode == "full" {
 		modeLabel = "全部接管（含 80/443 在内的全部 1-65535 端口默认拦截，仅白名单 IP 可访问）"
 	}
+	meshLabel := "关闭（节点间隔离，仅保障中心端 WSS 上传）"
+	if interNodeMesh {
+		if interNodeMeshPorts == "" {
+			meshLabel = "开启（允许其他已纳管节点访问全部端口）"
+		} else {
+			meshLabel = fmt.Sprintf("开启（允许其他已纳管节点访问端口: %s）", interNodeMeshPorts)
+		}
+	}
 	s.db.Create(&model.AuditLog{
 		Actor:    user.Username,
 		Action:   "update_firewall_mode",
 		Target:   node.Name,
 		ClientIP: s.clientIP(c),
-		Detail:   fmt.Sprintf("切换节点 %s 防火墙模式为：%s", node.Name, modeLabel),
+		Detail:   fmt.Sprintf("切换节点 %s 防火墙模式为：%s；节点间互联：%s", node.Name, modeLabel, meshLabel),
 	})
 	ver, queued, _ := scheduler.SyncTargetNodesACL(s.db, s.hub, 0, fmt.Sprintf("%d", node.ID))
 	c.JSON(http.StatusOK, gin.H{
-		"node_id":             node.ID,
-		"firewall_mode":       mode,
-		"firewall_open_ports": cleanOpenPorts,
-		"policy_version":      ver,
-		"queued":              queued > 0,
+		"node_id":               node.ID,
+		"firewall_mode":         mode,
+		"firewall_open_ports":   cleanOpenPorts,
+		"inter_node_mesh":       interNodeMesh,
+		"inter_node_mesh_ports": interNodeMeshPorts,
+		"policy_version":        ver,
+		"queued":                queued > 0,
 	})
 }
 

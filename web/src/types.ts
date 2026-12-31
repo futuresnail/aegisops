@@ -31,6 +31,8 @@ export interface ServerNode {
   gitSshPort: number;
   firewallMode?: 'monitor' | 'partial' | 'full';
   firewallOpenPorts?: string;
+  interNodeMesh?: boolean;
+  interNodeMeshPorts?: string;
   protectedPortsJson?: string;
   nginxSites?: NginxSiteItem[];
   osInfo: string;

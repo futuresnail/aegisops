@@ -126,6 +126,8 @@ interface NodesPageProps {
     nodeId: number,
     mode: 'monitor' | 'partial' | 'full',
     openPorts?: string,
+    interNodeMesh?: boolean,
+    interNodeMeshPorts?: string,
   ) => Promise<{ ok: boolean; error?: string }>;
   onUpdateProtectedPorts?: (nodeId: number, rules: ProtectedPortRule[]) => Promise<{ ok: boolean; error?: string }>;
   onRefreshNodes?: () => Promise<void> | void;
@@ -156,6 +158,8 @@ export const NodesPage: React.FC<NodesPageProps> = ({
 }) => {
   const [fwModeBusy, setFwModeBusy] = useState(false);
   const [fwOpenPortsDraft, setFwOpenPortsDraft] = useState('80,443');
+  const [meshPortScope, setMeshPortScope] = useState<'all' | 'custom'>('all');
+  const [meshPortsDraft, setMeshPortsDraft] = useState('');
   const [showTopology, setShowTopology] = useState(false);
   const [draggingNodeId, setDraggingNodeId] = useState<number | null>(null);
   const [dragOverNodeId, setDragOverNodeId] = useState<number | null>(null);
@@ -594,6 +598,13 @@ export const NodesPage: React.FC<NodesPageProps> = ({
   const [metricRange, setMetricRange] = useState<NodeMetricRange>('1h');
   const [liveMetrics, setLiveMetrics] = useState<NodeMetricPoint[]>([]);
   const selectedNodeIdVal = selectedNode?.id ?? 0;
+
+  useEffect(() => {
+    setFwOpenPortsDraft(selectedNode?.firewallOpenPorts || '80,443');
+    const mp = (selectedNode?.interNodeMeshPorts || '').trim();
+    setMeshPortsDraft(mp);
+    setMeshPortScope(mp ? 'custom' : 'all');
+  }, [selectedNodeIdVal, selectedNode?.firewallOpenPorts, selectedNode?.interNodeMeshPorts]);
 
   useEffect(() => {
     if (!isLiveMode || !selectedNodeIdVal) {
@@ -1139,13 +1150,26 @@ export const NodesPage: React.FC<NodesPageProps> = ({
                       ? 'partial'
                       : 'monitor';
                 const savedOpenPorts = selectedNode.firewallOpenPorts || '80,443';
+                const savedMeshEnabled = Boolean(selectedNode.interNodeMesh);
+                const savedMeshPorts = (selectedNode.interNodeMeshPorts || '').trim();
                 const isOldAgent = Boolean(
                   selectedNode.controlChannel === 'ws' && centerVersion && selectedNode.agentVersion && selectedNode.agentVersion !== centerVersion,
                 );
-                const applyMode = async (nextMode: 'monitor' | 'partial' | 'full', portsVal?: string) => {
+                const applyMode = async (
+                  nextMode: 'monitor' | 'partial' | 'full',
+                  portsVal?: string,
+                  nextMesh?: boolean,
+                  nextMeshPorts?: string,
+                ) => {
                   setFwModeBusy(true);
                   try {
-                    await onUpdateFirewallMode(selectedNode.id, nextMode, portsVal ?? savedOpenPorts);
+                    await onUpdateFirewallMode(
+                      selectedNode.id,
+                      nextMode,
+                      portsVal ?? savedOpenPorts,
+                      nextMesh ?? savedMeshEnabled,
+                      nextMeshPorts ?? savedMeshPorts,
+                    );
                   } finally {
                     setFwModeBusy(false);
                   }
@@ -1251,6 +1275,113 @@ export const NodesPage: React.FC<NodesPageProps> = ({
                         </button>
                       </div>
                     )}
+
+                    {/* Inter-Node Mesh Toggle + All/Custom Ports */}
+                    <div className="mt-2.5 border-t border-slate-200/80 pt-2.5 text-[11px] dark:border-slate-800">
+                      <div className="flex flex-wrap items-center justify-between gap-2">
+                        <label className="inline-flex cursor-pointer items-center gap-2 select-none">
+                          <input
+                            type="checkbox"
+                            disabled={fwModeBusy}
+                            checked={savedMeshEnabled}
+                            onChange={(e) => {
+                              const checked = e.target.checked;
+                              if (checked) {
+                                const hasCustom = Boolean(savedMeshPorts);
+                                setMeshPortScope(hasCustom ? 'custom' : 'all');
+                                setMeshPortsDraft(savedMeshPorts);
+                                void applyMode(curMode, savedOpenPorts, true, savedMeshPorts);
+                              } else {
+                                void applyMode(curMode, savedOpenPorts, false, savedMeshPorts);
+                              }
+                            }}
+                            className="h-3.5 w-3.5 rounded border-slate-300 text-sky-600 focus:ring-sky-500 dark:border-slate-600 dark:bg-slate-900"
+                          />
+                          <span className="font-semibold text-slate-700 dark:text-slate-200">
+                            允许与其他已纳管节点互联
+                          </span>
+                          <span
+                            className={`rounded px-1.5 py-0.5 text-[10px] font-medium ${
+                              savedMeshEnabled
+                                ? 'bg-violet-500/15 text-violet-700 dark:text-violet-300'
+                                : 'bg-slate-500/10 text-slate-500 dark:text-slate-400'
+                            }`}
+                          >
+                            {savedMeshEnabled
+                              ? savedMeshPorts
+                                ? `已开启 · 端口 ${savedMeshPorts}`
+                                : '已开启 · 全部端口'
+                              : '未开启 · 节点隔离'}
+                          </span>
+                        </label>
+
+                        {savedMeshEnabled && (
+                          <div className="inline-flex items-center rounded-md border border-slate-200 bg-white p-0.5 text-[10px] font-semibold dark:border-slate-700 dark:bg-slate-900">
+                            <button
+                              type="button"
+                              disabled={fwModeBusy}
+                              onClick={() => {
+                                setMeshPortScope('all');
+                                setMeshPortsDraft('');
+                                void applyMode(curMode, savedOpenPorts, true, '');
+                              }}
+                              className={`rounded px-2 py-0.5 transition ${
+                                meshPortScope === 'all' && !savedMeshPorts
+                                  ? 'bg-violet-600 text-white shadow-xs'
+                                  : 'text-slate-500 hover:text-slate-800 dark:text-slate-400 dark:hover:text-white'
+                              }`}
+                            >
+                              全部端口
+                            </button>
+                            <button
+                              type="button"
+                              disabled={fwModeBusy}
+                              onClick={() => {
+                                setMeshPortScope('custom');
+                                if (!meshPortsDraft && savedMeshPorts) {
+                                  setMeshPortsDraft(savedMeshPorts);
+                                }
+                              }}
+                              className={`rounded px-2 py-0.5 transition ${
+                                meshPortScope === 'custom' || Boolean(savedMeshPorts)
+                                  ? 'bg-violet-600 text-white shadow-xs'
+                                  : 'text-slate-500 hover:text-slate-800 dark:text-slate-400 dark:hover:text-white'
+                              }`}
+                            >
+                              指定端口
+                            </button>
+                          </div>
+                        )}
+                      </div>
+
+                      {!savedMeshEnabled ? (
+                        <p className="mt-1 pl-5.5 text-[10.5px] text-slate-500 dark:text-slate-400">
+                          未勾选时默认节点间隔离，仅执行接管规则 + 自动保障中心端 WSS 心跳与指标上传。
+                        </p>
+                      ) : meshPortScope === 'custom' || Boolean(savedMeshPorts) ? (
+                        <div className="mt-2 flex flex-wrap items-center gap-2 pl-5.5">
+                          <span className="text-slate-600 dark:text-slate-300">互联放行端口（支持区间）：</span>
+                          <input
+                            value={meshPortsDraft}
+                            onChange={(e) => setMeshPortsDraft(e.target.value)}
+                            placeholder="例如：3306,6379,8000-8099"
+                            className="w-52 rounded-md border border-slate-300 bg-white px-2.5 py-1 font-mono text-[11px] text-slate-900 outline-none focus:border-violet-500 dark:border-slate-700 dark:bg-slate-900 dark:text-white"
+                          />
+                          <button
+                            type="button"
+                            disabled={fwModeBusy || !meshPortsDraft.trim()}
+                            onClick={() => void applyMode(curMode, savedOpenPorts, true, meshPortsDraft.trim())}
+                            className="rounded-md border border-violet-500/40 bg-violet-500/10 px-2.5 py-1 font-semibold text-violet-700 hover:bg-violet-500/20 disabled:opacity-50 dark:text-violet-300"
+                          >
+                            保存互联端口
+                          </button>
+                        </div>
+                      ) : (
+                        <p className="mt-1 pl-5.5 text-[10.5px] text-violet-600/90 dark:text-violet-300/80">
+                          已放行其他已纳管节点公网 / 内网 IP 访问本机全部端口（TCP + UDP），并在拓扑图中实时显示互联连线。
+                        </p>
+                      )}
+                    </div>
 
                     {isOldAgent && curMode !== 'monitor' && (
                       <div className="mt-2 rounded-md border border-amber-500/30 bg-amber-500/10 px-2.5 py-1.5 text-[11px] text-amber-700 dark:text-amber-300">

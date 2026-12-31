@@ -71,6 +71,8 @@ type Node struct {
 	NginxSitesJSON     string     `gorm:"type:text" json:"nginx_sites_json"`     // JSON array of discovered Nginx vhosts & 444 gate state
 	FirewallMode       string     `gorm:"size:16;default:monitor" json:"firewall_mode"`     // monitor | partial | full
 	FirewallOpenPorts  string     `gorm:"size:256;default:80,443" json:"firewall_open_ports"` // CSV TCP ports kept public in partial mode
+	InterNodeMesh      bool       `gorm:"default:false" json:"inter_node_mesh"`               // Allow inbound inter-node traffic from other managed nodes
+	InterNodeMeshPorts string     `gorm:"size:256;default:''" json:"inter_node_mesh_ports"`   // Empty = all ports; or CSV/ranges like "3306,6379,8000-8099"
 	ProtectedPortsJSON string     `gorm:"type:text" json:"protected_ports_json"` // Explicit per-node protected ports (never auto-wraps public 80/443)
 	ReconnectCount     int        `gorm:"default:0" json:"reconnect_count"`
 	RTTMs              int64      `gorm:"default:0" json:"rtt_ms"`

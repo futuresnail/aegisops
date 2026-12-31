@@ -692,6 +692,8 @@ export function mapNode(raw: Record<string, unknown>): ServerNode {
           ? 'partial'
           : 'monitor',
     firewallOpenPorts: String(raw.firewall_open_ports ?? '80,443'),
+    interNodeMesh: Boolean(raw.inter_node_mesh),
+    interNodeMeshPorts: String(raw.inter_node_mesh_ports ?? ''),
     protectedPortsJson: String(raw.protected_ports_json ?? ''),
     nginxSites,
     osInfo: String(raw.os_info ?? '等待 Agent 上报'),
