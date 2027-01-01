@@ -429,6 +429,17 @@ export const WireGuardPanel: React.FC<WireGuardPanelProps> = ({ totpEnabled, onO
               下载 <code className="font-mono">.conf</code> 导入官方 WireGuard 客户端（macOS / Windows / iOS / Android）即可稳定连接。
             </p>
           </div>
+          <div className="flex flex-wrap items-center gap-x-2.5 gap-y-1 rounded-lg border border-slate-200/80 bg-slate-50/90 px-2.5 py-1.5 text-[11px] text-slate-600 dark:border-slate-800 dark:bg-slate-950/60 dark:text-slate-300">
+            <span className="inline-flex items-center gap-1 font-semibold text-slate-700 dark:text-slate-200">
+              <Download className="h-3 w-3 text-sky-500" />
+              客户端下载：
+            </span>
+            <a href="https://download.wireguard.com/windows-client/wireguard-installer.exe" target="_blank" rel="noreferrer" className="text-sky-600 hover:underline dark:text-cyan-400">Windows</a>
+            <a href="https://apps.apple.com/us/app/wireguard/id1451685025" target="_blank" rel="noreferrer" className="text-sky-600 hover:underline dark:text-cyan-400">macOS</a>
+            <a href="https://apps.apple.com/us/app/wireguard/id1441195209" target="_blank" rel="noreferrer" className="text-sky-600 hover:underline dark:text-cyan-400">iOS</a>
+            <a href="https://download.wireguard.com/android-client/" target="_blank" rel="noreferrer" className="text-sky-600 hover:underline dark:text-cyan-400">Android</a>
+            <a href="https://www.wireguard.com/install/" target="_blank" rel="noreferrer" className="text-sky-600 hover:underline dark:text-cyan-400">官网全平台</a>
+          </div>
         </div>
 
         {/* Mode Selection Cards: Recommend Decentralized Direct, also support Centralized Hub */}
