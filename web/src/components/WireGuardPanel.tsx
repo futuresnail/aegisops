@@ -46,6 +46,7 @@ export const WireGuardPanel: React.FC<WireGuardPanelProps> = ({ totpEnabled, onO
   // Issue new peer form
   const [peerName, setPeerName] = useState('');
   const [ownerLabel, setOwnerLabel] = useState('');
+  const [recipientEmail, setRecipientEmail] = useState('');
   const [peerMode, setPeerMode] = useState<'direct' | 'hub'>('direct');
   const [hubNodeId, setHubNodeId] = useState<number>(0);
   const [targetNodeIds, setTargetNodeIds] = useState<string>('*');
@@ -61,8 +62,12 @@ export const WireGuardPanel: React.FC<WireGuardPanelProps> = ({ totpEnabled, onO
     config: string;
     virtualIp: string;
     mode: string;
+    downloadUrl?: string;
+    emailSent?: boolean;
+    emailError?: string;
   } | null>(null);
   const [copiedConf, setCopiedConf] = useState(false);
+  const [copiedLink, setCopiedLink] = useState(false);
 
   // Activate modal for locked peer
   const [activateTarget, setActivateTarget] = useState<WGPeerDTO | null>(null);
@@ -143,6 +148,8 @@ export const WireGuardPanel: React.FC<WireGuardPanelProps> = ({ totpEnabled, onO
       const res = await createWGPeer({
         name: peerName.trim(),
         owner_label: ownerLabel.trim(),
+        recipient_email: recipientEmail.trim(),
+        base_url: window.location.origin,
         mode: peerMode,
         hub_node_id: peerMode === 'hub' ? hubNodeId : 0,
         target_node_ids: targetNodeIds,
@@ -156,12 +163,21 @@ export const WireGuardPanel: React.FC<WireGuardPanelProps> = ({ totpEnabled, onO
         config: res.client_config,
         virtualIp: res.peer.virtual_ip,
         mode: res.peer.mode,
+        downloadUrl: res.download_url,
+        emailSent: res.email_sent,
+        emailError: res.email_error,
       });
       setPeerName('');
+      setRecipientEmail('');
       setIssueTotp('');
+      const mailNote = res.email_sent
+        ? ' 一次性阅后即焚下载链接已发送至对方邮箱。'
+        : res.email_error
+          ? ` 邮件发送提示：${res.email_error}`
+          : '';
       setBanner({
         type: 'ok',
-        text: `已签发设备凭证（虚拟 IP ${res.peer.virtual_ip}），配置已下发至 ${res.synced_nodes}/${res.total_nodes} 台节点。`,
+        text: `已签发设备凭证（虚拟 IP ${res.peer.virtual_ip}），配置已下发至 ${res.synced_nodes}/${res.total_nodes} 台节点。${mailNote}`,
       });
       await loadData();
     } catch (err) {
@@ -464,7 +480,7 @@ export const WireGuardPanel: React.FC<WireGuardPanelProps> = ({ totpEnabled, onO
           </button>
         </div>
 
-        <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-2 lg:grid-cols-4">
+        <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-2 lg:grid-cols-5">
           <input
             value={peerName}
             onChange={(e) => setPeerName(e.target.value)}
@@ -475,7 +491,14 @@ export const WireGuardPanel: React.FC<WireGuardPanelProps> = ({ totpEnabled, onO
           <input
             value={ownerLabel}
             onChange={(e) => setOwnerLabel(e.target.value)}
-            placeholder="归属人标签（可选，默认当前账号）"
+            placeholder="归属人标签（可选）"
+            className="rounded-lg border border-slate-300 bg-white px-3 py-2 text-xs text-slate-900 outline-none focus:border-sky-500 dark:border-slate-700 dark:bg-slate-900 dark:text-white"
+          />
+          <input
+            type="email"
+            value={recipientEmail}
+            onChange={(e) => setRecipientEmail(e.target.value)}
+            placeholder="接收邮箱（可选，发一次性下载链接）"
             className="rounded-lg border border-slate-300 bg-white px-3 py-2 text-xs text-slate-900 outline-none focus:border-sky-500 dark:border-slate-700 dark:bg-slate-900 dark:text-white"
           />
 
@@ -688,6 +711,38 @@ export const WireGuardPanel: React.FC<WireGuardPanelProps> = ({ totpEnabled, onO
                 <X className="h-4 w-4" />
               </button>
             </div>
+
+            {issuedModal.downloadUrl && (
+              <div className="mt-3 rounded-lg border border-sky-500/35 bg-sky-500/10 p-3 text-xs">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <span className="font-semibold text-sky-800 dark:text-cyan-300">
+                    {issuedModal.emailSent
+                      ? '已发送一次性阅后即焚下载链接至对方邮箱（15 分钟有效）'
+                      : '已生成一次性阅后即焚下载链接（15 分钟有效，下载一次即销毁）'}
+                  </span>
+                  <button
+                    type="button"
+                    onClick={async () => {
+                      await navigator.clipboard.writeText(issuedModal.downloadUrl || '');
+                      setCopiedLink(true);
+                      setTimeout(() => setCopiedLink(false), 1800);
+                    }}
+                    className="inline-flex items-center gap-1 rounded-md border border-sky-500/40 bg-white px-2 py-0.5 text-[11px] font-semibold text-sky-700 hover:bg-sky-50 dark:bg-slate-900 dark:text-cyan-300"
+                  >
+                    {copiedLink ? <Check className="h-3 w-3 text-emerald-500" /> : <Copy className="h-3 w-3" />}
+                    {copiedLink ? '已复制链接' : '复制下载链接'}
+                  </button>
+                </div>
+                <div className="mt-1 break-all font-mono text-[11px] text-slate-600 dark:text-slate-300">
+                  {issuedModal.downloadUrl}
+                </div>
+                {issuedModal.emailError && (
+                  <div className="mt-1 text-[11px] text-amber-700 dark:text-amber-300">
+                    邮件发送提示：{issuedModal.emailError}
+                  </div>
+                )}
+              </div>
+            )}
 
             <pre className="mt-3 max-h-72 overflow-auto rounded-lg border border-slate-200 bg-slate-950 p-3 font-mono text-[11.5px] leading-relaxed text-emerald-300 dark:border-slate-800">
               {issuedModal.config}

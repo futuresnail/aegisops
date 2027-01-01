@@ -72,6 +72,7 @@ type Server struct {
 	captchas        map[string]captchaItem
 	smsCodes        map[string]smsCodeItem // keyed by username
 	totpVerifyCodes map[string]totpVerifyItem
+	wgDownloads     map[string]wgDownloadItem // in-memory burn-after-reading .conf download tokens (never persisted)
 	otpDeliveryHook func(channel, target, code string) error
 }
 
@@ -86,6 +87,7 @@ func NewServer(cfg *config.Config, db *gorm.DB, hub *ws.Hub, alertEngine *alert.
 		captchas:        make(map[string]captchaItem),
 		smsCodes:        make(map[string]smsCodeItem),
 		totpVerifyCodes: make(map[string]totpVerifyItem),
+		wgDownloads:     make(map[string]wgDownloadItem),
 	}
 	s.tlsMgr = sslcert.NewManager(
 		db, alertEngine, cfg.EncryptKey, cfg.SSLDir,
@@ -201,7 +203,7 @@ func (s *Server) Router() *gin.Engine {
 		s.registerReportRoutes(authGroup)
 
 		// Zero-Trust WireGuard Virtual NIC
-		s.registerWGRoutes(authGroup)
+		s.registerWGRoutes(r, authGroup)
 		// One-time access invites (with SMTP email delivery & public self-service redeem)
 		s.registerInviteRoutes(r, authGroup)
 		// Center HTTPS/WSS SSL Certificate Management (Self-signed / Upload / ACME DNS-01)

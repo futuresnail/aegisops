@@ -2,6 +2,7 @@ package api
 
 import (
 	"fmt"
+	"html"
 	"net/http"
 	"strconv"
 	"strings"
@@ -9,19 +10,34 @@ import (
 
 	"ops-monitor/server/internal/crypto"
 	"ops-monitor/server/internal/model"
+	"ops-monitor/server/internal/report"
 	"ops-monitor/server/internal/scheduler"
 	"ops-monitor/server/internal/wg"
 
 	"github.com/gin-gonic/gin"
 )
 
-func (s *Server) registerWGRoutes(rg *gin.RouterGroup) {
+type wgDownloadItem struct {
+	Filename   string
+	Config     string
+	PeerName   string
+	VirtualIP  string
+	ModeLabel  string
+	Recipient  string
+	ExpiresAt  time.Time
+}
+
+func (s *Server) registerWGRoutes(r *gin.Engine, rg *gin.RouterGroup) {
 	rg.GET("/wg/overview", s.handleWGOverview)
 	rg.PUT("/wg/nodes/:id", s.requireAdmin(), s.handleWGUpdateNode)
 	rg.POST("/wg/peers", s.requireWriteRole(), s.handleWGCreatePeer)
 	rg.POST("/wg/peers/:id/activate", s.requireWriteRole(), s.handleWGActivatePeer)
 	rg.POST("/wg/peers/:id/lock", s.requireWriteRole(), s.handleWGLockPeer)
 	rg.DELETE("/wg/peers/:id", s.requireWriteRole(), s.handleWGRevokePeer)
+
+	// Public one-time burn-after-reading .conf download endpoints (GET shows confirmation page so email link scanners don't burn it; POST downloads & destroys)
+	r.GET("/api/public/wg/download/:token", s.handleWGPublicDownloadPage)
+	r.POST("/api/public/wg/download/:token", s.handleWGPublicDownloadConsume)
 }
 
 func resolveNodeWGEndpoint(n *model.Node) string {
@@ -264,15 +280,17 @@ func (s *Server) handleWGUpdateNode(c *gin.Context) {
 
 func (s *Server) handleWGCreatePeer(c *gin.Context) {
 	var req struct {
-		Name          string `json:"name" binding:"required"`
-		OwnerLabel    string `json:"owner_label"`
-		Mode          string `json:"mode"` // direct (recommended) | hub
-		HubNodeID     uint   `json:"hub_node_id"`
-		TargetNodeIDs string `json:"target_node_ids"` // "*" or CSV node IDs
-		Require2FA    *bool  `json:"require_2fa"`
-		ActivateHours int    `json:"activate_hours"` // initial activation duration (default 24h)
-		ExpiresDays   int    `json:"expires_days"`   // 0 = permanent credential
-		TOTPCode      string `json:"totp_code"`
+		Name           string `json:"name" binding:"required"`
+		OwnerLabel     string `json:"owner_label"`
+		RecipientEmail string `json:"recipient_email"`
+		BaseURL        string `json:"base_url"`
+		Mode           string `json:"mode"` // direct (recommended) | hub
+		HubNodeID      uint   `json:"hub_node_id"`
+		TargetNodeIDs  string `json:"target_node_ids"` // "*" or CSV node IDs
+		Require2FA     *bool  `json:"require_2fa"`
+		ActivateHours  int    `json:"activate_hours"` // initial activation duration (default 24h)
+		ExpiresDays    int    `json:"expires_days"`   // 0 = permanent credential
+		TOTPCode       string `json:"totp_code"`
 	}
 	if err := c.ShouldBindJSON(&req); err != nil {
 		c.JSON(http.StatusBadRequest, gin.H{"error": "请填写设备名称"})
@@ -398,24 +416,92 @@ func (s *Server) handleWGCreatePeer(c *gin.Context) {
 	}
 
 	clientConf := wg.RenderClientConfig(clientPriv, vip, mode, targetSpecs, hubSpec)
+	filename := fmt.Sprintf("aegisops-wg-%s.conf", sanitizeFilename(peer.Name))
 
-	modeName := "去中心化直连"
+	modeName := "去中心化直连（推荐）"
 	if mode == "hub" {
-		modeName = "中心化中转"
+		modeName = "中心化中转网关"
 	}
+
+	recipientEmail := strings.TrimSpace(req.RecipientEmail)
+	var downloadURL string
+	var emailSent bool
+	var emailErr string
+
+	if recipientEmail != "" {
+		token := crypto.GenerateRandomToken(24)
+		expiresAt := time.Now().Add(15 * time.Minute)
+		s.loginMu.Lock()
+		// Lazy cleanup of expired tokens
+		for k, v := range s.wgDownloads {
+			if time.Now().After(v.ExpiresAt) {
+				delete(s.wgDownloads, k)
+			}
+		}
+		s.wgDownloads[token] = wgDownloadItem{
+			Filename:  filename,
+			Config:    clientConf,
+			PeerName:  peer.Name,
+			VirtualIP: vip,
+			ModeLabel: modeName,
+			Recipient: recipientEmail,
+			ExpiresAt: expiresAt,
+		}
+		s.loginMu.Unlock()
+
+		baseURL := strings.TrimRight(strings.TrimSpace(req.BaseURL), "/")
+		if baseURL == "" {
+			baseURL = strings.TrimRight(strings.TrimSpace(s.cfg.PublicBaseURL), "/")
+		}
+		if baseURL == "" {
+			baseURL = "https://ops.yourdomain.com"
+		}
+		downloadURL = fmt.Sprintf("%s/api/public/wg/download/%s", baseURL, token)
+
+		var mailCfg model.EmailReportConfig
+		if err := s.db.First(&mailCfg).Error; err != nil || mailCfg.SMTPHost == "" || mailCfg.SMTPUser == "" {
+			emailErr = "尚未配置 SMTP 邮箱网关，请在「系统设置」中先保存 SMTP 配置（可先复制下方一次性下载链接手动发送）"
+		} else {
+			pass, decErr := crypto.DecryptAESGCM(s.cfg.EncryptKey, mailCfg.SMTPPassEnc)
+			if decErr != nil {
+				emailErr = "SMTP 授权码解密失败"
+			} else {
+				siteName := s.resolveSiteName()
+				subject := fmt.Sprintf("【%s】您的零信任虚拟网卡配置一次性下载链接（15分钟有效）", siteName)
+				body := renderWGDownloadEmailHTML(siteName, peer.Name, vip, modeName, downloadURL, expiresAt.Format("2006-01-02 15:04:05"), user.Username)
+				if err := report.SendPDFEmail(report.SMTPSettings{
+					Host:       mailCfg.SMTPHost,
+					Port:       mailCfg.SMTPPort,
+					User:       mailCfg.SMTPUser,
+					Pass:       pass,
+					UseTLS:     mailCfg.UseTLS,
+					SenderName: siteName,
+					Recipients: []string{recipientEmail},
+				}, subject, body, "", nil); err != nil {
+					emailErr = err.Error()
+				} else {
+					emailSent = true
+				}
+			}
+		}
+	}
+
 	s.db.Create(&model.AuditLog{
 		Actor:    user.Username,
 		Action:   "wg_issue_peer",
 		Target:   vip,
 		ClientIP: s.clientIP(c),
-		Detail:   fmt.Sprintf("签发 WireGuard 设备凭证：%s (%s，模式：%s，2FA 动态锁：%v)", peer.Name, vip, modeName, require2FA),
+		Detail:   fmt.Sprintf("签发 WireGuard 设备凭证：%s (%s，模式：%s，2FA 动态锁：%v，邮件分发：%s/%v)", peer.Name, vip, modeName, require2FA, recipientEmail, emailSent),
 	})
 
 	queued, total := scheduler.SyncAllNodesACL(s.db, s.hub)
 	c.JSON(http.StatusCreated, gin.H{
 		"peer":          peer,
 		"client_config": clientConf,
-		"filename":      fmt.Sprintf("aegisops-wg-%s.conf", sanitizeFilename(peer.Name)),
+		"filename":      filename,
+		"download_url":  downloadURL,
+		"email_sent":    emailSent,
+		"email_error":   emailErr,
 		"synced_nodes":  queued,
 		"total_nodes":   total,
 	})
@@ -531,4 +617,117 @@ func sanitizeFilename(name string) string {
 		return "device"
 	}
 	return out
+}
+
+func (s *Server) handleWGPublicDownloadPage(c *gin.Context) {
+	token := strings.TrimSpace(c.Param("token"))
+	s.loginMu.Lock()
+	item, ok := s.wgDownloads[token]
+	if ok && time.Now().After(item.ExpiresAt) {
+		delete(s.wgDownloads, token)
+		ok = false
+	}
+	s.loginMu.Unlock()
+
+	siteName := html.EscapeString(s.resolveSiteName())
+	c.Header("Cache-Control", "no-store, no-cache, must-revalidate")
+	if !ok {
+		c.Data(http.StatusGone, "text/html; charset=utf-8", []byte(fmt.Sprintf(`<!doctype html>
+<html lang="zh-CN"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>链接已失效 - %s</title></head>
+<body style="margin:0;min-height:100vh;display:flex;align-items:center;justify-content:center;background:#0f172a;color:#e2e8f0;font-family:-apple-system,BlinkMacSystemFont,Segoe UI,Roboto,sans-serif;padding:20px;">
+<div style="max-width:440px;width:100%%;background:#1e293b;border:1px solid #334155;border-radius:16px;padding:28px;text-align:center;">
+<div style="font-size:18px;font-weight:700;color:#f87171;">一次性下载链接已失效或已销毁</div>
+<p style="font-size:13px;line-height:1.7;color:#94a3b8;margin-top:12px;">出于零信任安全策略，WireGuard 虚拟网卡配置链接仅支持<strong>单次下载（阅后即焚）</strong>且 15 分钟内有效。如尚未保存文件，请联系管理员重新签发。</p>
+</div></body></html>`, siteName)))
+		return
+	}
+
+	c.Data(http.StatusOK, "text/html; charset=utf-8", []byte(fmt.Sprintf(`<!doctype html>
+<html lang="zh-CN"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>领取虚拟网卡配置 - %s</title></head>
+<body style="margin:0;min-height:100vh;display:flex;align-items:center;justify-content:center;background:#0f172a;color:#e2e8f0;font-family:-apple-system,BlinkMacSystemFont,Segoe UI,Roboto,sans-serif;padding:20px;">
+<div style="max-width:480px;width:100%%;background:#1e293b;border:1px solid #334155;border-radius:16px;padding:28px;">
+<div style="font-size:12px;color:#38bdf8;font-weight:600;letter-spacing:.04em;">%s · 零信任虚拟网卡</div>
+<h1 style="font-size:20px;margin:8px 0 6px;color:#fff;">领取 WireGuard 配置文件</h1>
+<p style="font-size:13px;color:#94a3b8;line-height:1.65;margin:0 0 18px;">点击下方按钮下载后，服务端将<strong>立即销毁该私钥副本</strong>，链接不可再次使用。</p>
+<div style="background:#0f172a;border:1px solid #334155;border-radius:10px;padding:12px 14px;font-size:13px;line-height:1.8;margin-bottom:20px;">
+<div><span style="color:#94a3b8;">设备名称：</span><strong>%s</strong></div>
+<div><span style="color:#94a3b8;">虚拟内网 IP：</span><code style="color:#38bdf8;">%s</code></div>
+<div><span style="color:#94a3b8;">组网模式：</span>%s</div>
+<div><span style="color:#94a3b8;">链接截止：</span>%s</div>
+</div>
+<form method="POST" action="">
+<button type="submit" style="width:100%%;padding:12px 16px;border:none;border-radius:10px;background:#0284c7;color:#fff;font-size:14px;font-weight:700;cursor:pointer;">确认下载 %s（阅后即焚）</button>
+</form>
+<p style="font-size:11.5px;color:#64748b;margin-top:14px;line-height:1.6;">下载后请导入官方 WireGuard 客户端（macOS / Windows / iOS / Android）并点击激活。</p>
+</div></body></html>`,
+		siteName,
+		siteName,
+		html.EscapeString(item.PeerName),
+		html.EscapeString(item.VirtualIP),
+		html.EscapeString(item.ModeLabel),
+		item.ExpiresAt.Format("2006-01-02 15:04:05"),
+		html.EscapeString(item.Filename),
+	)))
+}
+
+func (s *Server) handleWGPublicDownloadConsume(c *gin.Context) {
+	token := strings.TrimSpace(c.Param("token"))
+	s.loginMu.Lock()
+	item, ok := s.wgDownloads[token]
+	if ok {
+		delete(s.wgDownloads, token)
+		if time.Now().After(item.ExpiresAt) {
+			ok = false
+		}
+	}
+	s.loginMu.Unlock()
+
+	c.Header("Cache-Control", "no-store, no-cache, must-revalidate")
+	if !ok {
+		c.String(http.StatusGone, "该一次性下载链接已失效或已被领取销毁，请联系管理员重新签发。")
+		return
+	}
+
+	s.db.Create(&model.AuditLog{
+		Actor:    defaultStr(item.Recipient, "employee"),
+		Action:   "wg_download_burned",
+		Target:   item.VirtualIP,
+		ClientIP: s.clientIP(c),
+		Detail:   fmt.Sprintf("已通过一次性链接下载 WireGuard 配置 %s (%s)，服务端临时副本已销毁", item.PeerName, item.Filename),
+	})
+
+	c.Header("Content-Disposition", fmt.Sprintf(`attachment; filename="%s"`, item.Filename))
+	c.Data(http.StatusOK, "text/plain; charset=utf-8", []byte(item.Config))
+}
+
+func renderWGDownloadEmailHTML(siteName, peerName, virtualIP, modeLabel, downloadURL, expiresAtText, issuedBy string) string {
+	return fmt.Sprintf(`<!doctype html>
+<html lang="zh-CN"><body style="margin:0;padding:24px;background:#f1f5f9;font-family:-apple-system,BlinkMacSystemFont,Segoe UI,Roboto,sans-serif;color:#0f172a;">
+<div style="max-width:560px;margin:0 auto;background:#ffffff;border-radius:14px;border:1px solid #e2e8f0;overflow:hidden;">
+  <div style="background:linear-gradient(135deg,#0284c7,#0f172a);padding:22px 26px;color:#fff;">
+    <div style="font-size:12px;opacity:.85;">%s · 零信任虚拟网卡</div>
+    <h2 style="margin:6px 0 0;font-size:18px;">您的 WireGuard 虚拟网卡配置已签发</h2>
+  </div>
+  <div style="padding:24px 26px;font-size:14px;line-height:1.75;color:#334155;">
+    <p style="margin-top:0;">管理员 <strong>%s</strong> 已为您签发零信任虚拟网卡凭证。为避免私钥残留在邮件中，本邮件仅提供<strong>一次性阅后即焚下载链接</strong>（15 分钟内有效，下载一次后立即销毁）：</p>
+    <div style="background:#f8fafc;border:1px solid #e2e8f0;border-radius:10px;padding:12px 16px;margin:16px 0;font-size:13px;">
+      <div><strong>设备名称：</strong>%s</div>
+      <div><strong>分配虚拟 IP：</strong><code style="color:#0284c7;font-weight:700;">%s</code></div>
+      <div><strong>组网模式：</strong>%s（仅分流受管内网，不影响日常上网）</div>
+      <div><strong>链接有效期至：</strong>%s</div>
+    </div>
+    <div style="text-align:center;margin:22px 0;">
+      <a href="%s" style="display:inline-block;background:#0284c7;color:#ffffff;text-decoration:none;font-weight:700;padding:12px 26px;border-radius:10px;font-size:14px;">前往安全领取并下载 .conf</a>
+    </div>
+    <p style="font-size:12px;color:#64748b;margin-bottom:0;">使用方式：安装官方 WireGuard 客户端（wireguard.com/install），导入下载的 .conf 文件并点击「激活」即可稳定访问受管服务器，不再受家庭宽带 IP 变化影响。</p>
+  </div>
+</div></body></html>`,
+		html.EscapeString(siteName),
+		html.EscapeString(issuedBy),
+		html.EscapeString(peerName),
+		html.EscapeString(virtualIP),
+		html.EscapeString(modeLabel),
+		html.EscapeString(expiresAtText),
+		html.EscapeString(downloadURL),
+	)
 }

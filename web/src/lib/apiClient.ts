@@ -1439,6 +1439,8 @@ export async function updateWGNode(
 export async function createWGPeer(payload: {
   name: string;
   owner_label?: string;
+  recipient_email?: string;
+  base_url?: string;
   mode: 'direct' | 'hub';
   hub_node_id?: number;
   target_node_ids: string;
@@ -1450,6 +1452,9 @@ export async function createWGPeer(payload: {
   peer: WGPeerDTO;
   client_config: string;
   filename: string;
+  download_url?: string;
+  email_sent?: boolean;
+  email_error?: string;
   synced_nodes: number;
   total_nodes: number;
 }> {
