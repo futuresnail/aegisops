@@ -836,6 +836,14 @@ func (m *Manager) buildTakeoverCommands(rules []gate.Rule, publicOpenPorts []int
 		cmds = append(cmds, []string{"-A", stagingChain, "-p", "tcp", "--dport", fmt.Sprintf("%d", port), "-j", "RETURN"})
 	}
 
+	// Rate-limited SYN-only kernel drop logging (max 15/min, burst 25) so full/partial DROP events
+	// appear in Overview map & IP Access History with negligible CPU/disk overhead even under port scans.
+	cmds = append(cmds, []string{
+		"-A", stagingChain, "-p", "tcp", "--syn",
+		"-m", "limit", "--limit", "15/min", "--limit-burst", "25",
+		"-j", "LOG", "--log-prefix", "OPS_GUARD_DROP: ", "--log-level", "4",
+	})
+
 	// Default DROP all other inbound TCP & UDP traffic (in full mode, this blocks 80/443 too!)
 	cmds = append(cmds, []string{"-A", stagingChain, "-p", "tcp", "-j", "DROP"})
 	cmds = append(cmds, []string{"-A", stagingChain, "-p", "udp", "-j", "DROP"})

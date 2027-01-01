@@ -290,30 +290,23 @@ func (s *Server) handleOverviewAccessFlows(c *gin.Context) {
 		}
 	}
 
-	// 1. Denied / blocked security events from last 24h (gate_444_block, ssh_brute, etc.)
+	// 1. Denied / blocked security events from last 24h (gate_444_block, firewall_drop, ssh_brute, etc.)
 	since := time.Now().Add(-24 * time.Hour)
 	var logs []model.AuditLog
-	s.db.Where("created_at >= ? AND action IN ?", since, []string{"gate_444_block", "ssh_brute", "intrusion_block", "grant_ip", "login"}).
+	s.db.Where("created_at >= ? AND action IN ?", since, []string{"gate_444_block", "firewall_drop", "ssh_brute", "intrusion_block", "grant_ip", "grant_fixed_ip", "login"}).
 		Order("created_at desc").Limit(1500).Find(&logs)
 
 	for _, lg := range logs {
-		if lg.Action == "gate_444_block" || lg.Action == "ssh_brute" || lg.Action == "intrusion_block" {
+		if lg.Action == "gate_444_block" || lg.Action == "firewall_drop" || lg.Action == "ssh_brute" || lg.Action == "intrusion_block" {
 			tn := defaultNode
 			if n, ok := nodeByIP[strings.TrimSpace(lg.Target)]; ok {
 				tn = n
 			} else if n, ok := nodeByName[strings.TrimSpace(lg.Actor)]; ok {
 				tn = n
 			}
-			svc := "444 拦截"
-			if strings.Contains(strings.ToLower(lg.Detail), "git") {
-				svc = "Git"
-			} else if strings.Contains(strings.ToLower(lg.Detail), "ssh") {
-				svc = "SSH"
-			} else if strings.Contains(strings.ToLower(lg.Detail), "jenkins") {
-				svc = "Jenkins"
-			}
+			svc := inferAccessService(lg.Action, lg.Detail)
 			addSample(lg.ClientIP, tn, svc, "deny", lg.CreatedAt)
-		} else if lg.Action == "grant_ip" || lg.Action == "login" {
+		} else if lg.Action == "grant_ip" || lg.Action == "grant_fixed_ip" || lg.Action == "login" {
 			svc := "HTTPS"
 			if lg.Action == "grant_ip" {
 				svc = "已放行"
@@ -393,6 +386,20 @@ type AccessArchiveInfoDTO struct {
 func inferAccessService(action, detail string) string {
 	lower := strings.ToLower(detail)
 	switch action {
+	case "firewall_drop":
+		if strings.Contains(detail, "DPT=443") || strings.Contains(detail, "DPT=80") {
+			return "防火墙拦截 (HTTPS)"
+		}
+		if strings.Contains(detail, "DPT=22") || strings.Contains(detail, "DPT=10022") {
+			return "防火墙拦截 (SSH)"
+		}
+		if strings.Contains(detail, "DPT=3306") {
+			return "防火墙拦截 (MySQL)"
+		}
+		if strings.Contains(detail, "DPT=8888") {
+			return "防火墙拦截 (宝塔)"
+		}
+		return "防火墙四层 DROP"
 	case "gate_444_block", "ssh_brute", "intrusion_block":
 		if strings.Contains(lower, "git") {
 			return "Git 拦截"

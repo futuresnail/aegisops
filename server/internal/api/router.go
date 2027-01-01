@@ -2893,7 +2893,9 @@ func (s *Server) handleAgentSecurityEvent(c *gin.Context) {
 		AccessMethod: evtChain.Method,
 		RouteChainGz: evtChainGz,
 	})
-	s.alertEngine.Fire(node.ID, node.Name, sev, "security", req.Title, req.Detail)
+	if req.EventType != "firewall_drop" {
+		s.alertEngine.Fire(node.ID, node.Name, sev, "security", req.Title, req.Detail)
+	}
 	c.JSON(http.StatusOK, gin.H{"ok": true})
 }
 

@@ -142,7 +142,7 @@ func CollectAccessAndDeniedStats(db *gorm.DB, now time.Time) (int, []DailyAuthPe
 	// 2. Denied/blocked events in the rolling 24h window before report generation [now-24h, now]
 	windowStart := now.Add(-24 * time.Hour)
 	var deniedLogs []model.AuditLog
-	db.Where("created_at >= ? AND created_at <= ? AND action IN ?", windowStart, now, []string{"gate_444_block", "ssh_brute", "intrusion_block"}).
+	db.Where("created_at >= ? AND created_at <= ? AND action IN ?", windowStart, now, []string{"gate_444_block", "firewall_drop", "ssh_brute", "intrusion_block"}).
 		Order("created_at desc").Limit(5000).Find(&deniedLogs)
 
 	type regionAgg struct {

@@ -508,7 +508,7 @@ func exchangeRegisterToken(cfg *config.Config, tlsCfg *tls.Config, regToken stri
 	payload, _ := json.Marshal(map[string]string{
 		"register_token": regToken,
 		"os_info":        fmt.Sprintf("%s/%s", runtime.GOOS, runtime.GOARCH),
-		"agent_version":  "v0.1.6",
+		"agent_version":  "v0.1.7",
 	})
 	req, err := http.NewRequest(http.MethodPost, cfg.ServerURL+"/api/agent/register", bytes.NewReader(payload))
 	if err != nil {

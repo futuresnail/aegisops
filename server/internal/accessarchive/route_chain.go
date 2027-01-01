@@ -271,6 +271,52 @@ func SynthesizeRouteChain(ctx ChainContext) AccessRouteChain {
 		}
 		return chain
 
+	case "firewall_drop":
+		portLabel := "受保护端口"
+		if idx := strings.Index(ctx.Detail, "DPT="); idx >= 0 {
+			rest := ctx.Detail[idx+4:]
+			var digits strings.Builder
+			for _, ch := range rest {
+				if ch >= '0' && ch <= '9' {
+					digits.WriteRune(ch)
+				} else {
+					break
+				}
+			}
+			if digits.Len() > 0 {
+				portLabel = "TCP " + digits.String()
+			}
+		}
+		return AccessRouteChain{
+			Method:   fmt.Sprintf("四层防火墙静默阻断（OPS_GUARD · %s）", portLabel),
+			Protocol: portLabel,
+			SummaryZH: fmt.Sprintf(
+				"来自 %s 的终端（%s）经由公网路由与 %s 边界网关向宿主机「%s」发起 %s 连接，由于来源 IP 不在白名单内，在 Linux 内核宿主机防火墙（OPS_GUARD · %s）层被直接静默 DROP 阻断，请求未触达任何上层应用服务。",
+				city, ip, provider, targetNode, portLabel, fwLabel,
+			),
+			Hops: []AccessRouteHop{
+				clientHop,
+				middleRouter,
+				edgeHop,
+				{
+					ID:       "firewall",
+					Role:     "宿主机防火墙",
+					Label:    fmt.Sprintf("OPS_GUARD (%s)", fwLabel),
+					SubLabel: fmt.Sprintf("%s · 内核 DROP", portLabel),
+					Status:   "blocked",
+					Kind:     "firewall",
+				},
+				{
+					ID:       "service",
+					Role:     "目标主机服务",
+					Label:    fmt.Sprintf("%s (%s)", targetNode, portLabel),
+					SubLabel: "未触达（内核层已隔离）",
+					Status:   "unreached",
+					Kind:     "service",
+				},
+			},
+		}
+
 	case "ssh_brute":
 		return AccessRouteChain{
 			Method:   fmt.Sprintf("SSH 端口探测 / 暴力破解 · TCP %d", sshPort),

@@ -23,6 +23,7 @@ import (
 // AccessLogActions defines the AuditLog action types that belong to IP access / security block history.
 var AccessLogActions = []string{
 	"gate_444_block",
+	"firewall_drop",
 	"ssh_brute",
 	"intrusion_block",
 	"grant_ip",
@@ -54,7 +55,7 @@ var archiveMu sync.Mutex
 
 // IsDenyAction returns true if the audit action represents a blocked / rejected IP event.
 func IsDenyAction(action string) bool {
-	return action == "gate_444_block" || action == "ssh_brute" || action == "intrusion_block"
+	return action == "gate_444_block" || action == "firewall_drop" || action == "ssh_brute" || action == "intrusion_block"
 }
 
 // CompressBefore archives all IP access AuditLog rows strictly older than cutoff into daily YYYY-MM-DD.jsonl.gz files,

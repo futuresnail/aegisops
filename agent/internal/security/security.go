@@ -66,6 +66,7 @@ func (w *Watcher) Start() {
 	}
 	go w.watchFileIntegrity()
 	go w.watchSSHLogins()
+	go w.watchFirewallDrops()
 }
 
 func (w *Watcher) CheckHighCPUProcess(cpuUsage float64) {
@@ -167,6 +168,114 @@ func (w *Watcher) report(ev EventPayload) {
 		return
 	}
 	_ = resp.Body.Close()
+}
+
+func extractFieldAfter(line, key string) string {
+	idx := strings.Index(line, key)
+	if idx < 0 {
+		return ""
+	}
+	rest := line[idx+len(key):]
+	fields := strings.Fields(rest)
+	if len(fields) == 0 {
+		return ""
+	}
+	return fields[0]
+}
+
+// watchFirewallDrops tails kernel OPS_GUARD_DROP log lines (already rate-limited by iptables -m limit)
+// and reports deduplicated (srcIP, dstPort) blocks over WSS with a 60s per-key cooldown.
+func (w *Watcher) watchFirewallDrops() {
+	candidates := []string{"/var/log/kern.log", "/var/log/messages"}
+	var logPath string
+	for _, p := range candidates {
+		if _, err := os.Stat(p); err == nil {
+			logPath = p
+			break
+		}
+	}
+	if logPath == "" {
+		return
+	}
+
+	openTail := func() (*os.File, *bufio.Reader, int64) {
+		f, err := os.Open(logPath)
+		if err != nil {
+			return nil, nil, 0
+		}
+		pos, _ := f.Seek(0, io.SeekEnd)
+		return f, bufio.NewReader(f), pos
+	}
+
+	f, reader, offset := openTail()
+	if f == nil {
+		return
+	}
+	defer func() {
+		if f != nil {
+			_ = f.Close()
+		}
+	}()
+
+	lastSeen := make(map[string]time.Time)
+	lastRotateCheck := time.Now()
+
+	for {
+		line, err := reader.ReadString('\n')
+		if err != nil {
+			time.Sleep(2 * time.Second)
+			// Check for logrotate / truncation every 30s
+			if time.Since(lastRotateCheck) > 30*time.Second {
+				lastRotateCheck = time.Now()
+				if st, statErr := os.Stat(logPath); statErr == nil && st.Size() < offset {
+					_ = f.Close()
+					f, reader, offset = openTail()
+					if f == nil {
+						return
+					}
+				}
+			}
+			continue
+		}
+		offset += int64(len(line))
+		if !strings.Contains(line, "OPS_GUARD_DROP:") {
+			continue
+		}
+		srcIP := extractFieldAfter(line, "SRC=")
+		dstPort := extractFieldAfter(line, "DPT=")
+		proto := extractFieldAfter(line, "PROTO=")
+		if srcIP == "" || strings.HasPrefix(srcIP, "127.") {
+			continue
+		}
+		if proto == "" {
+			proto = "TCP"
+		}
+		if dstPort == "" {
+			dstPort = "unknown"
+		}
+
+		dedupKey := srcIP + "|" + dstPort
+		now := time.Now()
+		if prev, ok := lastSeen[dedupKey]; ok && now.Sub(prev) < 60*time.Second {
+			continue
+		}
+		if len(lastSeen) > 2000 {
+			for k, t := range lastSeen {
+				if now.Sub(t) > 5*time.Minute {
+					delete(lastSeen, k)
+				}
+			}
+		}
+		lastSeen[dedupKey] = now
+
+		w.report(EventPayload{
+			EventType: "firewall_drop",
+			Severity:  "P3",
+			Title:     fmt.Sprintf("防火墙四层拦截未授权连接: %s/%s", proto, dstPort),
+			Detail:    fmt.Sprintf("未授权来源 IP %s 尝试连接本机 %s 端口 %s (DPT=%s)，已被宿主机 OPS_GUARD 四层防火墙静默 DROP", srcIP, proto, dstPort, dstPort),
+			SourceIP:  srcIP,
+		})
+	}
 }
 
 func hashFile(path string) (string, error) {
