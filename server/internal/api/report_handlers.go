@@ -161,7 +161,7 @@ func (s *Server) buildDailySummary() report.DailySummaryData {
 		if len(deniedRegions) > 0 {
 			topReg = fmt.Sprintf("（高频来源：%s %d 次）", deniedRegions[0].Region, deniedRegions[0].Count)
 		}
-		highlights = append(highlights, fmt.Sprintf("今日零信任门禁共拦截未授权访问 %d 次%s。", deniedTotal, topReg))
+		highlights = append(highlights, fmt.Sprintf("近 24 小时零信任门禁共拦截未授权访问 %d 次%s。", deniedTotal, topReg))
 	}
 	if healthyBackups < totalBackups {
 		highlights = append(highlights, fmt.Sprintf("有 %d 项备份任务存在异常或超时，请检查对象存储写入状态。", totalBackups-healthyBackups))
@@ -181,6 +181,7 @@ func (s *Server) buildDailySummary() report.DailySummaryData {
 
 	return report.DailySummaryData{
 		ReportDate:            now.Format("2006-01-02"),
+		WindowRange:           fmt.Sprintf("%s ~ %s（近 24 小时）", now.Add(-24*time.Hour).Format("2006-01-02 15:04"), now.Format("2006-01-02 15:04")),
 		GeneratedAt:           now.Format("2006-01-02 15:04:05"),
 		SiteName:              siteName,
 		ConsoleURL:            s.cfg.PublicBaseURL,

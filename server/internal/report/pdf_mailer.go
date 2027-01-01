@@ -46,6 +46,7 @@ type DailyDeniedRegionRow struct {
 
 type DailySummaryData struct {
 	ReportDate            string                 `json:"report_date"`
+	WindowRange           string                 `json:"window_range"` // e.g. "2026-12-31 08:00 ~ 2027-01-01 08:00（近 24 小时）"
 	GeneratedAt           string                 `json:"generated_at"`
 	SiteName              string                 `json:"site_name"`
 	ConsoleURL            string                 `json:"console_url"`
@@ -246,6 +247,11 @@ func RenderDailyReportHTML(data DailySummaryData) string {
 		deniedRegionsHTML.WriteString(`</tbody></table></div>`)
 	}
 
+	windowLabel := strings.TrimSpace(data.WindowRange)
+	if windowLabel == "" {
+		windowLabel = data.ReportDate + "（近 24 小时）"
+	}
+
 	return fmt.Sprintf(`<!DOCTYPE html>
 <html lang="zh-CN">
 <head><meta charset="UTF-8"><meta name="viewport" content="width=device-width,initial-scale=1.0"></head>
@@ -258,7 +264,7 @@ func RenderDailyReportHTML(data DailySummaryData) string {
           <td style="vertical-align:middle;">
             <div style="font-size:11px;font-weight:700;letter-spacing:1.6px;color:#38bdf8;text-transform:uppercase;">%s</div>
             <div style="font-size:21px;font-weight:700;margin-top:6px;letter-spacing:0.2px;">每日运维与零信任安全巡检日报</div>
-            <div style="font-size:12px;color:#cbd5e1;margin-top:6px;">巡检日期：%s &nbsp;&middot;&nbsp; 生成时间：%s</div>
+            <div style="font-size:12px;color:#cbd5e1;margin-top:6px;">统计周期：%s &nbsp;&middot;&nbsp; 生成时间：%s</div>
           </td>
           <td align="right" style="vertical-align:top;">
             <span style="display:inline-block;padding:6px 12px;border-radius:999px;background:%s;color:#ffffff;font-size:12px;font-weight:600;white-space:nowrap;">%s</span>
@@ -283,7 +289,7 @@ func RenderDailyReportHTML(data DailySummaryData) string {
             <div style="font-size:11px;color:#64748b;margin-top:4px;">零信任动态门禁生效</div>
           </td>
           <td width="25%%" style="background:#f8fafc;border:1px solid #e2e8f0;border-radius:12px;padding:14px 12px;">
-            <div style="font-size:11px;color:#64748b;">当日拒绝拦截</div>
+            <div style="font-size:11px;color:#64748b;">近 24 小时拦截</div>
             <div style="font-size:22px;font-weight:700;color:#e11d48;margin-top:6px;font-family:Menlo,Consolas,monospace;">%d<span style="font-size:13px;color:#94a3b8;font-weight:500;"> 次</span></div>
             <div style="font-size:11px;color:#64748b;margin-top:4px;">覆盖 %d 个来源地区</div>
           </td>
@@ -313,9 +319,9 @@ func RenderDailyReportHTML(data DailySummaryData) string {
         </div>
       </div>
 
-      <!-- Today Denied / Blocked Regional Summary -->
+      <!-- Last 24h Denied / Blocked Regional Summary -->
       <div style="margin-top:24px;">
-        <div style="font-size:14px;font-weight:700;color:#0f172a;margin-bottom:10px;padding-left:10px;border-left:3px solid #e11d48;">当日拒绝访问与地域拦截记录（共拦截 %d 次）</div>
+        <div style="font-size:14px;font-weight:700;color:#0f172a;margin-bottom:10px;padding-left:10px;border-left:3px solid #e11d48;">近 24 小时拒绝访问与地域拦截记录（共拦截 %d 次）</div>
         %s
       </div>
 
@@ -354,7 +360,7 @@ func RenderDailyReportHTML(data DailySummaryData) string {
 </body>
 </html>`,
 		html.EscapeString(siteName),
-		html.EscapeString(data.ReportDate),
+		html.EscapeString(windowLabel),
 		html.EscapeString(data.GeneratedAt),
 		healthBg, html.EscapeString(healthLabel),
 		data.OnlineNodes, data.TotalNodes, data.AvgCPU, data.AvgMem,
@@ -695,7 +701,11 @@ func generateChineseGoPDF(data DailySummaryData, fontPath string) ([]byte, error
 
 	drawText(40, 28, 10, 56, 189, 248, siteName+"  |  多云零信任运维与安全监控中心")
 	drawText(40, 56, 18, 255, 255, 255, "每日服务器运维与安全巡检日报")
-	drawText(40, 80, 9.5, 203, 213, 225, fmt.Sprintf("巡检日期：%s    |    生成时间：%s", data.ReportDate, data.GeneratedAt))
+	windowLabel := strings.TrimSpace(data.WindowRange)
+	if windowLabel == "" {
+		windowLabel = data.ReportDate + "（近 24 小时）"
+	}
+	drawText(40, 80, 9.5, 203, 213, 225, fmt.Sprintf("统计周期：%s    |    生成时间：%s", windowLabel, data.GeneratedAt))
 
 	// Status Pill on Top-Right
 	pillR, pillG, pillB := uint8(5), uint8(150), uint8(105)
@@ -727,7 +737,7 @@ func generateChineseGoPDF(data DailySummaryData, fontPath string) ([]byte, error
 	kpis := []kpiBox{
 		{"在线主机", fmt.Sprintf("%d / %d", data.OnlineNodes, data.TotalNodes), fmt.Sprintf("CPU %.1f%% · 内存 %.1f%%", data.AvgCPU, data.AvgMem), 15, 23, 42},
 		{"实时授权人数 / 凭据", fmt.Sprintf("%d人 / %dIP", data.AuthorizedPersonCount, data.ActiveGrants), "零信任动态门禁生效", 2, 132, 199},
-		{"当日拒绝拦截", fmt.Sprintf("%d 次", data.DeniedTodayTotal), fmt.Sprintf("覆盖 %d 个来源地区", len(data.DeniedRegions)), 225, 29, 72},
+		{"近 24 小时拦截", fmt.Sprintf("%d 次", data.DeniedTodayTotal), fmt.Sprintf("覆盖 %d 个来源地区", len(data.DeniedRegions)), 225, 29, 72},
 		{"告警 / 备份 / 证书", fmt.Sprintf("%d 告警", data.FiringAlerts), fmt.Sprintf("备份 %d/%d · %d 证书预警", data.HealthyBackups, data.TotalBackups, data.ExpiringTLS), alertR, alertG, alertB},
 	}
 	for i, k := range kpis {
@@ -861,7 +871,7 @@ func generateChineseGoPDF(data DailySummaryData, fontPath string) ([]byte, error
 	ensureSpace(70)
 	pdf.SetFillColor(225, 29, 72)
 	pdf.RectFromUpperLeftWithStyle(40, y-11, 3, 13, "F")
-	drawText(50, y, 11.5, 15, 23, 42, fmt.Sprintf("当日拒绝访问与地域拦截记录（共拦截 %d 次）", data.DeniedTodayTotal))
+	drawText(50, y, 11.5, 15, 23, 42, fmt.Sprintf("近 24 小时拒绝访问与地域拦截记录（共拦截 %d 次）", data.DeniedTodayTotal))
 	y += 14
 	if len(data.DeniedRegions) == 0 {
 		drawText(50, y+12, 9, 100, 116, 139, "今日暂未记录到外部未授权拦截事件。")
