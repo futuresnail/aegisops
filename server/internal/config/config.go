@@ -130,7 +130,7 @@ func Load() *Config {
 		NginxReloadToken:  strings.TrimSpace(getEnv("OPS_NGINX_RELOAD_TOKEN", "")),
 		NginxVerifyAddr:   strings.TrimSpace(getEnv("OPS_NGINX_VERIFY_ADDR", "")),
 		TrustedProxies:    strings.TrimSpace(getEnv("OPS_TRUSTED_PROXIES", "127.0.0.1,::1")),
-		CenterVersion:     strings.TrimSpace(getEnv("OPS_CENTER_VERSION", "v0.1.8")),
+		CenterVersion:     strings.TrimSpace(getEnv("OPS_CENTER_VERSION", "v0.1.9")),
 		DownloadsDir:      getEnv("OPS_DOWNLOADS_DIR", filepath.Join(dataDir, "downloads")),
 		UpgradeDir:        getEnv("OPS_UPGRADE_DIR", filepath.Join(dataDir, "upgrades")),
 		WebDistDir:        strings.TrimSpace(getEnv("OPS_WEB_DIR", "")),

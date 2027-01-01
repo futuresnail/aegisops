@@ -309,7 +309,7 @@ export const WireGuardPanel: React.FC<WireGuardPanelProps> = ({ totpEnabled, onO
               第 1 步：选择需要开启虚拟网卡的服务器节点（默认关闭，按需开启）
             </h3>
             <p className="mt-0.5 text-[11px] text-slate-500 dark:text-slate-400">
-              目标节点需升级至 Agent v0.1.8+ 且安装 <code className="font-mono">wireguard-tools</code>，并在云厂商安全组放行对应 UDP 端口（默认 UDP 443）。
+              目标节点需升级至 Agent v0.1.9+，开启后 Agent 将自动安装 <code className="font-mono">wireguard-tools</code> 并拉起 <code className="font-mono">wg0</code> 虚拟网卡（仅需在云厂商安全组放行对应 UDP 端口，默认 UDP 443）。
             </p>
           </div>
           <span className="rounded-full bg-sky-500/10 px-2.5 py-0.5 text-[11px] font-semibold text-sky-700 dark:text-cyan-300">
@@ -393,8 +393,26 @@ export const WireGuardPanel: React.FC<WireGuardPanelProps> = ({ totpEnabled, onO
                         className="w-20 rounded-md border border-slate-300 bg-white px-2 py-1 font-mono text-[11px] text-slate-800 outline-none focus:border-sky-500 dark:border-slate-700 dark:bg-slate-900 dark:text-slate-200"
                       />
                     </td>
-                    <td className="py-2.5 pr-3 font-mono text-[11px] text-sky-700 dark:text-cyan-300">
-                      {n.wg_virtual_ip || '保存后自动分配'}
+                    <td className="py-2.5 pr-3 font-mono text-[11px]">
+                      <div className="text-sky-700 dark:text-cyan-300">{n.wg_virtual_ip || '保存后自动分配'}</div>
+                      {n.wg_enabled && n.wg_status === 'ready' && (
+                        <div className="mt-0.5 font-sans text-[10.5px] font-medium text-emerald-600 dark:text-emerald-400">
+                          ● wg0 已就绪
+                        </div>
+                      )}
+                      {n.wg_enabled && n.wg_status === 'error' && (
+                        <div
+                          title={n.wg_status_msg}
+                          className="mt-0.5 max-w-[220px] truncate font-sans text-[10.5px] font-medium text-rose-600 dark:text-rose-400"
+                        >
+                          ▲ {n.wg_status_msg || 'wg0 拉起异常'}
+                        </div>
+                      )}
+                      {n.wg_enabled && (!n.wg_status || n.wg_status === 'pending') && (
+                        <div className="mt-0.5 font-sans text-[10.5px] text-amber-600 dark:text-amber-400">
+                          ○ 等待节点回执
+                        </div>
+                      )}
                     </td>
                     <td className="py-2.5 text-right">
                       <button

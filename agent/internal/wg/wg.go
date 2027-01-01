@@ -1,6 +1,7 @@
 package wg
 
 import (
+	"context"
 	"fmt"
 	"log"
 	"os"
@@ -8,6 +9,7 @@ import (
 	"runtime"
 	"strings"
 	"sync"
+	"time"
 )
 
 const InterfaceName = "wg0"
@@ -68,8 +70,17 @@ func (m *Manager) Apply(cfg *NodeConfig) (string, error) {
 		return "", nil
 	}
 
+	autoInstalled := false
 	if _, err := exec.LookPath("wg"); err != nil {
-		return "", fmt.Errorf("未检测到 wireguard-tools (wg 命令)，请先在宿主机执行: apt-get install -y wireguard-tools 或 yum install -y wireguard-tools")
+		log.Printf("[WG] wg binary not found, attempting automatic installation of wireguard-tools...")
+		if installErr := autoInstallWireGuardTools(); installErr != nil {
+			return "", fmt.Errorf("自动安装 wireguard-tools 失败: %v（请检查宿主机软件源网络）", installErr)
+		}
+		if _, err2 := exec.LookPath("wg"); err2 != nil {
+			return "", fmt.Errorf("已尝试自动安装 wireguard-tools 但仍未找到 wg 命令，请手动检查软件源")
+		}
+		autoInstalled = true
+		log.Printf("[WG] wireguard-tools auto-installed successfully")
 	}
 	if _, err := exec.LookPath("ip"); err != nil {
 		return "", fmt.Errorf("未检测到 iproute2 (ip 命令)")
@@ -85,10 +96,13 @@ func (m *Manager) Apply(cfg *NodeConfig) (string, error) {
 		return "", fmt.Errorf("WireGuard 配置不完整（缺少虚拟 IP 或私钥）")
 	}
 
-	// 1. Ensure wg0 device exists
+	// 1. Ensure wg0 device exists (try loading kernel module if needed)
 	if exec.Command("ip", "link", "show", InterfaceName).Run() != nil {
 		if out, err := exec.Command("ip", "link", "add", "dev", InterfaceName, "type", "wireguard").CombinedOutput(); err != nil {
-			return "", fmt.Errorf("创建 wg0 虚拟网卡失败（请确认内核支持 WireGuard）: %v (%s)", err, strings.TrimSpace(string(out)))
+			_ = exec.Command("modprobe", "wireguard").Run()
+			if out2, err2 := exec.Command("ip", "link", "add", "dev", InterfaceName, "type", "wireguard").CombinedOutput(); err2 != nil {
+				return "", fmt.Errorf("创建 wg0 虚拟网卡失败（请确认内核支持 WireGuard）: %v (%s / %s)", err2, strings.TrimSpace(string(out)), strings.TrimSpace(string(out2)))
+			}
 		}
 	}
 
@@ -141,6 +155,75 @@ func (m *Manager) Apply(cfg *NodeConfig) (string, error) {
 	}
 
 	note := fmt.Sprintf("wg0 已就绪 (%s, UDP %d, peers=%d, active_vip=%d)", vip, port, len(cfg.Peers), len(cfg.AllowedVirtualIPs))
+	if autoInstalled {
+		note = "已自动安装 wireguard-tools 且 " + note
+	}
 	log.Printf("[WG] %s", note)
 	return note, nil
+}
+
+// autoInstallWireGuardTools detects the host Linux package manager and installs wireguard-tools silently.
+func autoInstallWireGuardTools() error {
+	ctx, cancel := context.WithTimeout(context.Background(), 120*time.Second)
+	defer cancel()
+
+	run := func(name string, env []string, args ...string) (string, error) {
+		cmd := exec.CommandContext(ctx, name, args...)
+		if len(env) > 0 {
+			cmd.Env = append(os.Environ(), env...)
+		}
+		out, err := cmd.CombinedOutput()
+		return strings.TrimSpace(string(out)), err
+	}
+
+	if _, err := exec.LookPath("dnf"); err == nil {
+		if out, err := run("dnf", nil, "install", "-y", "wireguard-tools"); err == nil {
+			return nil
+		} else {
+			// Some RHEL/OpenCloudOS images need epel-release first
+			_, _ = run("dnf", nil, "install", "-y", "epel-release")
+			if out2, err2 := run("dnf", nil, "install", "-y", "wireguard-tools"); err2 == nil {
+				return nil
+			} else {
+				return fmt.Errorf("dnf: %v (%s / %s)", err2, tailStr(out, 160), tailStr(out2, 160))
+			}
+		}
+	}
+	if _, err := exec.LookPath("yum"); err == nil {
+		if out, err := run("yum", nil, "install", "-y", "wireguard-tools"); err == nil {
+			return nil
+		} else {
+			_, _ = run("yum", nil, "install", "-y", "epel-release")
+			if out2, err2 := run("yum", nil, "install", "-y", "wireguard-tools"); err2 == nil {
+				return nil
+			} else {
+				return fmt.Errorf("yum: %v (%s / %s)", err2, tailStr(out, 160), tailStr(out2, 160))
+			}
+		}
+	}
+	if _, err := exec.LookPath("apt-get"); err == nil {
+		env := []string{"DEBIAN_FRONTEND=noninteractive"}
+		_, _ = run("apt-get", env, "update", "-qq")
+		if out, err := run("apt-get", env, "install", "-y", "-qq", "wireguard-tools"); err == nil {
+			return nil
+		} else {
+			return fmt.Errorf("apt-get: %v (%s)", err, tailStr(out, 160))
+		}
+	}
+	if _, err := exec.LookPath("apk"); err == nil {
+		if out, err := run("apk", nil, "add", "--no-cache", "wireguard-tools"); err == nil {
+			return nil
+		} else {
+			return fmt.Errorf("apk: %v (%s)", err, tailStr(out, 160))
+		}
+	}
+	return fmt.Errorf("未识别的包管理器（不支持 dnf/yum/apt-get/apk）")
+}
+
+func tailStr(s string, max int) string {
+	s = strings.ReplaceAll(s, "\n", " ")
+	if len(s) <= max {
+		return s
+	}
+	return s[len(s)-max:]
 }

@@ -100,19 +100,45 @@ func (s *Server) handleWGOverview(c *gin.Context) {
 	s.db.Order("sort_order asc, id asc").Find(&nodes)
 
 	type wgNodeDTO struct {
-		ID           uint   `json:"id"`
-		Name         string `json:"name"`
-		Provider     string `json:"provider"`
-		PublicIP     string `json:"public_ip"`
-		Status       string `json:"status"`
-		AgentVersion string `json:"agent_version"`
-		FirewallMode string `json:"firewall_mode"`
-		WGEnabled    bool   `json:"wg_enabled"`
-		WGRole       string `json:"wg_role"`
-		WGListenPort int    `json:"wg_listen_port"`
-		WGVirtualIP  string `json:"wg_virtual_ip"`
-		WGEndpoint   string `json:"wg_endpoint"`
-		WGPublicKey  string `json:"wg_public_key"`
+		ID            uint   `json:"id"`
+		Name          string `json:"name"`
+		Provider      string `json:"provider"`
+		PublicIP      string `json:"public_ip"`
+		Status        string `json:"status"`
+		AgentVersion  string `json:"agent_version"`
+		FirewallMode  string `json:"firewall_mode"`
+		WGEnabled     bool   `json:"wg_enabled"`
+		WGRole        string `json:"wg_role"`
+		WGListenPort  int    `json:"wg_listen_port"`
+		WGVirtualIP   string `json:"wg_virtual_ip"`
+		WGEndpoint    string `json:"wg_endpoint"`
+		WGPublicKey   string `json:"wg_public_key"`
+		WGStatus      string `json:"wg_status"`       // ready | error | pending | disabled
+		WGStatusMsg   string `json:"wg_status_msg"`
+	}
+
+	// Fetch latest sync_acl delivery per node to surface live wg0 status (ready / error)
+	latestWGStatus := map[uint]string{}
+	latestWGMsg := map[uint]string{}
+	var recentDeliveries []model.NodeCommandDelivery
+	s.db.Where("command_type = ?", "sync_acl").Order("id desc").Limit(100).Find(&recentDeliveries)
+	for _, d := range recentDeliveries {
+		if _, seen := latestWGStatus[d.NodeID]; seen {
+			continue
+		}
+		if idx := strings.Index(d.Message, "[WireGuard]"); idx >= 0 {
+			wgPart := strings.TrimSpace(d.Message[idx+len("[WireGuard]"):])
+			latestWGMsg[d.NodeID] = wgPart
+			if strings.Contains(wgPart, "已就绪") {
+				latestWGStatus[d.NodeID] = "ready"
+			} else if strings.Contains(wgPart, "已关闭") {
+				latestWGStatus[d.NodeID] = "disabled"
+			} else {
+				latestWGStatus[d.NodeID] = "error"
+			}
+		} else {
+			latestWGStatus[d.NodeID] = "pending"
+		}
 	}
 
 	nodeDTOs := make([]wgNodeDTO, 0, len(nodes))
@@ -124,6 +150,15 @@ func (s *Server) handleWGOverview(c *gin.Context) {
 		port := n.WGListenPort
 		if port <= 0 {
 			port = 443
+		}
+		wgSt := "disabled"
+		wgMsg := ""
+		if n.WGEnabled {
+			wgSt = latestWGStatus[n.ID]
+			wgMsg = latestWGMsg[n.ID]
+			if wgSt == "" || wgSt == "disabled" {
+				wgSt = "pending"
+			}
 		}
 		nodeDTOs = append(nodeDTOs, wgNodeDTO{
 			ID:           n.ID,
@@ -139,6 +174,8 @@ func (s *Server) handleWGOverview(c *gin.Context) {
 			WGVirtualIP:  n.WGVirtualIP,
 			WGEndpoint:   resolveNodeWGEndpoint(&n),
 			WGPublicKey:  n.WGPublicKey,
+			WGStatus:     wgSt,
+			WGStatusMsg:  wgMsg,
 		})
 	}
 

@@ -1381,6 +1381,8 @@ export interface WGNodeDTO {
   wg_virtual_ip: string;
   wg_endpoint: string;
   wg_public_key: string;
+  wg_status?: 'ready' | 'error' | 'pending' | 'disabled';
+  wg_status_msg?: string;
 }
 
 export interface WGPeerDTO {
