@@ -281,7 +281,7 @@ func (s *Server) handleWGCreatePeer(c *gin.Context) {
 
 	user := c.MustGet("user").(*model.User)
 	if user.TOTPEnabled {
-		if !crypto.ValidateTOTP(user.TOTPSecret, strings.TrimSpace(req.TOTPCode), time.Now()) {
+		if !crypto.VerifyTOTP(user.TOTPSecret, strings.TrimSpace(req.TOTPCode)) {
 			c.JSON(http.StatusUnauthorized, gin.H{"error": "2FA 动态口令验证失败，请输入正确的 6 位验证码"})
 			return
 		}
@@ -438,7 +438,7 @@ func (s *Server) handleWGActivatePeer(c *gin.Context) {
 	}
 	user := c.MustGet("user").(*model.User)
 	if user.TOTPEnabled {
-		if !crypto.ValidateTOTP(user.TOTPSecret, strings.TrimSpace(req.TOTPCode), time.Now()) {
+		if !crypto.VerifyTOTP(user.TOTPSecret, strings.TrimSpace(req.TOTPCode)) {
 			c.JSON(http.StatusUnauthorized, gin.H{"error": "2FA 动态口令验证失败"})
 			return
 		}
