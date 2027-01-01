@@ -6,6 +6,7 @@ import {
   Clock,
   Copy,
   ExternalLink,
+  HelpCircle,
   Link2,
   Lock,
   Mail,
@@ -128,15 +129,18 @@ export const AccessPage: React.FC<AccessPageProps> = ({
   const [otherTotp, setOtherTotp] = useState('');
   const [otherErr, setOtherErr] = useState('');
   const [otherReuseBanner, setOtherReuseBanner] = useState('');
+  const [showCidrHelp, setShowCidrHelp] = useState(false);
   const [otherSubmitting, setOtherSubmitting] = useState(false);
 
-  const toCIDR24 = (raw: string): string | null => {
-    const trimmed = raw.trim();
-    const m = /^(\d{1,3})\.(\d{1,3})\.(\d{1,3})\.(\d{1,3})$/.exec(trimmed);
+  const toCIDR = (raw: string, prefix: 24 | 20 | 16): string | null => {
+    const base = raw.trim().split('/')[0];
+    const m = /^(\d{1,3})\.(\d{1,3})\.(\d{1,3})\.(\d{1,3})$/.exec(base);
     if (!m) return null;
     const octets = [Number(m[1]), Number(m[2]), Number(m[3]), Number(m[4])];
     if (octets.some((n) => n < 0 || n > 255)) return null;
-    return `${octets[0]}.${octets[1]}.${octets[2]}.0/24`;
+    if (prefix === 24) return `${octets[0]}.${octets[1]}.${octets[2]}.0/24`;
+    if (prefix === 20) return `${octets[0]}.${octets[1]}.${octets[2] & 0xf0}.0/20`;
+    return `${octets[0]}.${octets[1]}.0.0/16`;
   };
 
   const handleReuseGrant = (g: AccessGrant) => {
@@ -1234,28 +1238,88 @@ AGENT_PROTECTED_PORTS=${portPairs}
                 required
                 className="rounded-lg border border-slate-300 bg-white px-3 py-2 text-xs text-slate-900 outline-none focus:border-sky-500 dark:border-slate-700 dark:bg-slate-900 dark:text-white"
               />
-              <div className="relative flex items-center">
-                <input
-                  value={otherIp}
-                  onChange={(e) => setOtherIp(e.target.value)}
-                  placeholder="单 IP 或 CIDR 网段（如 39.157.102.0/24）"
-                  required
-                  className="w-full rounded-lg border border-slate-300 bg-white px-3 py-2 pr-24 font-mono text-xs text-slate-900 outline-none focus:border-sky-500 dark:border-slate-700 dark:bg-slate-900 dark:text-white"
-                />
-                {toCIDR24(otherIp) && (
+              <div className="space-y-1.5">
+                <div className="flex items-center gap-1.5">
+                  <input
+                    value={otherIp}
+                    onChange={(e) => setOtherIp(e.target.value)}
+                    placeholder="单 IP 或 CIDR 网段（如 39.157.96.0/20）"
+                    required
+                    className="min-w-0 flex-1 rounded-lg border border-slate-300 bg-white px-3 py-2 font-mono text-xs text-slate-900 outline-none focus:border-sky-500 dark:border-slate-700 dark:bg-slate-900 dark:text-white"
+                  />
                   <button
                     type="button"
-                    onClick={() => {
-                      const cidr = toCIDR24(otherIp);
-                      if (cidr) setOtherIp(cidr);
-                    }}
-                    title="家庭宽带 CGNAT 出口 IP 漂移时，一键放行同 /24 小网段"
-                    className="absolute right-1.5 rounded-md border border-sky-500/40 bg-sky-500/10 px-2 py-0.5 text-[10px] font-semibold text-sky-700 hover:bg-sky-500/20 dark:text-cyan-300"
+                    onClick={() => setShowCidrHelp((v) => !v)}
+                    title="查看单 IP 与 /24 /20 /16 网段含义及使用示例"
+                    className={`inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-lg border transition ${
+                      showCidrHelp
+                        ? 'border-sky-500 bg-sky-500/15 text-sky-600 dark:text-cyan-300'
+                        : 'border-slate-300 bg-white text-slate-500 hover:border-sky-400 hover:text-sky-600 dark:border-slate-700 dark:bg-slate-900 dark:text-slate-400'
+                    }`}
                   >
-                    转为 /24 网段
+                    <HelpCircle className="h-4 w-4" />
                   </button>
+                </div>
+                {toCIDR(otherIp, 24) && (
+                  <div className="flex flex-wrap items-center gap-1 text-[10.5px]">
+                    <span className="text-slate-400">快捷转网段：</span>
+                    {([24, 20, 16] as const).map((p) => {
+                      const next = toCIDR(otherIp, p)!;
+                      const active = otherIp.trim() === next;
+                      return (
+                        <button
+                          key={p}
+                          type="button"
+                          onClick={() => setOtherIp(next)}
+                          title={`转换为 ${next}`}
+                          className={`rounded px-1.5 py-0.5 font-mono font-semibold transition ${
+                            active
+                              ? 'bg-sky-600 text-white dark:bg-cyan-500 dark:text-slate-950'
+                              : 'border border-sky-500/35 bg-sky-500/10 text-sky-700 hover:bg-sky-500/20 dark:text-cyan-300'
+                          }`}
+                        >
+                          /{p}
+                        </button>
+                      );
+                    })}
+                  </div>
                 )}
               </div>
+
+              {showCidrHelp && (
+                <div className="rounded-lg border border-sky-500/30 bg-sky-500/[0.06] p-3 text-[11.5px] leading-relaxed text-slate-700 dark:border-cyan-500/30 dark:bg-cyan-500/[0.06] dark:text-slate-200 md:col-span-2 lg:col-span-3">
+                  <div className="mb-1.5 flex items-center justify-between">
+                    <span className="font-semibold text-sky-800 dark:text-cyan-300">
+                      CIDR 网段说明与示例（数字越小，放行范围越大）
+                    </span>
+                    <button
+                      type="button"
+                      onClick={() => setShowCidrHelp(false)}
+                      className="text-slate-400 hover:text-slate-600 dark:hover:text-slate-200"
+                    >
+                      <X className="h-3.5 w-3.5" />
+                    </button>
+                  </div>
+                  <div className="grid grid-cols-1 gap-1.5 sm:grid-cols-2">
+                    <div className="rounded-md bg-white/80 px-2.5 py-1.5 dark:bg-slate-900/70">
+                      <strong className="font-mono text-emerald-700 dark:text-emerald-300">单 IP（最安全）</strong>
+                      ：如 <code className="font-mono">39.157.102.209</code>，仅放行这 1 个地址，适合固定公网 IP 或固定代理出口。
+                    </div>
+                    <div className="rounded-md bg-white/80 px-2.5 py-1.5 dark:bg-slate-900/70">
+                      <strong className="font-mono text-sky-700 dark:text-cyan-300">/24 网段（256 个 IP）</strong>
+                      ：如 <code className="font-mono">39.157.102.0/24</code>，前 3 段固定，最后 1 段 <code className="font-mono">0~255</code> 变化均放行。
+                    </div>
+                    <div className="rounded-md bg-white/80 px-2.5 py-1.5 dark:bg-slate-900/70">
+                      <strong className="font-mono text-amber-700 dark:text-amber-300">/20 网段（4,096 个 IP）</strong>
+                      ：如 <code className="font-mono">39.157.96.0/20</code>，覆盖 <code className="font-mono">96.0~111.255</code>，适合家庭宽带第 3 段小范围跳变。
+                    </div>
+                    <div className="rounded-md bg-white/80 px-2.5 py-1.5 dark:bg-slate-900/70">
+                      <strong className="font-mono text-rose-700 dark:text-rose-300">/16 网段（65,536 个 IP）</strong>
+                      ：如 <code className="font-mono">39.157.0.0/16</code>，前 2 段固定、后 2 段任意变化；<strong>仅建议临时放行单节点指定端口</strong>。
+                    </div>
+                  </div>
+                </div>
+              )}
               <select
                 value={otherType}
                 onChange={(e) => setOtherType(e.target.value as 'manual_dynamic' | 'fixed_jenkins' | 'fixed_custom' | 'emergency')}
