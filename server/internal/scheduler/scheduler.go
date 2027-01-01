@@ -46,7 +46,26 @@ func (s *Scheduler) SetAccessArchive(dir string, hotDays int) {
 	s.accessHotDays = hotDays
 }
 
+var (
+	wgEncryptKeyMu sync.RWMutex
+	wgEncryptKey   string
+)
+
+// SetEncryptKey stores the AES-GCM key so SyncNodeACL / SyncAllNodesACL can decrypt node WireGuard private keys.
+func SetEncryptKey(key string) {
+	wgEncryptKeyMu.Lock()
+	wgEncryptKey = key
+	wgEncryptKeyMu.Unlock()
+}
+
+func getEncryptKey() string {
+	wgEncryptKeyMu.RLock()
+	defer wgEncryptKeyMu.RUnlock()
+	return wgEncryptKey
+}
+
 func New(db *gorm.DB, hub *ws.Hub, alertEngine *alert.Engine, encryptKey string, offlineThreshold, metricsKeepDays int) *Scheduler {
+	SetEncryptKey(encryptKey)
 	return &Scheduler{
 		db:               db,
 		hub:              hub,
@@ -103,25 +122,60 @@ func (s *Scheduler) checkOfflineNodes() {
 
 func (s *Scheduler) expireAccessGrants() {
 	now := time.Now()
+	needSync := false
+
 	var expired []model.AccessGrant
 	if err := s.db.Where("status = ? AND expires_at IS NOT NULL AND expires_at < ?", "active", now).Find(&expired).Error; err != nil {
 		log.Printf("[SCHEDULER] query expired grants failed: %v", err)
-		return
+	} else if len(expired) > 0 {
+		for _, g := range expired {
+			s.db.Model(&g).Update("status", "expired")
+			s.db.Create(&model.AuditLog{
+				Actor:    "system",
+				Action:   "expire_ip",
+				Target:   g.IPAddress,
+				ClientIP: g.IPAddress,
+				Detail:   fmt.Sprintf("动态放行到期自动回收: %s (%s)", g.OwnerLabel, g.Services),
+			})
+		}
+		needSync = true
 	}
-	if len(expired) == 0 {
-		return
+
+	// Expire WireGuard peers whose credential lifetime elapsed
+	var expiredWG []model.WireGuardPeer
+	if err := s.db.Where("status = ? AND expires_at IS NOT NULL AND expires_at < ?", "active", now).Find(&expiredWG).Error; err == nil && len(expiredWG) > 0 {
+		for _, p := range expiredWG {
+			s.db.Model(&p).Updates(map[string]any{"status": "expired", "activated_until": nil})
+			s.db.Create(&model.AuditLog{
+				Actor:    "system",
+				Action:   "wg_peer_expire",
+				Target:   p.VirtualIP,
+				ClientIP: p.VirtualIP,
+				Detail:   fmt.Sprintf("WireGuard 虚拟网卡凭证到期自动失效: %s (%s)", p.Name, p.OwnerLabel),
+			})
+		}
+		needSync = true
 	}
-	for _, g := range expired {
-		s.db.Model(&g).Update("status", "expired")
-		s.db.Create(&model.AuditLog{
-			Actor:    "system",
-			Action:   "expire_ip",
-			Target:   g.IPAddress,
-			ClientIP: g.IPAddress,
-			Detail:   fmt.Sprintf("动态放行到期自动回收: %s (%s)", g.OwnerLabel, g.Services),
-		})
+
+	// Auto-lock WireGuard peers whose 2FA activation window elapsed
+	var expiredAct []model.WireGuardPeer
+	if err := s.db.Where("status = ? AND require_2fa = ? AND activated_until IS NOT NULL AND activated_until < ?", "active", true, now).Find(&expiredAct).Error; err == nil && len(expiredAct) > 0 {
+		for _, p := range expiredAct {
+			s.db.Model(&p).Update("activated_until", nil)
+			s.db.Create(&model.AuditLog{
+				Actor:    "system",
+				Action:   "wg_auto_lock",
+				Target:   p.VirtualIP,
+				ClientIP: p.VirtualIP,
+				Detail:   fmt.Sprintf("WireGuard 2FA 激活时段结束自动锁定: %s (%s)", p.Name, p.OwnerLabel),
+			})
+		}
+		needSync = true
 	}
-	_, _ = SyncAllNodesACL(s.db, s.hub)
+
+	if needSync {
+		_, _ = SyncAllNodesACL(s.db, s.hub)
+	}
 }
 
 func (s *Scheduler) checkOverdueBackups() {
@@ -518,6 +572,7 @@ func pushACLToNode(db *gorm.DB, hub *ws.Hub, node *model.Node, allNodes []model.
 	if openPorts == "" {
 		openPorts = "80,443"
 	}
+	wgCfg := buildWGConfigForNode(db, node, allNodes, now)
 	payload := ws.ACLSyncPayload{
 		CommandID:         cmdID,
 		Version:           version,
@@ -527,6 +582,7 @@ func pushACLToNode(db *gorm.DB, hub *ws.Hub, node *model.Node, allNodes []model.
 		FirewallOpenPorts: openPorts,
 		ProtectedPorts:    protectedPorts,
 		Rules:             rules,
+		WGConfig:          wgCfg,
 		UpdatedAt:         now.Unix(),
 	}
 
@@ -937,4 +993,152 @@ func (s *Scheduler) archiveOldAccessLogs() {
 		log.Printf("[SCHEDULER] auto-compressed %d IP access logs across %d day(s) into gzip archives (%d B -> %d B)",
 			res.ArchivedRecords, len(res.ArchivedDates), res.RawBytes, res.CompressedBytes)
 	}
+}
+
+func resolveWGEndpointForSync(n *model.Node) string {
+	port := n.WGListenPort
+	if port <= 0 {
+		port = 443
+	}
+	ep := strings.TrimSpace(n.WGEndpoint)
+	if ep != "" {
+		if strings.Contains(ep, ":") {
+			return ep
+		}
+		return fmt.Sprintf("%s:%d", ep, port)
+	}
+	ip := strings.TrimSpace(n.PublicIP)
+	if ip == "" {
+		return ""
+	}
+	return fmt.Sprintf("%s:%d", ip, port)
+}
+
+func buildWGConfigForNode(db *gorm.DB, node *model.Node, allNodes []model.Node, now time.Time) *ws.WGNodeConfig {
+	if node == nil || !node.WGEnabled || strings.TrimSpace(node.WGVirtualIP) == "" || strings.TrimSpace(node.WGPrivateKeyEnc) == "" {
+		return &ws.WGNodeConfig{Enabled: false}
+	}
+	key := getEncryptKey()
+	if key == "" {
+		return &ws.WGNodeConfig{Enabled: false}
+	}
+	privKey, err := crypto.DecryptAESGCM(key, node.WGPrivateKeyEnc)
+	if err != nil || strings.TrimSpace(privKey) == "" {
+		log.Printf("[WG] decrypt node %d private key failed: %v", node.ID, err)
+		return &ws.WGNodeConfig{Enabled: false}
+	}
+
+	role := strings.ToLower(strings.TrimSpace(node.WGRole))
+	if role != "hub" {
+		role = "direct"
+	}
+	port := node.WGListenPort
+	if port <= 0 {
+		port = 443
+	}
+
+	cfg := &ws.WGNodeConfig{
+		Enabled:    true,
+		Role:       role,
+		ListenPort: port,
+		VirtualIP:  strings.TrimSpace(node.WGVirtualIP),
+		PrivateKey: privKey,
+	}
+
+	if db == nil {
+		return cfg
+	}
+
+	var peers []model.WireGuardPeer
+	_ = db.Where("status = ?", "active").Find(&peers).Error
+
+	nodeIDStr := fmt.Sprintf("%d", node.ID)
+	seenPeerPub := map[string]bool{}
+	seenAllowedVIP := map[string]bool{}
+
+	for _, p := range peers {
+		if p.ExpiresAt != nil && now.After(*p.ExpiresAt) {
+			continue
+		}
+		pub := strings.TrimSpace(p.PublicKey)
+		vip := strings.TrimSpace(p.VirtualIP)
+		if pub == "" || vip == "" {
+			continue
+		}
+		targeted := strings.TrimSpace(p.TargetNodeIDs) == "" || strings.TrimSpace(p.TargetNodeIDs) == "*" || containsCSV(p.TargetNodeIDs, nodeIDStr)
+		isActivated := !p.Require2FA || (p.ActivatedUntil != nil && p.ActivatedUntil.After(now))
+
+		if p.Mode == "hub" {
+			// Hub node terminates the client WireGuard tunnel
+			if (p.HubNodeID > 0 && node.ID == p.HubNodeID) || (p.HubNodeID == 0 && role == "hub") {
+				if !seenPeerPub[pub] {
+					seenPeerPub[pub] = true
+					cfg.Peers = append(cfg.Peers, ws.WGPeerSpec{
+						PublicKey:  pub,
+						VirtualIP:  vip,
+						AllowedIPs: vip + "/32",
+					})
+				}
+			}
+			// Any targeted node (including hub itself) allows traffic from activated client VIP over wg0
+			if targeted && isActivated && !seenAllowedVIP[vip] {
+				seenAllowedVIP[vip] = true
+				cfg.AllowedVirtualIPs = append(cfg.AllowedVirtualIPs, vip)
+			}
+		} else {
+			// Decentralized direct mode: peer connects directly to each targeted node
+			if !targeted {
+				continue
+			}
+			if !seenPeerPub[pub] {
+				seenPeerPub[pub] = true
+				cfg.Peers = append(cfg.Peers, ws.WGPeerSpec{
+					PublicKey:  pub,
+					VirtualIP:  vip,
+					AllowedIPs: vip + "/32",
+				})
+			}
+			if isActivated && !seenAllowedVIP[vip] {
+				seenAllowedVIP[vip] = true
+				cfg.AllowedVirtualIPs = append(cfg.AllowedVirtualIPs, vip)
+			}
+		}
+	}
+
+	// Hub <-> Spoke peering so centralized hub mode can forward 10.99.0.0/24 traffic to spoke nodes
+	if role == "hub" {
+		for i := range allNodes {
+			other := &allNodes[i]
+			if other.ID == node.ID || !other.WGEnabled || strings.TrimSpace(other.WGPublicKey) == "" || strings.TrimSpace(other.WGVirtualIP) == "" {
+				continue
+			}
+			if !seenPeerPub[other.WGPublicKey] {
+				seenPeerPub[other.WGPublicKey] = true
+				cfg.Peers = append(cfg.Peers, ws.WGPeerSpec{
+					PublicKey:  strings.TrimSpace(other.WGPublicKey),
+					VirtualIP:  strings.TrimSpace(other.WGVirtualIP),
+					AllowedIPs: strings.TrimSpace(other.WGVirtualIP) + "/32",
+					Endpoint:   resolveWGEndpointForSync(other),
+				})
+			}
+		}
+	} else {
+		for i := range allNodes {
+			hubNode := &allNodes[i]
+			if hubNode.ID == node.ID || !hubNode.WGEnabled || strings.ToLower(strings.TrimSpace(hubNode.WGRole)) != "hub" || strings.TrimSpace(hubNode.WGPublicKey) == "" {
+				continue
+			}
+			if !seenPeerPub[hubNode.WGPublicKey] {
+				seenPeerPub[hubNode.WGPublicKey] = true
+				cfg.Peers = append(cfg.Peers, ws.WGPeerSpec{
+					PublicKey:  strings.TrimSpace(hubNode.WGPublicKey),
+					VirtualIP:  strings.TrimSpace(hubNode.WGVirtualIP),
+					AllowedIPs: "10.99.0.0/24",
+					Endpoint:   resolveWGEndpointForSync(hubNode),
+				})
+			}
+		}
+	}
+
+	return cfg
 }

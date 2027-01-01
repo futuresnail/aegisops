@@ -10,6 +10,7 @@ import {
   Link2,
   Lock,
   Mail,
+  Network,
   Plus,
   RefreshCw,
   Send,
@@ -24,6 +25,7 @@ import {
 } from 'lucide-react';
 import { AccessGrant, AccessInvite, ProtectedApp, ServerNode } from '../types';
 import { AccessDeliveriesCard } from '../components/AccessDeliveriesCard';
+import { WireGuardPanel } from '../components/WireGuardPanel';
 import { DEFAULT_FULL_PORT_RULE, isFullPortRule, PortRuleInput, ProtocolPortSelector } from '../components/ProtocolPortSelector';
 
 interface AccessPageProps {
@@ -88,7 +90,7 @@ export const AccessPage: React.FC<AccessPageProps> = ({
   onRevokeInvite,
   onRevokeGrant,
 }) => {
-  const [actionTab, setActionTab] = useState<'self' | 'invite' | 'manual'>('self');
+  const [actionTab, setActionTab] = useState<'self' | 'invite' | 'manual' | 'wireguard'>('self');
   const [nowTick, setNowTick] = useState(Date.now());
 
   // Tab 1: Self dynamic IP (separated Service Mode vs Protocol/Port Mode — never leaks default TCP services on UDP-only!)
@@ -483,6 +485,7 @@ AGENT_PROTECTED_PORTS=${portPairs}
               ['self', '放行我当前 IP', <Zap key="z" className="h-3.5 w-3.5" />],
               ['invite', '发送授权邀请链接', <Link2 key="l" className="h-3.5 w-3.5" />],
               ['manual', '指定他人 IP / Jenkins 固定', <UserPlus key="u" className="h-3.5 w-3.5" />],
+              ['wireguard', '虚拟网卡组网 (WireGuard)', <Network key="w" className="h-3.5 w-3.5" />],
             ] as const).map(([key, label, icon]) => (
               <button
                 key={key}
@@ -1420,6 +1423,11 @@ AGENT_PROTECTED_PORTS=${portPairs}
               )}
             </form>
           </div>
+        )}
+
+        {/* Mode D: Zero-Trust WireGuard Virtual NIC (Decentralized Direct Recommended + Hub Optional) */}
+        {actionTab === 'wireguard' && (
+          <WireGuardPanel totpEnabled={totpEnabled} onOpen2FA={onOpen2FA} />
         )}
       </div>
 

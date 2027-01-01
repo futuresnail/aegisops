@@ -32,16 +32,34 @@ type ACLRule struct {
 	ExpiresAt int64          `json:"expires_at"`           // Unix timestamp; 0 means permanent
 }
 
+type WGPeerSpec struct {
+	PublicKey  string `json:"public_key"`
+	VirtualIP  string `json:"virtual_ip"`
+	AllowedIPs string `json:"allowed_ips"`
+	Endpoint   string `json:"endpoint,omitempty"`
+}
+
+type WGNodeConfig struct {
+	Enabled           bool         `json:"enabled"`
+	Role              string       `json:"role"` // direct | hub
+	ListenPort        int          `json:"listen_port"`
+	VirtualIP         string       `json:"virtual_ip"`
+	PrivateKey        string       `json:"private_key,omitempty"`
+	Peers             []WGPeerSpec `json:"peers,omitempty"`
+	AllowedVirtualIPs []string     `json:"allowed_virtual_ips,omitempty"`
+}
+
 type ACLSyncPayload struct {
-	CommandID      string         `json:"command_id"`
-	Version        int64          `json:"version"`
-	SSHPort        int            `json:"ssh_port"`
-	GitSSHPort     int            `json:"git_ssh_port"`
+	CommandID         string         `json:"command_id"`
+	Version           int64          `json:"version"`
+	SSHPort           int            `json:"ssh_port"`
+	GitSSHPort        int            `json:"git_ssh_port"`
 	FirewallMode      string         `json:"firewall_mode,omitempty"`       // monitor | partial | full
 	FirewallOpenPorts string         `json:"firewall_open_ports,omitempty"` // CSV TCP ports kept public in partial mode
-	ProtectedPorts []acl.PortRule `json:"protected_ports,omitempty"` // explicit per-node protected ports
-	Rules          []ACLRule      `json:"rules"`
-	UpdatedAt      int64          `json:"updated_at"`
+	ProtectedPorts    []acl.PortRule `json:"protected_ports,omitempty"`     // explicit per-node protected ports
+	Rules             []ACLRule      `json:"rules"`
+	WGConfig          *WGNodeConfig  `json:"wg_config,omitempty"`
+	UpdatedAt         int64          `json:"updated_at"`
 }
 
 type BackupCommandPayload struct {

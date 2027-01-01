@@ -76,6 +76,7 @@ type Server struct {
 }
 
 func NewServer(cfg *config.Config, db *gorm.DB, hub *ws.Hub, alertEngine *alert.Engine) *Server {
+	scheduler.SetEncryptKey(cfg.EncryptKey)
 	s := &Server{
 		cfg:             cfg,
 		db:              db,
@@ -198,6 +199,9 @@ func (s *Server) Router() *gin.Engine {
 
 		// Email SMTP config & Daily automated PDF reports
 		s.registerReportRoutes(authGroup)
+
+		// Zero-Trust WireGuard Virtual NIC
+		s.registerWGRoutes(authGroup)
 		// One-time access invites (with SMTP email delivery & public self-service redeem)
 		s.registerInviteRoutes(r, authGroup)
 		// Center HTTPS/WSS SSL Certificate Management (Self-signed / Upload / ACME DNS-01)

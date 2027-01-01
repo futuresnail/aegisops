@@ -1366,3 +1366,113 @@ export interface VersionCheckDTO {
 export async function checkLatestVersion(force = false): Promise<VersionCheckDTO> {
   return apiFetch<VersionCheckDTO>(`/api/system/version/check${force ? '?force=1' : ''}`);
 }
+
+export interface WGNodeDTO {
+  id: number;
+  name: string;
+  provider: string;
+  public_ip: string;
+  status: string;
+  agent_version: string;
+  firewall_mode: string;
+  wg_enabled: boolean;
+  wg_role: 'direct' | 'hub';
+  wg_listen_port: number;
+  wg_virtual_ip: string;
+  wg_endpoint: string;
+  wg_public_key: string;
+}
+
+export interface WGPeerDTO {
+  id: number;
+  name: string;
+  owner_label: string;
+  mode: 'direct' | 'hub';
+  hub_node_id: number;
+  target_node_ids: string;
+  virtual_ip: string;
+  public_key: string;
+  require_2fa: boolean;
+  activated_until?: string | null;
+  expires_at?: string | null;
+  status: string;
+  created_by: string;
+  created_at: string;
+  is_activated: boolean;
+  remaining_seconds: number;
+}
+
+export interface WGOverviewDTO {
+  nodes: WGNodeDTO[];
+  peers: WGPeerDTO[];
+  totp_enabled: boolean;
+}
+
+export async function fetchWGOverview(): Promise<WGOverviewDTO> {
+  return apiFetch<WGOverviewDTO>('/api/wg/overview');
+}
+
+export async function updateWGNode(
+  nodeId: number,
+  payload: {
+    wg_enabled: boolean;
+    wg_role: 'direct' | 'hub';
+    wg_listen_port: number;
+    wg_endpoint?: string;
+  },
+): Promise<{
+  node_id: number;
+  wg_enabled: boolean;
+  wg_role: string;
+  wg_listen_port: number;
+  wg_virtual_ip: string;
+  wg_public_key: string;
+  synced_nodes: number;
+  total_nodes: number;
+}> {
+  return apiFetch(`/api/wg/nodes/${nodeId}`, {
+    method: 'PUT',
+    body: JSON.stringify(payload),
+  });
+}
+
+export async function createWGPeer(payload: {
+  name: string;
+  owner_label?: string;
+  mode: 'direct' | 'hub';
+  hub_node_id?: number;
+  target_node_ids: string;
+  require_2fa: boolean;
+  activate_hours: number;
+  expires_days: number;
+  totp_code?: string;
+}): Promise<{
+  peer: WGPeerDTO;
+  client_config: string;
+  filename: string;
+  synced_nodes: number;
+  total_nodes: number;
+}> {
+  return apiFetch('/api/wg/peers', {
+    method: 'POST',
+    body: JSON.stringify(payload),
+  });
+}
+
+export async function activateWGPeer(
+  peerId: number,
+  payload: { hours: number; totp_code?: string },
+): Promise<{ activated_until: string; synced_nodes: number; total_nodes: number }> {
+  return apiFetch(`/api/wg/peers/${peerId}/activate`, {
+    method: 'POST',
+    body: JSON.stringify(payload),
+  });
+}
+
+export async function lockWGPeer(peerId: number): Promise<{ locked: boolean; synced_nodes: number; total_nodes: number }> {
+  return apiFetch(`/api/wg/peers/${peerId}/lock`, { method: 'POST' });
+}
+
+export async function revokeWGPeer(peerId: number): Promise<{ revoked: boolean; synced_nodes: number; total_nodes: number }> {
+  return apiFetch(`/api/wg/peers/${peerId}`, { method: 'DELETE' });
+}

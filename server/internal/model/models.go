@@ -76,6 +76,13 @@ type Node struct {
 	FirewallOpenPorts  string     `gorm:"size:256;default:80,443" json:"firewall_open_ports"` // CSV TCP ports kept public in partial mode
 	InterNodeMesh      bool       `gorm:"default:false" json:"inter_node_mesh"`               // Allow inbound inter-node traffic from other managed nodes
 	InterNodeMeshPorts string     `gorm:"size:256;default:''" json:"inter_node_mesh_ports"`   // Empty = all ports; or CSV/ranges like "3306,6379,8000-8099"
+	WGEnabled          bool       `gorm:"default:false" json:"wg_enabled"`                    // Per-node WireGuard virtual NIC toggle
+	WGRole             string     `gorm:"size:16;default:direct" json:"wg_role"`              // direct (decentralized) | hub (centralized relay)
+	WGListenPort       int        `gorm:"default:443" json:"wg_listen_port"`                  // UDP port (default 443, zero conflict with TCP 443)
+	WGVirtualIP        string     `gorm:"size:32" json:"wg_virtual_ip"`                       // e.g. 10.99.0.2
+	WGEndpoint         string     `gorm:"size:160" json:"wg_endpoint"`                        // optional custom domain/IP (defaults to public_ip)
+	WGPublicKey        string     `gorm:"size:64" json:"wg_public_key"`
+	WGPrivateKeyEnc    string     `gorm:"type:text" json:"-"`                                 // AES-256-GCM encrypted node WG private key
 	ProtectedPortsJSON string     `gorm:"type:text" json:"protected_ports_json"` // Explicit per-node protected ports (never auto-wraps public 80/443)
 	ReconnectCount     int        `gorm:"default:0" json:"reconnect_count"`
 	RTTMs              int64      `gorm:"default:0" json:"rtt_ms"`
@@ -329,6 +336,26 @@ type AccessLogArchive struct {
 	UpdatedAt       time.Time `json:"updated_at"`
 }
 
+// WireGuardPeer represents an issued zero-trust virtual NIC client credential (public key only; private key is never stored).
+type WireGuardPeer struct {
+	ID             uint       `gorm:"primaryKey" json:"id"`
+	Name           string     `gorm:"size:100;not null" json:"name"`
+	OwnerUserID    uint       `gorm:"index" json:"owner_user_id"`
+	OwnerUsername  string     `gorm:"size:64" json:"owner_username"`
+	Mode           string     `gorm:"size:16;default:direct" json:"mode"` // direct (decentralized) | hub (centralized)
+	HubNodeID      uint       `json:"hub_node_id"`
+	NodeIDs        string     `gorm:"size:255;default:*" json:"node_ids"` // "*" or CSV of node IDs
+	VirtualIP      string     `gorm:"uniqueIndex;size:32;not null" json:"virtual_ip"`
+	PublicKey      string     `gorm:"uniqueIndex;size:64;not null" json:"public_key"`
+	Require2FA     bool       `gorm:"default:true" json:"require_2fa"`
+	ActivatedUntil *time.Time `gorm:"index" json:"activated_until"`
+	ExpiresAt      *time.Time `gorm:"index" json:"expires_at"`
+	Status         string     `gorm:"size:24;default:active;index" json:"status"` // active | revoked
+	Note           string     `gorm:"size:255" json:"note"`
+	CreatedAt      time.Time  `json:"created_at"`
+	UpdatedAt      time.Time  `json:"updated_at"`
+}
+
 // SiteBranding stores white-label site name, subtitle, badge, ICP filing number, and custom logo (singleton ID=1).
 type SiteBranding struct {
 	ID           uint      `gorm:"primaryKey" json:"id"`
@@ -539,6 +566,7 @@ func InitDB(driver, dsn, adminUser, adminPass, adminPhone, adminEmail string) (*
 		&AlertEvent{},
 		&AuditLog{},
 		&AccessLogArchive{},
+		&WireGuardPeer{},
 		&DNSAccount{},
 		&ManagedDomain{},
 		&DNSRecordCache{},

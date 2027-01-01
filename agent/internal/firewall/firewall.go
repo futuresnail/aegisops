@@ -15,6 +15,7 @@ import (
 	"time"
 
 	"ops-monitor/agent/internal/gate"
+	"ops-monitor/agent/internal/wg"
 )
 
 const (
@@ -51,6 +52,7 @@ type ACLSnapshot struct {
 	FirewallOpenPorts string          `json:"firewall_open_ports,omitempty"` // CSV TCP ports kept public in partial mode
 	ProtectedPorts    []gate.PortRule `json:"protected_ports,omitempty"`
 	Rules             []gate.Rule     `json:"rules"`
+	WGConfig          *wg.NodeConfig  `json:"wg_config,omitempty"`
 	SavedAt           int64           `json:"saved_at"`
 }
 
@@ -320,9 +322,9 @@ func (m *Manager) ApplySnapshot(snap ACLSnapshot) ApplyResult {
 		err              error
 	)
 	if snap.FirewallMode == "full" {
-		cmds, appliedSummary = m.buildTakeoverCommands(activeRules, nil)
+		cmds, appliedSummary = m.buildTakeoverCommands(activeRules, nil, snap.WGConfig)
 	} else if snap.FirewallMode == "partial" {
-		cmds, appliedSummary = m.buildTakeoverCommands(activeRules, parseOpenPortsCSV(snap.FirewallOpenPorts))
+		cmds, appliedSummary = m.buildTakeoverCommands(activeRules, parseOpenPortsCSV(snap.FirewallOpenPorts), snap.WGConfig)
 	} else {
 		cmds, appliedSummary, uncoveredSummary, err = m.buildStagingCommands(sshPort, snap.GitSSHPort, snap.ProtectedPorts, activeRules)
 	}
@@ -780,10 +782,31 @@ func parseOpenPortsCSV(raw string) []int {
 // - Allows loopback, ESTABLISHED/RELATED, emergency IPs, and all authorized allowlist IPs.
 // - In "partial" mode, keeps explicitly listed publicOpenPorts (e.g. 80, 443) returning so public web / Nginx 444 gate works.
 // - In "full" mode (publicOpenPorts empty), DROPs ALL inbound TCP & UDP ports including 80/443 for non-whitelisted IPs!
-func (m *Manager) buildTakeoverCommands(rules []gate.Rule, publicOpenPorts []int) ([][]string, string) {
+func (m *Manager) buildTakeoverCommands(rules []gate.Rule, publicOpenPorts []int, wgCfg *wg.NodeConfig) ([][]string, string) {
 	cmds := [][]string{
 		{"-A", stagingChain, "-i", "lo", "-j", "RETURN"},
 		{"-A", stagingChain, "-m", "conntrack", "--ctstate", "ESTABLISHED,RELATED", "-j", "RETURN"},
+	}
+
+	// Zero-Trust WireGuard virtual NIC rules (clean & minimal: 1 UDP handshake rule + 1 per activated VIP on wg0)
+	var appliedParts []string
+	if wgCfg != nil && wgCfg.Enabled {
+		wgPort := wgCfg.ListenPort
+		if wgPort <= 0 {
+			wgPort = 443
+		}
+		cmds = append(cmds, []string{"-A", stagingChain, "-p", "udp", "--dport", fmt.Sprintf("%d", wgPort), "-j", "ACCEPT"})
+		appliedParts = append(appliedParts, fmt.Sprintf("wg0 udp/%d", wgPort))
+		wgVIPs := map[string]bool{}
+		for _, vip := range wgCfg.AllowedVirtualIPs {
+			if norm := normalizeSingleIPv4(vip); norm != "" {
+				wgVIPs[norm] = true
+			}
+		}
+		for _, vip := range sortedKeys(wgVIPs) {
+			cmds = append(cmds, []string{"-A", stagingChain, "-i", wg.InterfaceName, "-s", vip, "-j", "ACCEPT"})
+			appliedParts = append(appliedParts, fmt.Sprintf("wg0:%s", vip))
+		}
 	}
 
 	fullAllowIPs := map[string]bool{}
@@ -793,7 +816,6 @@ func (m *Manager) buildTakeoverCommands(rules []gate.Rule, publicOpenPorts []int
 		}
 	}
 
-	var appliedParts []string
 	for _, r := range rules {
 		norm := normalizeSingleIPv4(r.IP)
 		if norm == "" {
@@ -860,6 +882,7 @@ func fullSnapshotDigest(snap ACLSnapshot, activeRules []gate.Rule) string {
 		FirewallOpenPorts string          `json:"firewall_open_ports,omitempty"`
 		ProtectedPorts    []gate.PortRule `json:"protected_ports,omitempty"`
 		Rules             []gate.Rule     `json:"rules"`
+		WGConfig          *wg.NodeConfig  `json:"wg_config,omitempty"`
 	}{
 		Version:           snap.Version,
 		SSHPort:           snap.SSHPort,
@@ -868,6 +891,7 @@ func fullSnapshotDigest(snap ACLSnapshot, activeRules []gate.Rule) string {
 		FirewallOpenPorts: snap.FirewallOpenPorts,
 		ProtectedPorts:    snap.ProtectedPorts,
 		Rules:             activeRules,
+		WGConfig:          snap.WGConfig,
 	}
 	b, _ := json.Marshal(payload)
 	return string(b)

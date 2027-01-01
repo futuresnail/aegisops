@@ -31,6 +31,7 @@ import (
 	"ops-monitor/agent/internal/nginxgate"
 	"ops-monitor/agent/internal/security"
 	"ops-monitor/agent/internal/upgrade"
+	"ops-monitor/agent/internal/wg"
 
 	"github.com/gorilla/websocket"
 )
@@ -41,14 +42,15 @@ type WireMessage struct {
 }
 
 type ACLSyncPayload struct {
-	CommandID      string          `json:"command_id"`
-	Version        int64           `json:"version"`
-	SSHPort        int             `json:"ssh_port"`
-	GitSSHPort     int             `json:"git_ssh_port"`
+	CommandID         string          `json:"command_id"`
+	Version           int64           `json:"version"`
+	SSHPort           int             `json:"ssh_port"`
+	GitSSHPort        int             `json:"git_ssh_port"`
 	FirewallMode      string          `json:"firewall_mode,omitempty"`
 	FirewallOpenPorts string          `json:"firewall_open_ports,omitempty"`
-	ProtectedPorts []gate.PortRule `json:"protected_ports,omitempty"`
-	Rules          []gate.Rule     `json:"rules"`
+	ProtectedPorts    []gate.PortRule `json:"protected_ports,omitempty"`
+	Rules             []gate.Rule     `json:"rules"`
+	WGConfig          *wg.NodeConfig  `json:"wg_config,omitempty"`
 }
 
 type CommandAckPayload struct {
@@ -610,9 +612,17 @@ func main() {
 	}
 	fw := firewall.New(cfg.FirewallEnabled, cfg.EmergencyIPs)
 	fw.SetSnapshotPath(cfg.SnapshotFile)
+	wgMgr := wg.New(filepath.Dir(cfg.SnapshotFile))
 
 	// P0.5: Immediately restore persisted ACL snapshot on startup & expire stale rules even if center is offline!
 	persistedSnap, _ := fw.LoadAndApplyPersisted(gateSrv.UpdateRules)
+	if persistedSnap != nil && persistedSnap.WGConfig != nil {
+		if note, werr := wgMgr.Apply(persistedSnap.WGConfig); werr != nil {
+			log.Printf("[WG] startup apply warning: %v", werr)
+		} else if note != "" {
+			log.Printf("[WG] startup: %s", note)
+		}
+	}
 
 	// P0.5: Local expiry timer ensures expired grants are revoked locally even while disconnected
 	go func() {
@@ -704,10 +714,31 @@ func main() {
 				FirewallOpenPorts: payload.FirewallOpenPorts,
 				ProtectedPorts:    payload.ProtectedPorts,
 				Rules:             payload.Rules,
+				WGConfig:          payload.WGConfig,
 			})
+			if payload.WGConfig != nil {
+				if wgNote, wgErr := wgMgr.Apply(payload.WGConfig); wgErr != nil {
+					log.Printf("[WG] apply warning: %v", wgErr)
+					res.Message += "；[WireGuard] " + wgErr.Error()
+				} else if wgNote != "" {
+					res.Message += "；[WireGuard] " + wgNote
+				}
+			}
 			if res.Status == "applied" || res.Status == "monitor_only" {
 				transport.SetLastACLVersion(payload.Version)
-				gateSrv.UpdateRules(payload.Rules)
+				gateRules := append([]gate.Rule(nil), payload.Rules...)
+				if payload.WGConfig != nil && payload.WGConfig.Enabled {
+					for _, vip := range payload.WGConfig.AllowedVirtualIPs {
+						if strings.TrimSpace(vip) != "" {
+							gateRules = append(gateRules, gate.Rule{
+								IP:       strings.TrimSpace(vip),
+								Services: []string{"ssh", "git", "jenkins"},
+								Type:     "wireguard",
+							})
+						}
+					}
+				}
+				gateSrv.UpdateRules(gateRules)
 			}
 			transport.SendAck(CommandAckPayload{
 				CommandID:     payload.CommandID,
