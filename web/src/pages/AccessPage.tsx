@@ -1238,31 +1238,16 @@ AGENT_PROTECTED_PORTS=${portPairs}
                 required
                 className="rounded-lg border border-slate-300 bg-white px-3 py-2 text-xs text-slate-900 outline-none focus:border-sky-500 dark:border-slate-700 dark:bg-slate-900 dark:text-white"
               />
-              <div className="space-y-1.5">
-                <div className="flex items-center gap-1.5">
-                  <input
-                    value={otherIp}
-                    onChange={(e) => setOtherIp(e.target.value)}
-                    placeholder="单 IP 或 CIDR 网段（如 39.157.96.0/20）"
-                    required
-                    className="min-w-0 flex-1 rounded-lg border border-slate-300 bg-white px-3 py-2 font-mono text-xs text-slate-900 outline-none focus:border-sky-500 dark:border-slate-700 dark:bg-slate-900 dark:text-white"
-                  />
-                  <button
-                    type="button"
-                    onClick={() => setShowCidrHelp((v) => !v)}
-                    title="查看单 IP 与 /24 /20 /16 网段含义及使用示例"
-                    className={`inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-lg border transition ${
-                      showCidrHelp
-                        ? 'border-sky-500 bg-sky-500/15 text-sky-600 dark:text-cyan-300'
-                        : 'border-slate-300 bg-white text-slate-500 hover:border-sky-400 hover:text-sky-600 dark:border-slate-700 dark:bg-slate-900 dark:text-slate-400'
-                    }`}
-                  >
-                    <HelpCircle className="h-4 w-4" />
-                  </button>
-                </div>
+              <div className="flex items-center gap-1">
+                <input
+                  value={otherIp}
+                  onChange={(e) => setOtherIp(e.target.value)}
+                  placeholder="单 IP 或 CIDR 网段（如 39.157.96.0/20）"
+                  required
+                  className="min-w-0 flex-1 rounded-lg border border-slate-300 bg-white px-2.5 py-2 font-mono text-xs text-slate-900 outline-none focus:border-sky-500 dark:border-slate-700 dark:bg-slate-900 dark:text-white"
+                />
                 {toCIDR(otherIp, 24) && (
-                  <div className="flex flex-wrap items-center gap-1 text-[10.5px]">
-                    <span className="text-slate-400">快捷转网段：</span>
+                  <div className="inline-flex shrink-0 items-center gap-0.5">
                     {([24, 20, 16] as const).map((p) => {
                       const next = toCIDR(otherIp, p)!;
                       const active = otherIp.trim() === next;
@@ -1271,8 +1256,8 @@ AGENT_PROTECTED_PORTS=${portPairs}
                           key={p}
                           type="button"
                           onClick={() => setOtherIp(next)}
-                          title={`转换为 ${next}`}
-                          className={`rounded px-1.5 py-0.5 font-mono font-semibold transition ${
+                          title={`快捷转为 ${next}`}
+                          className={`h-[34px] rounded-md px-1.5 font-mono text-[10.5px] font-semibold transition ${
                             active
                               ? 'bg-sky-600 text-white dark:bg-cyan-500 dark:text-slate-950'
                               : 'border border-sky-500/35 bg-sky-500/10 text-sky-700 hover:bg-sky-500/20 dark:text-cyan-300'
@@ -1284,6 +1269,18 @@ AGENT_PROTECTED_PORTS=${portPairs}
                     })}
                   </div>
                 )}
+                <button
+                  type="button"
+                  onClick={() => setShowCidrHelp((v) => !v)}
+                  title="查看单 IP 与 /24 /20 /16 网段含义及使用示例"
+                  className={`inline-flex h-[34px] w-8 shrink-0 items-center justify-center rounded-lg border transition ${
+                    showCidrHelp
+                      ? 'border-sky-500 bg-sky-500/15 text-sky-600 dark:text-cyan-300'
+                      : 'border-slate-300 bg-white text-slate-500 hover:border-sky-400 hover:text-sky-600 dark:border-slate-700 dark:bg-slate-900 dark:text-slate-400'
+                  }`}
+                >
+                  <HelpCircle className="h-4 w-4" />
+                </button>
               </div>
 
               {showCidrHelp && (
