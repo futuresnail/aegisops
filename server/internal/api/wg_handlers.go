@@ -658,7 +658,15 @@ func (s *Server) handleWGPublicDownloadPage(c *gin.Context) {
 <form method="POST" action="">
 <button type="submit" style="width:100%%;padding:12px 16px;border:none;border-radius:10px;background:#0284c7;color:#fff;font-size:14px;font-weight:700;cursor:pointer;">确认下载 %s（阅后即焚）</button>
 </form>
-<p style="font-size:11.5px;color:#64748b;margin-top:14px;line-height:1.6;">下载后请导入官方 WireGuard 客户端（macOS / Windows / iOS / Android）并点击激活。</p>
+<div style="margin-top:16px;background:#0f172a;border:1px solid #334155;border-radius:10px;padding:12px 14px;font-size:12px;line-height:1.8;">
+  <div style="font-weight:700;color:#e2e8f0;margin-bottom:4px;">WireGuard 官方客户端安装包下载</div>
+  <div>• Windows：<a href="https://download.wireguard.com/windows-client/wireguard-installer.exe" target="_blank" style="color:#38bdf8;">wireguard-installer.exe</a></div>
+  <div>• macOS：<a href="https://apps.apple.com/us/app/wireguard/id1451685025" target="_blank" style="color:#38bdf8;">Mac App Store 官方版</a></div>
+  <div>• iOS：<a href="https://apps.apple.com/us/app/wireguard/id1441195209" target="_blank" style="color:#38bdf8;">iPhone / iPad App Store</a></div>
+  <div>• Android：<a href="https://download.wireguard.com/android-client/" target="_blank" style="color:#38bdf8;">官方 APK 下载页</a></div>
+  <div>• 全平台汇总（含 Linux）：<a href="https://www.wireguard.com/install/" target="_blank" style="color:#38bdf8;">wireguard.com/install</a></div>
+</div>
+<p style="font-size:11.5px;color:#64748b;margin-top:12px;line-height:1.6;">安装后导入下载的 .conf 文件并点击「激活」即可稳定连接。</p>
 </div></body></html>`,
 		siteName,
 		siteName,
@@ -719,7 +727,15 @@ func renderWGDownloadEmailHTML(siteName, peerName, virtualIP, modeLabel, downloa
     <div style="text-align:center;margin:22px 0;">
       <a href="%s" style="display:inline-block;background:#0284c7;color:#ffffff;text-decoration:none;font-weight:700;padding:12px 26px;border-radius:10px;font-size:14px;">前往安全领取并下载 .conf</a>
     </div>
-    <p style="font-size:12px;color:#64748b;margin-bottom:0;">使用方式：安装官方 WireGuard 客户端（wireguard.com/install），导入下载的 .conf 文件并点击「激活」即可稳定访问受管服务器，不再受家庭宽带 IP 变化影响。</p>
+    <div style="background:#f8fafc;border:1px solid #e2e8f0;border-radius:10px;padding:12px 16px;margin:16px 0;font-size:12.5px;line-height:1.85;">
+      <div style="font-weight:700;color:#0f172a;margin-bottom:4px;">WireGuard 官方客户端安装包下载地址：</div>
+      <div>• <strong>Windows 客户端：</strong><a href="https://download.wireguard.com/windows-client/wireguard-installer.exe" style="color:#0284c7;">点击直接下载 wireguard-installer.exe</a></div>
+      <div>• <strong>macOS 客户端：</strong><a href="https://apps.apple.com/us/app/wireguard/id1451685025" style="color:#0284c7;">Mac App Store 官方版</a></div>
+      <div>• <strong>iOS 客户端：</strong><a href="https://apps.apple.com/us/app/wireguard/id1441195209" style="color:#0284c7;">App Store 官方版</a></div>
+      <div>• <strong>Android 客户端：</strong><a href="https://download.wireguard.com/android-client/" style="color:#0284c7;">官方 APK 下载页</a></div>
+      <div>• <strong>全平台官方页（含 Linux）：</strong><a href="https://www.wireguard.com/install/" style="color:#0284c7;">https://www.wireguard.com/install/</a></div>
+    </div>
+    <p style="font-size:12px;color:#64748b;margin-bottom:0;">使用方式：安装对应平台 WireGuard 客户端后，导入下载的 .conf 文件并点击「激活」即可稳定访问受管服务器，不再受家庭宽带 IP 变化影响。</p>
   </div>
 </div></body></html>`,
 		html.EscapeString(siteName),

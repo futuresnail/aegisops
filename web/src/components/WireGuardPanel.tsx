@@ -748,6 +748,15 @@ export const WireGuardPanel: React.FC<WireGuardPanelProps> = ({ totpEnabled, onO
               {issuedModal.config}
             </pre>
 
+            <div className="mt-3 flex flex-wrap items-center gap-x-3 gap-y-1 rounded-lg border border-slate-200/80 bg-slate-50 px-3 py-2 text-[11px] text-slate-600 dark:border-slate-800 dark:bg-slate-950/60 dark:text-slate-300">
+              <span className="font-semibold text-slate-800 dark:text-slate-200">官方客户端下载：</span>
+              <a href="https://download.wireguard.com/windows-client/wireguard-installer.exe" target="_blank" rel="noreferrer" className="text-sky-600 hover:underline dark:text-cyan-400">Windows (.exe)</a>
+              <a href="https://apps.apple.com/us/app/wireguard/id1451685025" target="_blank" rel="noreferrer" className="text-sky-600 hover:underline dark:text-cyan-400">macOS</a>
+              <a href="https://apps.apple.com/us/app/wireguard/id1441195209" target="_blank" rel="noreferrer" className="text-sky-600 hover:underline dark:text-cyan-400">iOS</a>
+              <a href="https://download.wireguard.com/android-client/" target="_blank" rel="noreferrer" className="text-sky-600 hover:underline dark:text-cyan-400">Android (APK)</a>
+              <a href="https://www.wireguard.com/install/" target="_blank" rel="noreferrer" className="text-sky-600 hover:underline dark:text-cyan-400">全平台官网</a>
+            </div>
+
             <div className="mt-4 flex flex-wrap items-center justify-between gap-2">
               <span className="text-[11px] text-slate-500 dark:text-slate-400">
                 导入 WireGuard 客户端后点击「激活」，即可通过服务器虚拟 IP（如 <code className="font-mono">10.99.0.1</code>）免 IP 变动稳定访问。
