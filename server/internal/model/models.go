@@ -340,17 +340,17 @@ type AccessLogArchive struct {
 type WireGuardPeer struct {
 	ID             uint       `gorm:"primaryKey" json:"id"`
 	Name           string     `gorm:"size:100;not null" json:"name"`
-	OwnerUserID    uint       `gorm:"index" json:"owner_user_id"`
-	OwnerUsername  string     `gorm:"size:64" json:"owner_username"`
+	OwnerLabel     string     `gorm:"size:64" json:"owner_label"`
 	Mode           string     `gorm:"size:16;default:direct" json:"mode"` // direct (decentralized) | hub (centralized)
 	HubNodeID      uint       `json:"hub_node_id"`
-	NodeIDs        string     `gorm:"size:255;default:*" json:"node_ids"` // "*" or CSV of node IDs
+	TargetNodeIDs  string     `gorm:"size:255;default:*" json:"target_node_ids"` // "*" or CSV of node IDs
 	VirtualIP      string     `gorm:"uniqueIndex;size:32;not null" json:"virtual_ip"`
 	PublicKey      string     `gorm:"uniqueIndex;size:64;not null" json:"public_key"`
 	Require2FA     bool       `gorm:"default:true" json:"require_2fa"`
 	ActivatedUntil *time.Time `gorm:"index" json:"activated_until"`
 	ExpiresAt      *time.Time `gorm:"index" json:"expires_at"`
-	Status         string     `gorm:"size:24;default:active;index" json:"status"` // active | revoked
+	Status         string     `gorm:"size:24;default:active;index" json:"status"` // active | revoked | expired
+	CreatedBy      string     `gorm:"size:64" json:"created_by"`
 	Note           string     `gorm:"size:255" json:"note"`
 	CreatedAt      time.Time  `json:"created_at"`
 	UpdatedAt      time.Time  `json:"updated_at"`
