@@ -2019,9 +2019,9 @@ func (s *Server) handleCreateFixedGrant(c *gin.Context) {
 		c.JSON(http.StatusUnauthorized, gin.H{"error": "已启用 2FA，创建固定/手动白名单必须提供有效的 6 位动态口令", "code": "totp_invalid"})
 		return
 	}
-	ipStr := strings.TrimSpace(req.IPAddress)
-	if net.ParseIP(ipStr) == nil {
-		c.JSON(http.StatusBadRequest, gin.H{"error": "无效的来源 IP 地址"})
+	ipStr, ipErr := normalizeGrantIPOrCIDR(req.IPAddress)
+	if ipErr != nil {
+		c.JSON(http.StatusBadRequest, gin.H{"error": ipErr.Error()})
 		return
 	}
 	normRules, err := acl.NormalizeRules(req.Rules)
@@ -2909,4 +2909,47 @@ func defaultInt(v, fallback int) int {
 		return fallback
 	}
 	return v
+}
+
+// normalizeGrantIPOrCIDR validates a single IPv4/IPv6 address or a safe CIDR subnet
+// (IPv4 /16-/32, IPv6 /48-/128) and returns its canonical string representation.
+func normalizeGrantIPOrCIDR(raw string) (string, error) {
+	s := strings.TrimSpace(raw)
+	if s == "" {
+		return "", fmt.Errorf("请输入来源 IP 或 CIDR 网段")
+	}
+	if strings.Contains(s, "/") {
+		ip, ipNet, err := net.ParseCIDR(s)
+		if err != nil || ip == nil || ipNet == nil {
+			return "", fmt.Errorf("无效的 CIDR 网段格式（示例：39.157.102.0/24）")
+		}
+		ones, bits := ipNet.Mask.Size()
+		if bits == 32 {
+			if ones < 16 {
+				return "", fmt.Errorf("安全限制：IPv4 网段范围过大（/%d），仅允许 /16 至 /32 网段（推荐 /24）", ones)
+			}
+			if ones == 32 {
+				return ip.To4().String(), nil
+			}
+			return ipNet.String(), nil
+		}
+		if bits == 128 {
+			if ones < 48 {
+				return "", fmt.Errorf("安全限制：IPv6 网段范围过大（/%d），仅允许 /48 至 /128 网段", ones)
+			}
+			if ones == 128 {
+				return ip.String(), nil
+			}
+			return ipNet.String(), nil
+		}
+		return "", fmt.Errorf("不支持的网段格式")
+	}
+	ip := net.ParseIP(s)
+	if ip == nil {
+		return "", fmt.Errorf("无效的来源 IP 地址（支持单 IP 或 CIDR 网段，如 39.157.102.0/24）")
+	}
+	if v4 := ip.To4(); v4 != nil {
+		return v4.String(), nil
+	}
+	return ip.String(), nil
 }

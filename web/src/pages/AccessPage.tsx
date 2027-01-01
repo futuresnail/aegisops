@@ -127,7 +127,72 @@ export const AccessPage: React.FC<AccessPageProps> = ({
   const [otherNote, setOtherNote] = useState('');
   const [otherTotp, setOtherTotp] = useState('');
   const [otherErr, setOtherErr] = useState('');
+  const [otherReuseBanner, setOtherReuseBanner] = useState('');
   const [otherSubmitting, setOtherSubmitting] = useState(false);
+
+  const toCIDR24 = (raw: string): string | null => {
+    const trimmed = raw.trim();
+    const m = /^(\d{1,3})\.(\d{1,3})\.(\d{1,3})\.(\d{1,3})$/.exec(trimmed);
+    if (!m) return null;
+    const octets = [Number(m[1]), Number(m[2]), Number(m[3]), Number(m[4])];
+    if (octets.some((n) => n < 0 || n > 255)) return null;
+    return `${octets[0]}.${octets[1]}.${octets[2]}.0/24`;
+  };
+
+  const handleReuseGrant = (g: AccessGrant) => {
+    setActionTab('manual');
+    setOtherLabel(g.ownerLabel || '');
+    setOtherIp(g.ipAddress || '');
+    const nextType: 'manual_dynamic' | 'fixed_jenkins' | 'fixed_custom' | 'emergency' =
+      g.grantType === 'fixed_jenkins'
+        ? 'fixed_jenkins'
+        : g.grantType === 'emergency'
+          ? 'emergency'
+          : g.expiresAt
+            ? 'manual_dynamic'
+            : 'fixed_custom';
+    setOtherType(nextType);
+
+    // Resolve nodeScope back to '*' or node id string
+    let scopeVal = '*';
+    if (g.nodeScope && g.nodeScope !== '*' && !g.nodeScope.includes('全部')) {
+      const byId = nodes.find((n) => String(n.id) === g.nodeScope.trim());
+      const byName = nodes.find((n) => g.nodeScope.includes(n.name) || g.nodeScope.includes(n.publicIp));
+      if (byId) scopeVal = String(byId.id);
+      else if (byName) scopeVal = String(byName.id);
+    }
+    setOtherNodeScope(scopeVal);
+
+    let parsedRules: PortRuleInput[] = [];
+    if (g.rulesJson) {
+      try {
+        const arr = JSON.parse(g.rulesJson);
+        if (Array.isArray(arr) && arr.length > 0) {
+          parsedRules = arr.map((r: { protocol?: string; all_ports?: boolean; spec?: string }) => ({
+            protocol: r.protocol === 'tcp' || r.protocol === 'udp' || r.protocol === 'both' ? r.protocol : 'both',
+            all_ports: Boolean(r.all_ports),
+            spec: r.all_ports ? '1-65535' : r.spec || '',
+          }));
+        }
+      } catch {
+        parsedRules = [];
+      }
+    }
+    if (parsedRules.length > 0) {
+      setOtherMode('port_rules');
+      setOtherPortRules(parsedRules);
+    } else if (g.services && g.services.length > 0) {
+      setOtherMode('services');
+      setOtherServices(g.services);
+    } else {
+      setOtherMode('port_rules');
+      setOtherPortRules([DEFAULT_FULL_PORT_RULE]);
+    }
+    setOtherNote(g.note || '');
+    setOtherErr('');
+    setOtherReuseBanner(`已复用「${g.ownerLabel} (${g.ipAddress})」的放行配置，可直接修改新 IP 或点击「转为 /24 网段」后放行。`);
+    window.scrollTo({ top: 0, behavior: 'smooth' });
+  };
   const [selfPortRules, setSelfPortRules] = useState<PortRuleInput[]>([{ ...DEFAULT_FULL_PORT_RULE }]);
   const [selfConfirmFull, setSelfConfirmFull] = useState(false);
   const [otherPortRules, setOtherPortRules] = useState<PortRuleInput[]>([{ ...DEFAULT_FULL_PORT_RULE }]);
@@ -1097,11 +1162,23 @@ AGENT_PROTECTED_PORTS=${portPairs}
           <div className="mt-5 space-y-4">
             <div>
               <h2 className="text-lg font-bold text-slate-900 dark:text-white">
-                直接指定他人 IP 放行 / 添加 Jenkins 固定白名单
+                直接指定他人 IP / CIDR 网段放行 · 固定白名单
               </h2>
               <p className="mt-1 text-xs text-slate-600 dark:text-slate-300">
-                如果你已经知道对方的公网 IP，或需要配置 Jenkins 发布机固定 SSH 白名单、公司专线紧急救援 IP，可直接在此添加。
+                支持单 IP（如 <code className="font-mono">39.157.102.209</code>）或 CIDR 网段（如 <code className="font-mono">39.157.102.0/24</code>，支持 /16–/32，适合家庭宽带 CGNAT 漂移 IP），防火墙与 Nginx 444 门禁同步生效。
               </p>
+              {otherReuseBanner && (
+                <div className="mt-2 flex items-center justify-between gap-2 rounded-lg border border-sky-500/35 bg-sky-500/10 px-3 py-2 text-xs text-sky-800 dark:text-cyan-200">
+                  <span>{otherReuseBanner}</span>
+                  <button
+                    type="button"
+                    onClick={() => setOtherReuseBanner('')}
+                    className="shrink-0 text-[11px] opacity-75 hover:opacity-100"
+                  >
+                    关闭
+                  </button>
+                </div>
+              )}
             </div>
 
             <form
@@ -1157,13 +1234,28 @@ AGENT_PROTECTED_PORTS=${portPairs}
                 required
                 className="rounded-lg border border-slate-300 bg-white px-3 py-2 text-xs text-slate-900 outline-none focus:border-sky-500 dark:border-slate-700 dark:bg-slate-900 dark:text-white"
               />
-              <input
-                value={otherIp}
-                onChange={(e) => setOtherIp(e.target.value)}
-                placeholder="目标单 IP（如 183.14.205.77）"
-                required
-                className="rounded-lg border border-slate-300 bg-white px-3 py-2 font-mono text-xs text-slate-900 outline-none focus:border-sky-500 dark:border-slate-700 dark:bg-slate-900 dark:text-white"
-              />
+              <div className="relative flex items-center">
+                <input
+                  value={otherIp}
+                  onChange={(e) => setOtherIp(e.target.value)}
+                  placeholder="单 IP 或 CIDR 网段（如 39.157.102.0/24）"
+                  required
+                  className="w-full rounded-lg border border-slate-300 bg-white px-3 py-2 pr-24 font-mono text-xs text-slate-900 outline-none focus:border-sky-500 dark:border-slate-700 dark:bg-slate-900 dark:text-white"
+                />
+                {toCIDR24(otherIp) && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      const cidr = toCIDR24(otherIp);
+                      if (cidr) setOtherIp(cidr);
+                    }}
+                    title="家庭宽带 CGNAT 出口 IP 漂移时，一键放行同 /24 小网段"
+                    className="absolute right-1.5 rounded-md border border-sky-500/40 bg-sky-500/10 px-2 py-0.5 text-[10px] font-semibold text-sky-700 hover:bg-sky-500/20 dark:text-cyan-300"
+                  >
+                    转为 /24 网段
+                  </button>
+                )}
+              </div>
               <select
                 value={otherType}
                 onChange={(e) => setOtherType(e.target.value as 'manual_dynamic' | 'fixed_jenkins' | 'fixed_custom' | 'emergency')}
@@ -1259,7 +1351,7 @@ AGENT_PROTECTED_PORTS=${portPairs}
                 className="btn-primary inline-flex items-center justify-center gap-1.5 whitespace-nowrap rounded-lg px-4 py-2 text-xs font-semibold disabled:opacity-60"
               >
                 <Plus className="h-4 w-4" />
-                {otherSubmitting ? '正在下发...' : '立即放行该 IP'}
+                {otherSubmitting ? '正在下发...' : '立即放行该 IP / 网段'}
               </button>
 
               {otherErr && (
@@ -1330,6 +1422,11 @@ AGENT_PROTECTED_PORTS=${portPairs}
                 <div className="mt-2.5 flex flex-wrap items-center justify-between gap-3">
                   <div className="flex flex-wrap items-center gap-2 text-xs">
                     <span className="font-mono font-semibold text-sky-700 dark:text-cyan-300">{g.ipAddress}</span>
+                    {g.ipAddress.includes('/') && (
+                      <span className="rounded bg-violet-500/15 px-1.5 py-0.5 text-[10px] font-semibold text-violet-700 dark:text-violet-300">
+                        CIDR 网段
+                      </span>
+                    )}
                     <span className="text-slate-400">·</span>
                     <span className="text-slate-600 dark:text-slate-300">{g.nodeScope}</span>
                     <div className="flex gap-1">
@@ -1344,13 +1441,24 @@ AGENT_PROTECTED_PORTS=${portPairs}
                     </div>
                   </div>
 
-                  <button
-                    onClick={() => onRevokeGrant(g.id)}
-                    className="inline-flex shrink-0 items-center gap-1 whitespace-nowrap rounded-[10px] border border-rose-500/35 bg-rose-500/10 px-2.5 py-1 text-xs font-medium text-rose-700 transition hover:bg-rose-500/20 dark:text-rose-300"
-                  >
-                    <Trash2 className="h-3.5 w-3.5" />
-                    立即撤销
-                  </button>
+                  <div className="flex shrink-0 items-center gap-1.5">
+                    <button
+                      type="button"
+                      onClick={() => handleReuseGrant(g)}
+                      title="复用此条放行的节点范围、服务与端口配置到上方表单"
+                      className="inline-flex shrink-0 items-center gap-1 whitespace-nowrap rounded-[10px] border border-sky-500/35 bg-sky-500/10 px-2.5 py-1 text-xs font-medium text-sky-700 transition hover:bg-sky-500/20 dark:text-cyan-300"
+                    >
+                      <Copy className="h-3.5 w-3.5" />
+                      复用配置
+                    </button>
+                    <button
+                      onClick={() => onRevokeGrant(g.id)}
+                      className="inline-flex shrink-0 items-center gap-1 whitespace-nowrap rounded-[10px] border border-rose-500/35 bg-rose-500/10 px-2.5 py-1 text-xs font-medium text-rose-700 transition hover:bg-rose-500/20 dark:text-rose-300"
+                    >
+                      <Trash2 className="h-3.5 w-3.5" />
+                      立即撤销
+                    </button>
+                  </div>
                 </div>
 
                 {g.note && <p className="mt-1.5 text-[11px] text-slate-500 dark:text-slate-400">{g.note}</p>}

@@ -942,7 +942,25 @@ func sortedKeys(m map[string]bool) []string {
 }
 
 func normalizeSingleIPv4(s string) string {
-	ip := net.ParseIP(strings.TrimSpace(s))
+	s = strings.TrimSpace(s)
+	if s == "" {
+		return ""
+	}
+	if strings.Contains(s, "/") {
+		ip, ipNet, err := net.ParseCIDR(s)
+		if err != nil || ip == nil || ip.To4() == nil || ipNet == nil {
+			return ""
+		}
+		ones, bits := ipNet.Mask.Size()
+		if bits != 32 || ones < 16 || ones > 32 {
+			return ""
+		}
+		if ones == 32 {
+			return ip.To4().String()
+		}
+		return ipNet.String()
+	}
+	ip := net.ParseIP(s)
 	if ip == nil || ip.To4() == nil {
 		return ""
 	}
