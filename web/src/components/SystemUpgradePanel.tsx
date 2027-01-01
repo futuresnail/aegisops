@@ -217,7 +217,7 @@ export const SystemUpgradePanel: React.FC<SystemUpgradePanelProps> = ({ isLiveMo
           <table className="w-full text-left text-xs">
             <thead className="bg-slate-50 text-[11px] text-slate-500 dark:bg-slate-900/70 dark:text-slate-400">
               <tr>
-                <th className="px-3 py-2 w-10">选择</th>
+                <th className="w-14 whitespace-nowrap px-3 py-2">选择</th>
                 <th className="px-3 py-2">节点名称 / IP</th>
                 <th className="px-3 py-2">架构</th>
                 <th className="px-3 py-2">当前 Agent 版本</th>
